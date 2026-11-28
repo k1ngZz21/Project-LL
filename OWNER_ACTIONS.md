@@ -179,7 +179,7 @@ Android key (§3) no longer affects the admin.
    key (auto created by Firebase)": Application restrictions → Websites → add
    the origins you serve the admin from (for example `http://localhost:5000/*`);
    API restrictions → *Identity Toolkit API* and *Token Service API*.
-2. **First real admin sign-in:** run `backend\start_admin_server.ps1 -Web`,
+2. **First real admin sign-in:** run `backend\start_admin_server.ps1 -Web` (§11),
    then the admin (README → "Admin interface (web)") and sign in with the
    account in `FIREBASE_ADMIN_UIDS`. Check Dashboard, Modules, Dictionary,
    Security and Sign out.
@@ -190,3 +190,33 @@ Android key (§3) no longer affects the admin.
    release build on 2026-11-28 (system ANRs). Install
    `mobile\build\app\outputs\flutter-apk\app-arm64-v8a-release.apk` on a phone
    and sign in.
+
+## 11. Restart the classroom server with the new settings (2026-11-28)
+
+The server running on this PC on 2026-11-28 (`backend\.venv`, port 8000) was
+started before the release audit with the legacy routes on, which also serve
+a server-side password sign-in (`/auth/login`) and account creation
+(`/auth/register`). It was left running. Stop it (Ctrl+C in its window) and
+start it again with `backend\start_admin_server.ps1` (add `-Web` for the admin
+in a browser). The Super Admin UID now comes from
+`%LOCALAPPDATA%\learnlite_backend_data\admin_uids.txt` (created with your
+existing UID) instead of the script.
+
+## 12. Two Admin accounts
+
+Needed from you: the two email addresses (ADMIN_EMAIL_1, ADMIN_EMAIL_2). No
+accounts were created and no passwords were chosen. For each address:
+
+1. The account owner opens the LearnLite app → Create account, with their
+   own password. Firebase sends the verification email; they open the link.
+   (Already registered? Sign in; the app offers to resend the email.)
+2. Confirm and grant, either:
+   - Admin console (as Super Admin): Security → Administrators → Add, paste
+     the UID (Firebase Console → Authentication → Users), role **Admin**; or
+   - with a service-account file (§7):
+     `python backend\provision_admin.py status <email>` must show
+     `email_verified: True`, then
+     `python backend\provision_admin.py grant <email> --role ADMIN`.
+3. The owner signs in on the phone (or the web admin): the app opens the
+   admin dashboard with the role "Admin". Check that Security → Roles and
+   Security settings cannot be changed (Super Admin only).

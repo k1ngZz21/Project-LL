@@ -154,8 +154,10 @@ on the same network.
    ask 12 questions a minute, and at most 2 replies run at once (8 can wait);
    both limits can be changed with environment variables (see
    IMPLEMENTATION_NOTES.md). Older routes
-   from the original backend stay off unless `LEARNLITE_LEGACY_ROUTES=true`
-   is set; the app never needs them. The full contract is in
+   from the original backend (including a server-side password sign-in) stay off
+   unless `LEARNLITE_LEGACY_ROUTES=true` is set; the app never needs them, so
+   never enable it in a deployment (`LEARNLITE_ADMIN_ROUTES=true` serves the
+   admin console without them). The full contract is in
    IMPLEMENTATION_NOTES.md ("Tutor bridge").
 3. **App:** build with the PC's address, for example:
 
@@ -171,6 +173,31 @@ on the same network.
    ```powershell
    flutter build apk --release --dart-define=LEARNLITE_API_BASE_URL=http://192.168.1.20:8000 --dart-define=LEARNLITE_ALLOW_LAN_HTTP=true
    ```
+
+   Or let the script find this computer's current Wi-Fi address, check that
+   the server answers, and build the phone APK (arm64):
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\build_classroom_apk.ps1
+   # options: -ServerIp 192.168.1.20  -Port 8000  -AllAbis  -SkipHealthCheck
+   ```
+
+   If the Tutor says "not configured on this device yet", the APK was built
+   without `LEARNLITE_API_BASE_URL`: rebuild with the script. The address is
+   fixed at build time, so rebuild when the computer's address changes, or
+   reserve it in the router.
+
+   **Windows Firewall:** set the classroom Wi-Fi to *Private* (Settings →
+   Network → Wi-Fi → the network → Private), then allow the bridge port only
+   from the local network, from an administrator PowerShell:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "LearnLite classroom server (TCP 8000, local subnet)" `
+     -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8000 `
+     -RemoteAddress LocalSubnet -Profile Private
+   ```
+
+   Ollama itself stays on `127.0.0.1:11434`; never open port 11434.
 
    The opt-in accepts only private IPv4 addresses (10.x, 172.16–31.x,
    192.168.x). On that network the learner's sign-in token is sent
@@ -212,15 +239,58 @@ as the Tutor.
 
 ## Admin interface (web)
 
-The admin interface is the web build of the same app. Admins sign in with
-their LearnLite Firebase account; the server must list them as
-administrators (bootstrap: `FIREBASE_ADMIN_UIDS`), and the account email must
-be verified. Pages: Dashboard, Modules, Dictionary, Security (sessions,
-administrators, audit log) and Settings. A student who signs in is refused by
-the server and signed out.
+### One sign-in for learners and administrators
 
-1. Start the server with the admin routes on (sets `FIREBASE_ADMIN_UIDS`,
-   `LEARNLITE_LEGACY_ROUTES=true` and, with `-Web`, CORS):
+Learners and administrators use the same Firebase account system
+(`learnlite-f1dd5`, email and password, verified email required) and the
+same login screen in the Android app. After sign-in the app asks the
+classroom server `GET /auth/role`:
+
+| Account | Goes to |
+|---|---|
+| Learner (no role on the server) | Learner dashboard |
+| Admin, Content Manager, Moderator | Admin dashboard with that role's permissions |
+| Analyst | Admin dashboard, read-only (includes `learners.view`) |
+| Super Admin (`FIREBASE_ADMIN_UIDS`) | Admin dashboard with every permission |
+| Unverified email | Verification screen only, no dashboard |
+| Suspended administrator, or server unreachable | Learner dashboard (works offline), no admin access |
+
+The admin dashboard opens only after the server also starts an admin session
+(`POST /admin/sessions`); every admin request is checked again on the server.
+On the phone, admins can switch with "Learner view" and back from Settings.
+The web build is the admin interface only (the learner dashboard needs the
+phone's SQLite database); a learner who signs in there is told to use the
+Android app and is signed out.
+
+### Adding administrators
+
+Nobody becomes an administrator by registering. To add one (for example the
+two Admin accounts):
+
+1. The person creates the account in the LearnLite app (Create account) with
+   their own email and password. Firebase sends the verification email; they
+   open the link.
+2. A Super Admin grants the role, either in the admin console (Security →
+   Administrators → Add, with the account's Firebase UID and role **Admin**),
+   or on the classroom computer with a service-account file:
+
+   ```powershell
+   cd backend
+   $env:FIREBASE_ADMIN_CREDENTIALS = "C:\secure\learnlite-admin.json"
+   python provision_admin.py status admin@example.org   # exists? emailVerified?
+   python provision_admin.py grant  admin@example.org --role ADMIN
+   ```
+
+   `provision_admin.py` refuses unverified, disabled and missing accounts and
+   cannot grant Super Admin. Admin never includes `roles.manage` or
+   `security.configure`.
+
+### Running the admin interface
+
+1. Start the classroom server (Tutor bridge plus `/admin/*` routes; the legacy
+   learner routes stay off). Super Admin UIDs come from `-AdminUids`,
+   `FIREBASE_ADMIN_UIDS`, or `%LOCALAPPDATA%\learnlite_backend_data\admin_uids.txt`.
+   `-Web` allows only the listed web origins (default `http://localhost:5000`):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File backend\start_admin_server.ps1 -Web
@@ -238,7 +308,9 @@ the server and signed out.
 
    The Firebase Web app options are built in (`firebase_options.dart`); no
    `--dart-define` is needed for Firebase. If you set `CORS_ORIGINS` yourself
-   instead of `-Web`, allow `http://localhost:5000`.
+   instead of `-Web`, allow `http://localhost:5000`. Deployment options
+   (classroom, Firebase Hosting, Vercel) are in
+   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Admin tests run with the rest: `flutter test` (`test/admin/`). The migration
 from the former separate `admin LL` project is logged in

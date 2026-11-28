@@ -277,3 +277,19 @@ Status: **COMPLETED** (2026-11-28). Analyze clean; 302 app tests (233 student, 6
 
 Open: learners cannot yet delete their report from the server (privacy request). Planned with Phase 13's settings work.
 
+
+## Release audit (2026-11-28)
+
+Status: **PARTIALLY COMPLETED.** Code, tests and builds done; owner items open.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Firestore `(default)` database open to unauthenticated reads | FIXED, verified | Before: `GET .../documents/probe/x` without credentials returned 404 (read allowed). Deny-all `firestore.rules` deployed; same request now 403 PERMISSION_DENIED. The app never used Firestore (D2). |
+| Admin mode required legacy routes (server-side password sign-in `/auth/login`, `/auth/register`) | FIXED | `LEARNLITE_ADMIN_ROUTES`; live check on a test instance: `/auth/login` and `/auth/register` 404, `/admin/*` 401 without a token, forged token 401, CORS refuses other origins. |
+| `start_admin_server.ps1`: UID in the script, `CORS_ORIGINS=*` | FIXED | UID from parameter, environment or a local file; exact origins only. |
+| Shared sign-in with role routing | DONE (automated) | `GET /auth/role`; `RoleRouter`; 13 app tests (`test/admin/shared_login_test.dart`), 11 server tests (`test_shared_login.py`). Not yet run on a phone with a real admin account. |
+| Admin provisioning (two Admin accounts) | BLOCKED (owner) | `provision_admin.py` + 4 tests. Needs the two email addresses, owner verification, and a service-account file or a Super Admin in the console (OWNER_ACTIONS.md §12). |
+| Tests | PASSED | `verify.ps1`: analyze clean, 316 app tests pass; backend 97 tests pass (includes a live Ollama `qwen2.5:3b` reply). |
+| Release APKs (arm64-v8a, armeabi-v7a, x86_64) | BUILT, not installed | Signed with the upload key (SHA-1 `16:98:E5:…:71:70`), package `com.example.learnlite`, versionCode 2001. Copied to `release/2026-11-28/`. Built without a classroom address (offline build). |
+| Admin web release build | BUILT, served locally (HTTP 200) | Not signed in through a browser in this audit. Not deployed. |
+| Running server on port 8000 | OWNER ACTION | Old code with legacy routes; restart with the new script (OWNER_ACTIONS.md §11). |

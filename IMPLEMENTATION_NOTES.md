@@ -42,7 +42,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 ## Known limitations
 
 - The admin edits a single device's database. Edits are not distributed to other learners.
-- Web builds are not supported (no sqflite support, and the auth gateway is disabled on web).
+- The web build is the admin interface only (no sqflite on the web, so no learner dashboard there).
 - All workbook vocabulary is unverified ("Pending review").
 
 ## Change log
@@ -65,6 +65,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 | 2026-11-21 | 8 | Activity-based Home greeting (`lib/core/dashboard_message.dart`, `LearnerActivityGateway`); the previous visit is captured once per session before `last_login` is refreshed; guests get a last-active time. Character editor: preview mode, pinned live preview, draft with Cancel/Back/Save Character. Dictionary simplified (one "Works offline" chip, Offline content card removed, clear states). **Uncommitted.** |
 | 2026-11-21 | 7, 8 | First-time-user fixes (Back on Create Account, login wording, "Try the lessons without an account", no "Step 1 of 1", username hint, preference defaults to Both, readable Terms dialog); bridge rate limits and Ollama capacity (429/503); `RepaintBoundary` on `SubanenAvatar` (editor ANR analysis); dark launch screen; audio recording inventory (251 entries). Flutter 157/157, backend 32/32, probes 49/49. **Uncommitted.** |
 | 2026-11-21 | 5, 7 | Bridge: `email_verified` claim must be `true`; bridge-only mode (`LEARNLITE_LEGACY_ROUTES`); 1 MB body limit (413); uniform `{"detail": str}` errors. App: Tutor network errors mapped to friendly `TutorFailure` kinds. Flutter 154/154, backend 24/24, probes 47/47, analyze clean, release APK built. **Uncommitted.** |
+| 2026-11-28 | Release audit | Firestore `(default)` database allowed unauthenticated reads: deny-all `firestore.rules` deployed and checked (403). Shared sign-in: `GET /auth/role` (bridge route, read-only) and `RoleRouter` send admins to the admin dashboard on the phone, learners to the learner dashboard. `LEARNLITE_ADMIN_ROUTES` serves `/admin/*` without the legacy password routes; `start_admin_server.ps1` uses it, exact CORS origins, no UID in the script. `backend/provision_admin.py` grants roles only to existing verified accounts. Phone builds apply the HTTPS/LAN rule to the admin API too. docs/DEPLOYMENT.md. |
 
 ## Device integration tests
 
@@ -112,6 +113,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 
   | Route | Auth | Success | Errors |
   |---|---|---|---|
+  | `GET /auth/role` | Bearer token, verified email | 200 `{uid, is_admin, status, roles, permissions}` (no session, no audit record) | 401 · 403 unverified |
   | `GET /health` | none | 200 `{status, database, firebase_enabled, ollama_model}` | — |
   | `POST /ai/chat` | `Authorization: Bearer <Firebase ID token>`; `email_verified` must be `true` (a missing claim is refused) | 200 `{response, model, language}` | 401 missing/invalid/expired token · 403 unverified email · 413 body > 1 MB · 422 invalid body · 429 rate limit (with `Retry-After`) · 502 invalid/empty Ollama reply · 503 Ollama down/timeout, Tutor busy, or Firebase disabled · 405 wrong method |
 
