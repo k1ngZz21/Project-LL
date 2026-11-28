@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../admin/data/admin_store.dart';
+import '../../admin/learnlite/config.dart';
 import '../../app/app_colors.dart';
+import '../../core/auth/account_role.dart';
+import '../../core/auth/firebase_auth_core.dart';
 import '../../app/app_navigation.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/glass_edge_frame.dart';
@@ -10,11 +14,23 @@ import 'avatar_creation_screen.dart';
 import 'email_verification_screen.dart';
 import 'login_screen.dart';
 import 'registration_screen.dart';
+import 'role_router.dart';
 
 class AuthGate extends StatefulWidget {
-  const AuthGate({required this.gateway, super.key});
+  const AuthGate({
+    required this.gateway,
+    this.roleClientFactory,
+    this.adminStoreFactory,
+    super.key,
+  });
 
   final AuthGateway gateway;
+
+  /// Role detection after sign-in (tests inject fakes). By default it is
+  /// used only with the real Firebase gateway and a valid classroom server
+  /// address in this build.
+  final AccountRoleClient? Function()? roleClientFactory;
+  final AdminStore Function()? adminStoreFactory;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -193,13 +209,19 @@ class _AuthGateState extends State<AuthGate>
                   onSignOut: _signOut,
                 );
               }
-              return AppShell(
-                profile: profile,
-                authGateway: widget.gateway,
-                onProfileUpdated: (updated) => setState(() {
-                  _savedProfile = updated;
-                }),
-                onSignOut: _signOut,
+              return RoleRouter(
+                key: ValueKey('role:${session.uid}'),
+                uid: session.uid,
+                roleClient: _roleClient,
+                adminStoreFactory: _adminStore,
+                learnerView: AppShell(
+                  profile: profile,
+                  authGateway: widget.gateway,
+                  onProfileUpdated: (updated) => setState(() {
+                    _savedProfile = updated;
+                  }),
+                  onSignOut: _signOut,
+                ),
               );
             },
           );
@@ -222,6 +244,26 @@ class _AuthGateState extends State<AuthGate>
         );
       },
     );
+  }
+
+  AccountRoleClient? get _roleClient {
+    final factory = widget.roleClientFactory;
+    if (factory != null) return factory();
+    final gateway = widget.gateway;
+    if (gateway is! FirebaseAuthGateway || gateway.firebaseAuth == null) return null;
+    final config = LearnLiteConfig.fromEnvironment();
+    if (config.configurationError != null) return null;
+    return AccountRoleClient(
+      apiBaseUrl: config.normalizedBaseUrl,
+      idToken: gateway.tutorIdToken,
+    );
+  }
+
+  AdminStore _adminStore() {
+    final factory = widget.adminStoreFactory;
+    if (factory != null) return factory();
+    final auth = (widget.gateway as FirebaseAuthGateway).firebaseAuth!;
+    return AdminStore(identity: PluginFirebaseIdentity(auth));
   }
 
   Future<void> _signOut() async {

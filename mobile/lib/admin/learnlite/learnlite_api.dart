@@ -286,7 +286,7 @@ class LearnLiteApi {
     // FastAPI answers "Not Found" when the route itself is missing: the
     // backend runs in bridge-only mode with the admin routes switched off.
     if (status == 404 && (detail == null || detail == 'Not Found') && path.startsWith('/admin')) {
-      return 'Admin routes are off on the LearnLite server. Start it with LEARNLITE_LEGACY_ROUTES=true.';
+      return 'Admin routes are off on the LearnLite server. Start it with backend\\start_admin_server.ps1 (LEARNLITE_ADMIN_ROUTES=true).';
     }
     if (status == 403 && detail == 'Administrator access is required.') {
       return 'This account is not a LearnLite administrator. Add its UID to FIREBASE_ADMIN_UIDS on the server.';

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/auth/account_role.dart';
+
 import '../../app/app_colors.dart';
 import '../../core/user_message.dart';
 import '../../widgets/skeleton.dart';
@@ -299,6 +301,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ],
                 ),
+              ),
+              ValueListenableBuilder<AccountRole?>(
+                valueListenable: AdminAccess.role,
+                builder: (context, role, _) {
+                  final open = AdminAccess.openDashboard;
+                  if (role == null || !role.isAdmin || open == null) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('settings-open-admin'),
+                      onPressed: () {
+                        Navigator.of(context).popUntil((route) => route.isFirst);
+                        open();
+                      },
+                      icon: const Icon(Icons.admin_panel_settings_outlined),
+                      label: Text('Open admin dashboard (${role.label})'),
+                    ),
+                  );
+                },
               ),
               if (widget.onSignOut != null) ...[
                 const SizedBox(height: 24),

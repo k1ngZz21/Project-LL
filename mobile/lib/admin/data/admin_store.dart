@@ -210,12 +210,87 @@ class AdminStore extends ChangeNotifier {
       // accept is signed out of Firebase in this browser too.
       if (e is! EmailNotVerifiedException) unawaited(_firebaseSignOut());
       _setState(_failureState(e));
+      if (isLearnerRefusal(e)) throw const ApiException(learnerAccountMessage, statusCode: 403);
       rethrow;
     }
     _lastActivity = DateTime.now();
     restoredSession = false;
     await _persist();
     _setState(AdminAuthState.authenticated);
+  }
+
+  /// Shown when a learner account (no administrator role on the server) signs
+  /// in to the admin web app. Learner dashboards are in the Android app,
+  /// because they need the device's offline database.
+  static const learnerAccountMessage =
+      'This is a learner account, so it has no admin access. Learners use the '
+      'LearnLite app on Android with the same email and password.';
+
+  /// True when the server refused an admin session because the account has
+  /// no administrator role (not suspended, not a server problem).
+  static bool isLearnerRefusal(Object e) =>
+      e is ApiException && e.statusCode == 403 && e.message.contains('not a LearnLite administrator');
+
+  /// Shared sign-in (student build): the account already signed in with
+  /// Firebase on the one LearnLite login screen, and the server's role check
+  /// said it is an administrator. Starts an admin session for that account
+  /// without asking for the password again. The server decides once more
+  /// (POST /admin/sessions refuses anyone who is not an active administrator).
+  ///
+  /// On failure Firebase stays signed in, so the learner view continues; the
+  /// error is rethrown for the caller to show. The session is not stored on
+  /// the device: the next app start checks the role again.
+  Future<void> continueWithSignedInAccount() async {
+    final problem = configurationError;
+    if (problem != null) throw AuthFailure(problem);
+    final firebase = _firebase!;
+    if (busy && _authState != AdminAuthState.initializing) return;
+    _clearLocal();
+    signOutReason = null;
+    canRetryRestore = false;
+    rememberDevice = false;
+    _setState(AdminAuthState.verifyingAccess);
+    try {
+      final user = await firebase.restoredUser();
+      if (user == null) throw const AuthFailure('You are signed out. Sign in again.');
+      if (!user.emailVerified) throw const EmailNotVerifiedException();
+      _setState(AdminAuthState.establishingSession);
+      _session = AuthSession(user.uid, email: user.email, emailVerified: true);
+      final started = await api.startSession();
+      if (started.secret.isEmpty || started.identity.uid != user.uid) {
+        throw const ApiException('The LearnLite server returned an invalid admin session.');
+      }
+      _adminSession = started;
+      _identity = started.identity;
+    } catch (e) {
+      _clearLocal();
+      _setState(_failureState(e));
+      rethrow;
+    }
+    _lastActivity = DateTime.now();
+    restoredSession = false;
+    await _forget();
+    _setState(AdminAuthState.authenticated);
+  }
+
+  /// Leaves the admin dashboard but keeps the Firebase sign-in (student
+  /// build: back to the learner view). The server session is ended.
+  void leaveDashboard() {
+    final admin = _adminSession;
+    final firebase = _firebase;
+    if (admin != null && firebase != null) {
+      unawaited(() async {
+        try {
+          await api.endSession(idToken: await firebase.idToken(), secret: admin.secret);
+        } catch (_) {
+          // The server ends the session at its idle or time limit anyway.
+        }
+      }());
+    }
+    _clearLocal();
+    unawaited(_forget());
+    signOutReason = null;
+    _setState(AdminAuthState.unauthenticated);
   }
 
   /// Resumes a stored session on app start, but only once Firebase still

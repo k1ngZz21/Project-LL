@@ -955,7 +955,7 @@ void main() {
     final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
     await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
-    expect(find.textContaining('not a LearnLite administrator'), findsOneWidget);
+    expect(find.textContaining('This is a learner account'), findsOneWidget);
     expect(find.text('Verified words'), findsNothing);
   });
 
@@ -987,7 +987,7 @@ void main() {
     final server = FakeServer(adminStatus: 404);
     await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
-    expect(find.textContaining('LEARNLITE_LEGACY_ROUTES=true'), findsOneWidget);
+    expect(find.textContaining('LEARNLITE_ADMIN_ROUTES=true'), findsOneWidget);
   });
 
   testWidgets('Firebase that failed to start disables sign-in', (tester) async {
@@ -1135,7 +1135,7 @@ void main() {
     final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
     await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
-    expect(find.textContaining('not a LearnLite administrator'), findsOneWidget);
+    expect(find.textContaining('This is a learner account'), findsOneWidget);
     expect(server.identity.user, isNull);
   });
 
