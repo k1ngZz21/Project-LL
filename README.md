@@ -342,8 +342,9 @@ cd backend
   on the classroom server reach phones through content sync, and the next sync
   overwrites in-app edits to server-synced modules.
 - Android only (no web or iOS build is maintained).
-- The application ID is still `com.example.learnlite`; changing it needs a new
-  Firebase Android app registration.
+- The application ID is `com.innobytes.learnlite` (changed from
+  `com.example.learnlite`). Android builds need the `google-services.json` of
+  the matching Firebase Android app registration (OWNER_ACTIONS.md §2).
 
 ## Status
 

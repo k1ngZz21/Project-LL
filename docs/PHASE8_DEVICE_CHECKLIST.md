@@ -26,22 +26,21 @@ Device: ______________________ Android: ______ APK file and build date: ________
    The Wi-Fi network must be set to **Private** in Windows settings. To remove the rule later:
    `Remove-NetFirewallRule -DisplayName "LearnLite Tutor bridge (TCP 8000)"`.
 
-0c. **Start Ollama and the bridge.** From `backend/`, using the venv described in the README:
+0c. **Start Ollama and the classroom server.** Use the start script. It turns on Firebase token checks, role detection and the admin routes, and keeps the legacy password routes off:
    ```powershell
    ollama list            # qwen2.5:3b must be listed
-   $env:FIREBASE_ENABLED = "true"
-   $env:FIREBASE_PROJECT_ID = "learnlite-f1dd5"
-   .venv\Scripts\python -m uvicorn learnlite_api.main:app --host 0.0.0.0 --port 8000
+   powershell -ExecutionPolicy Bypass -File backend\start_admin_server.ps1
    ```
    Check from the phone's browser: `http://<PC-IP>:8000/health` shows `"status":"ok"`.
 
-0d. **Build the APK with that address.** Replace `<PC-IP>` with the address from 0a:
+0d. **Build the APK with that address.** The script checks that the address is private and that `/health` answers, then builds:
    ```powershell
-   cd mobile
-   flutter build apk --release --split-per-abi --dart-define=LEARNLITE_API_BASE_URL=http://<PC-IP>:8000 --dart-define=LEARNLITE_ALLOW_LAN_HTTP=true
+   powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\build_classroom_apk.ps1 -ServerIp <PC-IP>
    ```
-   Install `build\app\outputs\flutter-apk\app-arm64-v8a-release.apk`. Use `app-armeabi-v7a-release.apk` on an older 32-bit phone.
+   Install `mobile\build\app\outputs\flutter-apk\app-arm64-v8a-release.apk`. Add `-AllAbis` and use `app-armeabi-v7a-release.apk` on an older 32-bit phone.
    Plain HTTP sends the sign-in token unencrypted, so use it only on a trusted classroom network.
+
+0e. **Accounts you need:** one learner account with a verified email, one new email you can open (for registration), and, for section 15, one administrator account (OWNER_ACTIONS.md §12). Never write passwords on this sheet.
 
 ## 1. Installation and first launch
 
@@ -139,6 +138,29 @@ Device: ______________________ Android: ______ APK file and build date: ________
 - [ ] Scrolling the vocabulary list and the lesson list is smooth.
 - [ ] No "isn't responding" dialog during the whole pass.
 - [ ] Text is readable at the phone's default font size and at the largest font size, with no overflow stripes.
+
+## 14. Unverified email
+
+- [ ] Register a new account and do **not** open the verification link. The app stays on the email-verification screen; Home is not reachable.
+- [ ] "Resend" sends another email, and the message is plain text with no raw error.
+- [ ] Force-stop and reopen the app: it returns to the verification screen, not Home.
+- [ ] Open the link, then tap "I've verified": the app continues to avatar setup.
+
+## 15. Administrator and learner separation (needs 0a–0e)
+
+- [ ] **Learner account, server running:** sign-in opens the learner dashboard. There is no admin banner or admin screen.
+- [ ] **Administrator account, server running:** sign-in shows "Checking your account…", then "Admin dashboard · <role>". "Learner view" switches to the learner dashboard.
+- [ ] **Administrator account with an Admin role (not Super Admin):** Security → Roles and Security settings cannot be changed.
+- [ ] **Administrator account, server stopped or phone offline:** sign-in opens the learner dashboard only. No admin screens open without the server.
+- [ ] **Learner account in the web admin** (`http://localhost:5000` on the PC): access is refused and no admin data is shown.
+- [ ] Sign out as the administrator, then sign in as the learner on the same phone. The learner sees no admin screen and no administrator data.
+
+## 16. Classroom server unavailable
+
+- [ ] Stop the server, then force-stop and reopen the app while online. Startup finishes and opens the learner dashboard. It does not hang on "Checking your account…".
+- [ ] Lessons, quizzes, the dictionary and progress all work with the server stopped.
+- [ ] The Tutor shows "cannot be reached" or "refused the connection" with Try again, and it works again after the server restarts.
+- [ ] Settings → content sync (if shown) reports the server as unreachable in plain language, and existing lessons are unchanged.
 
 ## Result
 

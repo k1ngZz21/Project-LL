@@ -30,7 +30,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 | Flutter | 3.47.1 (stable) |
 | Ollama | Installed. `qwen2.5:3b` is the configured Tutor model and must not be changed. |
 | Python | 3.14.7 (used only to run the existing backend bridge, D1) |
-| Firebase project | `learnlite-f1dd5`; Android package `com.example.learnlite` |
+| Firebase project | `learnlite-f1dd5`; Android package `com.innobytes.learnlite` (was `com.example.learnlite`; namespace unchanged) |
 
 ## Architecture constraints
 

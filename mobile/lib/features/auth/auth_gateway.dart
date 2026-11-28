@@ -1280,7 +1280,7 @@ class FirebaseAuthGateway
 
   String get _configurationError =>
       initializationError ??
-      'Firebase is not configured. Register Android package com.example.learnlite and supply the LearnLite Firebase app options.';
+      'Firebase is not configured. Register Android package com.innobytes.learnlite and supply the LearnLite Firebase app options.';
 
   String _firebaseErrorMessage(String code) =>
       FirebaseAuthErrors.signInMessage(code);

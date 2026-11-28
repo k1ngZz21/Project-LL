@@ -27,31 +27,52 @@ be installed over a debug-signed LearnLite** (Android refuses a signature
 change). Uninstalling the old app first deletes its local progress, so move
 a device to the release build only when that is acceptable.
 
-## 2. Choose and register the production application ID
+## 2. Permanent application ID (done 2026-11-28)
 
-Current ID: `com.example.learnlite` (the Flutter template default; Google Play
-rejects `com.example.*`). Firebase has exactly one Android app registered
-(`1:593696228310:android:1538c1fb05efbd67f8da77`, checked read-only on
-2026-11-20).
+The permanent Android application ID is **`com.innobytes.learnlite`**
+(owner-approved; it can never change after publishing). It replaced the
+Flutter template default `com.example.learnlite`, which Google Play rejects.
 
-1. Choose an ID you control, in reverse-domain form, e.g.
-   `ph.<your-school-or-name>.learnlite`. It can never change after
-   publishing. Check that Google Play shows no app with it.
-2. Register it in Firebase (Console → Project settings → Your apps → Add app
-   → Android), or:
+| Item | Value |
+|---|---|
+| `applicationId` (`mobile/android/app/build.gradle.kts`) | `com.innobytes.learnlite` |
+| Firebase project | `learnlite-f1dd5` (number 593696228310) |
+| Firebase Android app (new) | `1:593696228310:android:d2de97fc53f294eff8da77`, package `com.innobytes.learnlite` |
+| Fingerprints registered on the new app | Release SHA-1 `16:98:E5:…:71:70`, release SHA-256 `9B:32:46:…:C4:DC`, debug SHA-1 `3E:BD:A3:…:96:1B` |
+| Firebase Android app (old, kept) | `1:593696228310:android:1538c1fb05efbd67f8da77`, package `com.example.learnlite`, no fingerprints. Not deleted; it is no longer used by new builds. |
+
+`mobile/android/app/google-services.json` was downloaded from Firebase and
+holds both Android apps. The Google Services plugin picks the entry that
+matches `applicationId`. Verified in the release APK and AAB: package
+`com.innobytes.learnlite`, Firebase App ID `…d2de97fc53f294eff8da77`, signed
+with the release key above.
+
+**The Kotlin `namespace` stays `com.example.learnlite` on purpose.** The
+namespace only names the generated `R`/`BuildConfig` classes and resolves
+`.MainActivity` in the manifest; Google Play and Firebase use the
+`applicationId`. Keeping it avoids moving `MainActivity.kt` (still in
+`android/app/src/main/kotlin/com/example/learnlite/`). Change the namespace
+and that folder only together, if ever.
+
+Still to do:
+1. Install the new build on a phone and check registration, the
+   verification email, sign-in and sign-out (Firebase production sign-in
+   with the new ID has not been tested yet).
+2. After the first AAB upload, copy the **app signing key** SHA-1 and
+   SHA-256 from Play Console → Test and release → App integrity, and add
+   them to the new Firebase app:
    ```powershell
-   firebase apps:create android "LearnLite" --package-name <new.id> --project learnlite-f1dd5
-   firebase apps:android:sha:create <new-app-id> 16:98:E5:0A:3D:83:52:5E:11:10:A0:D4:EF:D3:26:18:2B:15:71:70 --project learnlite-f1dd5
-   firebase apps:sdkconfig android <new-app-id> --project learnlite-f1dd5 > mobile\android\app\google-services.json
+   firebase apps:android:sha:create 1:593696228310:android:d2de97fc53f294eff8da77 <PLAY_SHA1> --project learnlite-f1dd5
+   firebase apps:android:sha:create 1:593696228310:android:d2de97fc53f294eff8da77 <PLAY_SHA256> --project learnlite-f1dd5
    ```
-3. In `mobile/android/app/build.gradle.kts` set `applicationId = "<new.id>"`
-   (keep `namespace` or change it together with the Kotlin package folder of
-   `MainActivity`).
-4. Run `mobile\tool\verify.ps1 -Build`, install, register and sign in.
+   Then download `google-services.json` again
+   (`firebase apps:sdkconfig android 1:593696228310:android:d2de97fc53f294eff8da77 --project learnlite-f1dd5 --out mobile\android\app\google-services.json`).
+   Without this, sign-in fails in copies installed from Google Play.
 
 Local progress is stored per application ID, so phones that had
-`com.example.learnlite` start fresh under the new ID (accounts are kept in
-Firebase).
+`com.example.learnlite` keep it as a separate app and start fresh under the
+new ID (accounts are kept in Firebase). Uninstall the old app only when its
+local progress is no longer needed.
 
 ## 3. Restrict the Firebase API key
 
@@ -59,10 +80,12 @@ The Android key in `google-services.json` is public by design, but it should
 only work for LearnLite. In Google Cloud Console → APIs & Services →
 Credentials → the "Android key (auto created by Firebase)":
 
-1. **Application restrictions:** Android apps → add the package name (current
-   or new ID) with SHA-1 `16:98:E5:…:71:70` (release) **and** your debug SHA-1
+1. **Application restrictions:** Android apps → add package name
+   `com.innobytes.learnlite` with SHA-1 `16:98:E5:…:71:70` (release), your
+   debug SHA-1 `3E:BD:A3:…:96:1B`
    (`keytool -list -v -keystore %USERPROFILE%\.android\debug.keystore -alias androiddebugkey -storepass android`)
-   so test builds keep working.
+   so test builds keep working, and, after the first upload, the Google Play
+   app signing SHA-1 (§2).
 2. **API restrictions:** restrict to *Identity Toolkit API* and *Token Service
    API* (all LearnLite uses).
 3. Check: sign in on a debug build and on a release build. If sign-in fails

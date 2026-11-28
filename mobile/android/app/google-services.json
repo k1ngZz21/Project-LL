@@ -13,7 +13,12 @@
           "package_name": "com.example.learnlite"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "593696228310-mfj8kto2i9akr3r62uj7t9p12apbtqcn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDfrdBxQFY4Uo3AraL31G8oQqiEuWSNn2w"
@@ -21,7 +26,57 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "593696228310-mfj8kto2i9akr3r62uj7t9p12apbtqcn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:593696228310:android:d2de97fc53f294eff8da77",
+        "android_client_info": {
+          "package_name": "com.innobytes.learnlite"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "593696228310-ectq93qg86dvp3gi8tv5jm4jvlkriu39.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.innobytes.learnlite",
+            "certificate_hash": "3ebda3161418cbc2ae2ce435d97a9f4d8fb5961b"
+          }
+        },
+        {
+          "client_id": "593696228310-p52jkf10euitsitgdfut0l4j4h5vl84a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.innobytes.learnlite",
+            "certificate_hash": "1698e50a3d83525e1110a0d4efd326182b157170"
+          }
+        },
+        {
+          "client_id": "593696228310-mfj8kto2i9akr3r62uj7t9p12apbtqcn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDfrdBxQFY4Uo3AraL31G8oQqiEuWSNn2w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "593696228310-mfj8kto2i9akr3r62uj7t9p12apbtqcn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

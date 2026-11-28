@@ -14,7 +14,7 @@ A phase is COMPLETED only after its verification has passed. The plan is in [MAS
 | 6 | Firebase cloud sync | DEFERRED (D2) | 2026-11-19 |
 | 7 | Security and error handling | PARTIALLY COMPLETED (bridge hardening and rate limiting done 2026-11-21; API-key restriction and optional revoked-token check are owner actions) | 2026-11-21 |
 | 8 | UI/UX polish and physical device testing | PARTIALLY COMPLETED (2026-11-21 UI and first-time-user fixes verified by automated tests and partly on the emulator; physical-phone pass not started) | 2026-11-21 |
-| 9 | Release build and documentation | PARTIALLY COMPLETED (application ID needs the owner's Firebase registration) | 2026-11-20 |
+| 9 | Release build and documentation | PARTIALLY COMPLETED (application ID done 2026-11-28; phone sign-in check and Play signing fingerprints remain) | 2026-11-28 |
 
 **Mapping to the seven-phase plan** (`mobile/.cursor/rules/Phase.md.txt`): its Phase 1 (auth) = Phase 2 here; 2 (SQLite) = 3; 3 (auth ↔ SQLite) = 2 and 3; 4 (offline modules) = 4; 5 (Tutor) = 5; 6 (UI/testing) = 1, 7 and 8; 7 (build/docs) = 9. "Firebase synchronization" in later briefs is read as the account ↔ local-profile link (verified in Phase 2); a cloud database stays out of scope by D2 and `learnlite.mdc` §9.
 
@@ -153,7 +153,7 @@ Status: **PARTIALLY COMPLETED.** Every item is done or justified except the API-
 
 | Task | Status | Evidence |
 |---|---|---|
-| 9.1 Real application ID | BLOCKED (owner) | Needs the owner to choose an ID and register it in Firebase (OWNER_ACTIONS.md §2, with exact commands). Not chosen by the engineer to avoid claiming an identifier the owner may not control. |
+| 9.1 Real application ID | COMPLETED (2026-11-28); phone check open | Owner-approved `com.innobytes.learnlite`, registered in Firebase as `1:593696228310:android:d2de97fc53f294eff8da77` with the release SHA-1/SHA-256 and debug SHA-1. Namespace kept `com.example.learnlite` on purpose (OWNER_ACTIONS.md §2). Release APK and AAB checked: package `com.innobytes.learnlite`, that Firebase App ID, release certificate SHA-1 `16:98:E5:…:71:70`. Analyze clean, Flutter 332/332, backend 97/97, web build OK. Sign-in on a phone with the new ID not yet tested. |
 | 9.2 Release signing | COMPLETED | `tool/create_release_keystore.ps1` created an RSA-4096 upload key (2026-11-20); Gradle finds it automatically. Release APKs verified with `apksigner`: SHA-256 `9b32465d…0e2cc4dc`. The owner must back it up (OWNER_ACTIONS.md §1). |
 | 9.3 Release APK smoke test | COMPLETED (emulator) | `flutter build apk --release` (57 MB). Installed with `adb install -r` over the debug build (same certificate `2fab0f91…264a`): opened signed in as account A; Home, Lessons (modules listed), Quiz and Progress correct; Tutor answered over LAN HTTP. Reinstalling the debug build afterwards: on-device database **identical** to the snapshot taken before (integrity ok, 2 learners, XP 27/27, 315 vocabulary rows, 0 duplicate keys, same counts in every table). |
 | 9.4 README and docs | COMPLETED | README rewritten; this file, SYSTEM_AUDIT and IMPLEMENTATION_NOTES updated. |
@@ -237,7 +237,7 @@ The APKs in `release/` were built from commit `f131e9d` and **do not include thi
 | Character editor responsiveness on a real phone | 8 | OPEN: repaint fix applied; recheck on the device |
 | Audio recordings | 4 | OWNER ACTION (§6); inventory ready |
 | Firebase API key restriction | 7 | OWNER ACTION (§3) |
-| Permanent Android application ID | 9 | OWNER ACTION (§2) |
+| Permanent Android application ID | 9 | DONE (2026-11-28, `com.innobytes.learnlite`); phone sign-in check and Play app-signing fingerprints open (§2) |
 | Revoked-token checking on the bridge (optional; needs a service-account file) | 7 | OWNER ACTION (§7); **not active** today |
 | Bridge rate limiting | 7 | DONE (automated), see above |
 

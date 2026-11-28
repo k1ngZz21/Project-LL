@@ -13,9 +13,12 @@ flutter pub get
 flutter run
 ```
 
-The Android application ID is `com.example.learnlite`. The Android Firebase
-configuration at `android/app/google-services.json` belongs to project
-`learnlite-f1dd5` and registers that exact package. The Google Services Gradle
+The Android application ID is `com.innobytes.learnlite` (the Kotlin
+`namespace` and `MainActivity` package stay `com.example.learnlite`). The
+Android Firebase configuration at `android/app/google-services.json` belongs
+to project `learnlite-f1dd5` and must register that exact package; Android
+builds fail until the configuration for the new Firebase Android app is
+downloaded (OWNER_ACTIONS.md §2). The Google Services Gradle
 plugin supplies its options to the Android Firebase SDK. When no Dart-defined
 options are provided, Android initializes Firebase from that native
 configuration. The app rejects a different Firebase project ID.

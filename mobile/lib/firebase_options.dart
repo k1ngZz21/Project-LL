@@ -38,7 +38,7 @@ abstract final class FirebaseOptionsConfig {
       return 'Firebase project ID must be $expectedProjectId. Check the LearnLite build configuration.';
     }
     if (apiKey.isEmpty || appId.isEmpty || messagingSenderId.isEmpty) {
-      return 'Firebase Android client options are missing. Obtain the API key, Android app ID, and project number from Firebase Console for com.example.learnlite.';
+      return 'Firebase Android client options are missing. Obtain the API key, Android app ID, and project number from Firebase Console for com.innobytes.learnlite.';
     }
     if (kIsWeb && authDomain.isEmpty) {
       return 'Firebase web auth domain is missing from the LearnLite configuration.';
