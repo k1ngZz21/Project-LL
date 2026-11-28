@@ -796,6 +796,29 @@ class AdminSecurity:
         context = self.context_dependency(current_uid)
         perm = lambda name: self.require(context, name)  # noqa: E731
 
+        @app.get("/auth/role")
+        def account_role(uid: str = Depends(current_uid)) -> dict[str, Any]:
+            """Role detection after the shared sign-in. Any verified Firebase
+            account may ask (learners get no roles). Read-only: it starts no
+            admin session and writes nothing, so learners signing in leave no
+            audit noise. The roles come from this server's registry only."""
+            with self.read() as connection:
+                _, roles, reason = self.resolve(connection, uid)
+                permissions = self.permissions_for(connection, roles)
+            if roles:
+                status = "active"
+            elif reason == "suspended":
+                status = "suspended"
+            else:
+                status = "learner"
+            return {
+                "uid": uid,
+                "is_admin": bool(roles),
+                "status": status,
+                "roles": sorted(roles),
+                "permissions": sorted(permissions),
+            }
+
         @app.post("/admin/sessions", status_code=201)
         def start_session(request: Request, uid: str = Depends(current_uid)) -> dict[str, Any]:
             claims = getattr(request.state, "firebase_claims", None) or {}

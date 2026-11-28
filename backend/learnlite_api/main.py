@@ -112,6 +112,15 @@ class Settings:
         default_factory=lambda: os.getenv("LEARNLITE_LEGACY_ROUTES", "false").lower()
         in {"1", "true", "yes"}
     )
+    # Classroom server mode for the admin console: the bridge routes plus the
+    # /admin/* routes. Unlike legacy_routes it does not serve the old learner
+    # account routes, which include a server-side password sign-in
+    # (/auth/login) and account creation (/auth/register) that would bypass
+    # the app's one Firebase sign-in.
+    admin_routes: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ADMIN_ROUTES", "false").lower()
+        in {"1", "true", "yes"}
+    )
     # FastAPI's /docs, /redoc and /openapi.json describe the API to anyone on
     # the network (OWASP API9). Off unless explicitly enabled for development.
     api_docs: bool = field(
@@ -1343,7 +1352,7 @@ def _make_app(settings: Settings) -> FastAPI:
 
     def body_limit_for(path: str) -> int:
         # Only the legacy resource upload (off by default) takes large files.
-        if settings.legacy_routes and path == "/admin/resources":
+        if (settings.legacy_routes or settings.admin_routes) and path == "/admin/resources":
             return MAX_UPLOAD_BYTES
         return MAX_REQUEST_BODY_BYTES
 
@@ -2729,7 +2738,9 @@ def _make_app(settings: Settings) -> FastAPI:
         app.router.routes[:] = [
             route
             for route in app.router.routes
-            if not _is_legacy_path(getattr(route, "path", ""))
+            if not _is_legacy_path(
+                getattr(route, "path", ""), admin_routes=settings.admin_routes
+            )
         ]
     return app
 
@@ -2739,6 +2750,7 @@ def _make_app(settings: Settings) -> FastAPI:
 BRIDGE_PATHS = frozenset(
     {
         "/health",
+        "/auth/role",
         "/ai/chat",
         "/content/sync",
         "/content/progress",
@@ -2750,8 +2762,17 @@ _FRAMEWORK_PATHS = frozenset(
 )
 
 
-def _is_legacy_path(path: str) -> bool:
-    return bool(path) and path not in BRIDGE_PATHS and path not in _FRAMEWORK_PATHS
+def _is_admin_path(path: str) -> bool:
+    return path.startswith("/admin/")
+
+
+def _is_legacy_path(path: str, *, admin_routes: bool = False) -> bool:
+    if not path or path in BRIDGE_PATHS or path in _FRAMEWORK_PATHS:
+        return False
+    # Admin mode adds the admin console's routes (RBAC, sessions and audit in
+    # admin_security.py), but never the legacy learner and password routes
+    # (/auth/register, /auth/login, /modules, /rewards, ...).
+    return not (admin_routes and _is_admin_path(path))
 
 
 app = _make_app(Settings())

@@ -69,6 +69,7 @@ class BridgeModeTest(unittest.TestCase):
             paths,
             {
                 "/health",
+                "/auth/role",
                 "/ai/chat",
                 "/content/sync",
                 "/content/progress",
