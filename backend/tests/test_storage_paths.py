@@ -86,6 +86,66 @@ class StoragePathTests(unittest.TestCase):
             self.assertIn("LEARNLITE_RESOURCE_DIR", str(caught.exception))
             self.assertNotIn("LEARNLITE_DB_PATH", str(caught.exception))
 
+    def _check_in_bundle(self, **env: str) -> str | None:
+        """Runs the startup check as on Vercel: VERCEL=1, cwd = bundle = ROOT.
+
+        Returns the error message, or None when the paths are accepted. Only
+        the check runs, so nothing is created.
+        """
+        with tempfile.TemporaryDirectory() as bundle:
+            previous = os.getcwd()
+            os.chdir(bundle)
+            try:
+                with clean_env(VERCEL="1", **env), mock.patch.object(main, "ROOT", Path(bundle)):
+                    try:
+                        main._check_storage_paths(main.Settings())
+                    except RuntimeError as error:
+                        return str(error)
+                    return None
+            finally:
+                os.chdir(previous)
+
+    def test_tmp_paths_pass_validation(self):
+        self.assertIsNone(
+            self._check_in_bundle(
+                LEARNLITE_DB_PATH="/tmp/learnlite/learnlite.sqlite3",
+                LEARNLITE_RESOURCE_DIR="/tmp/learnlite/resources",
+            )
+        )
+
+    def test_path_inside_bundle_is_rejected(self):
+        with tempfile.TemporaryDirectory() as bundle:
+            with clean_env(VERCEL="1"), mock.patch.object(main, "ROOT", Path(bundle)):
+                settings = main.Settings(
+                    database_path=Path(bundle) / "data" / "learnlite.sqlite3",
+                    resource_dir=Path(bundle) / "data" / "resources",
+                )
+                with self.assertRaises(RuntimeError) as caught:
+                    main._check_storage_paths(settings)
+        self.assertIn("read-only deployment bundle", str(caught.exception))
+
+    def test_quoted_value_is_rejected_and_shown(self):
+        message = self._check_in_bundle(
+            LEARNLITE_DB_PATH='"/tmp/learnlite/learnlite.sqlite3"',
+            LEARNLITE_RESOURCE_DIR="/tmp/learnlite/resources",
+        )
+        self.assertIsNotNone(message)
+        self.assertIn("LEARNLITE_DB_PATH is set to '\"/tmp/learnlite/learnlite.sqlite3\"'", message)
+        self.assertNotIn("LEARNLITE_RESOURCE_DIR", message)
+
+    def test_pasted_name_equals_value_is_rejected_and_shown(self):
+        message = self._check_in_bundle(
+            LEARNLITE_DB_PATH="/tmp/learnlite/learnlite.sqlite3",
+            LEARNLITE_RESOURCE_DIR="LEARNLITE_RESOURCE_DIR=/tmp/learnlite/resources",
+        )
+        self.assertIsNotNone(message)
+        self.assertIn("LEARNLITE_RESOURCE_DIR is set to 'LEARNLITE_RESOURCE_DIR=/tmp", message)
+
+    def test_missing_variables_are_reported_as_not_set(self):
+        message = self._check_in_bundle()
+        self.assertIn("LEARNLITE_DB_PATH is not set", message)
+        self.assertIn("LEARNLITE_RESOURCE_DIR is not set", message)
+
     def test_unwritable_path_gives_a_clear_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             blocker = Path(tmp) / "not-a-folder"

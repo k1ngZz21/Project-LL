@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import time
@@ -27,6 +28,7 @@ from . import admin_security
 
 
 ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger("learnlite")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -1341,20 +1343,34 @@ def _check_storage_paths(settings: Settings) -> None:
     if not os.getenv("VERCEL"):
         return
     bundle = ROOT.resolve()
-    bundled = [
-        name
-        for name, path in (
-            ("LEARNLITE_DB_PATH", settings.database_path),
-            ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
-        )
-        if path.resolve().is_relative_to(bundle)
-    ]
-    if bundled:
-        raise RuntimeError(
+    problems = []
+    for name, path in (
+        ("LEARNLITE_DB_PATH", settings.database_path),
+        ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
+    ):
+        resolved = path.resolve()
+        if not resolved.is_relative_to(bundle):
+            logger.info("LearnLite storage: %s = %s", name, resolved)
+            continue
+        # Paths are not secrets; the raw value is shown (shortened) so that
+        # quotes, spaces or a pasted "NAME=value" line are visible in the log.
+        raw = os.getenv(name)
+        if raw is None:
+            problems.append(f"{name} is not set in this deployment's environment")
+        else:
+            problems.append(
+                f"{name} is set to {raw[:120]!r}, which resolves to {resolved}; "
+                "it must be an absolute path outside the bundle, without quotes or spaces"
+            )
+    if problems:
+        message = (
             "LearnLite storage is inside the read-only deployment bundle "
-            f"({bundle}). Set {' and '.join(bundled)} to a writable location in "
-            "this deployment's environment variables, then redeploy."
+            f"({bundle}): {'; '.join(problems)}. Fix it in this deployment's "
+            "environment variables (Preview or Production, and the branch it "
+            "applies to), then redeploy."
         )
+        logger.error(message)
+        raise RuntimeError(message)
 
 
 def _make_app(settings: Settings) -> FastAPI:
