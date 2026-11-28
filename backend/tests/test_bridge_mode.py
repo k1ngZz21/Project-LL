@@ -53,6 +53,13 @@ class BridgeModeTest(unittest.TestCase):
                 response = getattr(client, method)(path)
                 self.assertEqual(response.status_code, 404, f"{method} {path}")
             self.assertEqual(client.get("/health").status_code, 200)
+            # The root address says what the service is, with no data.
+            root = client.get("/")
+            self.assertEqual(root.status_code, 200)
+            self.assertEqual(
+                root.json(),
+                {"service": "LearnLite API", "status": "running", "health": "/health"},
+            )
             # The Tutor route exists and still demands a Firebase token.
             self.assertEqual(
                 client.post("/ai/chat", json={"messages": MESSAGES}).status_code,
