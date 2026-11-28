@@ -3,8 +3,10 @@ import 'package:printing/printing.dart';
 
 import '../../app/app_colors.dart';
 import '../../core/offline_content_store.dart';
+import '../../core/server_content_sync.dart';
 import '../../core/vocabulary_pdf.dart';
 import '../../core/user_message.dart';
+import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
@@ -84,14 +86,20 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
 
   /// Opens (print/preview, which includes "Save as PDF") or shares a saved
   /// PDF pack. Both work offline because the bytes are on the device.
-  Future<void> _openPdf(ContentPackDescriptor pack, {bool share = false}) async {
+  Future<void> _openPdf(
+    ContentPackDescriptor pack, {
+    bool share = false,
+  }) async {
     setState(() => _errorMessage = null);
     try {
       final bytes = await widget.gateway.fetchResourceBytes(
         vocabularyPdfResourceKey,
       );
       if (share) {
-        await Printing.sharePdf(bytes: bytes, filename: vocabularyPdfResourceKey);
+        await Printing.sharePdf(
+          bytes: bytes,
+          filename: vocabularyPdfResourceKey,
+        );
       } else {
         await Printing.layoutPdf(
           name: vocabularyPdfResourceKey,
@@ -103,7 +111,8 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
         setState(
           () => _errorMessage = userMessage(
             error,
-            fallback: 'The word list could not be opened. Remove it and '
+            fallback:
+                'The word list could not be opened. Remove it and '
                 'download it again.',
           ),
         );
@@ -131,7 +140,8 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
               children: [
                 const SectionHeader(
                   title: 'Offline Content Packs',
-                  subtitle: 'Save lessons and the word list on this device '
+                  subtitle:
+                      'Save lessons and the word list on this device '
                       'so they open without internet.',
                 ),
                 const SizedBox(height: 16),
@@ -170,8 +180,7 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                                       snapshot.hasError
                                           ? userMessage(
                                               snapshot.error,
-                                              fallback:
-                                                  'Storage usage is unavailable right now.',
+                                              fallback: 'Storage usage is unavailable right now.',
                                             )
                                           : '${_formatSize(snapshot.data ?? 0)} stored on this device',
                                       style: Theme.of(context)
@@ -196,6 +205,13 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                     ),
                   ),
                 ),
+                if (widget.gateway case final ContentSyncProvider provider) ...[
+                  const SizedBox(height: 12),
+                  ServerSyncCard(
+                    sync: provider.contentSync,
+                    onSynced: _refresh,
+                  ),
+                ],
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 12),
                   Text(
@@ -305,9 +321,7 @@ class _PackCard extends StatelessWidget {
             'pdf' => Icons.picture_as_pdf_rounded,
             _ => Icons.auto_stories_rounded,
           },
-          tone: pack.type == 'module'
-              ? IconBadgeTone.red
-              : IconBadgeTone.gold,
+          tone: pack.type == 'module' ? IconBadgeTone.red : IconBadgeTone.gold,
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -355,8 +369,14 @@ class _PackCard extends StatelessWidget {
               if (onOpen != null)
                 const PopupMenuItem(value: 'open', child: Text('Open')),
               if (onShare != null)
-                const PopupMenuItem(value: 'share', child: Text('Share or save')),
-              const PopupMenuItem(value: 'remove', child: Text('Remove download')),
+                const PopupMenuItem(
+                  value: 'share',
+                  child: Text('Share or save'),
+                ),
+              const PopupMenuItem(
+                value: 'remove',
+                child: Text('Remove download'),
+              ),
             ],
             child: const StatusPill(
               icon: Icons.check_circle_rounded,
@@ -373,4 +393,150 @@ class _PackCard extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Shows when lessons were last downloaded from the classroom server and
+/// lets the learner download the latest ones.
+class ServerSyncCard extends StatefulWidget {
+  const ServerSyncCard({required this.sync, this.onSynced, super.key});
+
+  final ServerContentSync sync;
+  final VoidCallback? onSynced;
+
+  @override
+  State<ServerSyncCard> createState() => _ServerSyncCardState();
+}
+
+class _ServerSyncCardState extends State<ServerSyncCard> {
+  late Future<DateTime?> _lastSync = widget.sync.lastSync();
+  bool _syncing = false;
+  ContentSyncProgress? _progress;
+  String? _message;
+  bool _failed = false;
+
+  Future<void> _syncNow() async {
+    if (_syncing) return;
+    setState(() {
+      _syncing = true;
+      _progress = null;
+      _message = null;
+      _failed = false;
+    });
+    try {
+      final result = await widget.sync.sync(
+        onProgress: (progress) {
+          if (mounted) setState(() => _progress = progress);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _message = result.summary;
+        _lastSync = widget.sync.lastSync();
+      });
+      widget.onSynced?.call();
+    } on ContentSyncFailure catch (error) {
+      if (mounted) {
+        setState(() {
+          _message = error.message;
+          _failed = true;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _syncing = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  String _describe(DateTime? time) {
+    if (time == null) return 'Not synced on this device yet.';
+    final ago = DateTime.now().difference(time);
+    final when = ago.inMinutes < 1
+        ? 'just now'
+        : ago.inMinutes < 60
+        ? '${ago.inMinutes} min ago'
+        : ago.inHours < 24
+        ? '${ago.inHours} h ago'
+        : '${ago.inDays} day${ago.inDays == 1 ? '' : 's'} ago';
+    return 'Last synced $when.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final configProblem = widget.sync.configurationMessage;
+    final theme = Theme.of(context);
+    return LearnLiteCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const IconBadge(
+                icon: Icons.cloud_sync_rounded,
+                tone: IconBadgeTone.red,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Classroom server',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 3),
+                    FutureBuilder<DateTime?>(
+                      future: _lastSync,
+                      builder: (context, snapshot) => Text(
+                        configProblem ?? _describe(snapshot.data),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.gray,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                key: const ValueKey('sync-now'),
+                onPressed: configProblem == null && !_syncing ? _syncNow : null,
+                icon: _syncing
+                    ? const InlineSpinner(
+                        size: 16,
+                        color: AppColors.gray,
+                        label: 'Syncing',
+                      )
+                    : const Icon(Icons.sync_rounded, size: 18),
+                label: Text(_syncing ? 'Syncing' : 'Sync now'),
+              ),
+            ],
+          ),
+          if (_syncing) ...[
+            const SizedBox(height: 12),
+            TaskProgress(
+              key: const ValueKey('sync-progress'),
+              label: _progress?.label ?? 'Checking the classroom server',
+              value: _progress?.fraction,
+              detail: _progress?.detail,
+            ),
+          ],
+          if (_message != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _message!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: _failed ? AppColors.primary : AppColors.success,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

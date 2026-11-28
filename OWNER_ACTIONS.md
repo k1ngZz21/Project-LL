@@ -88,7 +88,23 @@ inbox and the live project:
 
 ## 5. Physical phone pass (Phase 8)
 
-Install `release/LearnLite-1.0.0-arm64-v8a.apk` on the TECNO Spark Go 2 (use
+**Updated 2026-11-21:** follow [docs/PHASE8_DEVICE_CHECKLIST.md](docs/PHASE8_DEVICE_CHECKLIST.md).
+
+**Tutor network blocker (2026-11-21):** the PC is on "GALVEZ PESOWIFI"
+(`10.0.10.5`), which Windows classifies as a **Public** network. Coin-operated
+public hotspots usually block traffic between devices, and plain HTTP there
+would expose learners' sign-in tokens. You chose to wait for a private network.
+For the Tutor test, put the PC and the phone on a Wi-Fi router or phone
+hotspot that you control, set that network to **Private** in Windows
+(Settings > Network & internet > Wi-Fi > the network > Private), and then
+follow checklist steps 0a-0d. Offline features can be tested now with the
+APKs built without a Tutor address.
+The APKs in `release/` predate the 2026-11-21 work, so build a new one with
+the checklist's step 0d. You must do the Tutor setup yourself (it was not
+done for you): find the PC's current Wi-Fi IP, add the firewall rule for TCP
+8000, start the bridge, and build with that IP.
+
+Earlier instructions, kept for reference: install `release/LearnLite-1.0.0-arm64-v8a.apk` on the TECNO Spark Go 2 (use
 the universal APK if Android says the app is not compatible). Android will
 refuse it over the old debug build because the signature differs; uninstalling
 that build first deletes the phone's local progress. Then: register or sign
@@ -105,7 +121,72 @@ the project, and none could be found that may be redistributed. LearnLite
 will not invent either. To add them:
 
 - **Audio:** recordings by a fluent speaker who agrees to their use (written
-  permission), one file per workbook entry, named by its workbook row. Admins
+  permission), one file per workbook entry, named by its workbook row. The
+  full list of the **251 entries** that need a recording, with a suggested
+  file name for each, is in
+  [docs/AUDIO_RECORDING_INVENTORY.csv](docs/AUDIO_RECORDING_INVENTORY.csv).
+  None exist yet. Admins
   can attach audio per entry in the Dictionary admin screen today.
 - **Review:** a fluent speaker marks entries verified in the admin screen;
   the word-list PDF and dictionary then show "Verified".
+
+## 7. Optional: revoked-token checking on the Tutor bridge
+
+Today the bridge verifies every Firebase ID token's signature, project,
+issuer, expiry and verified email, but it **cannot tell whether a token was
+revoked** (for example after "sign out everywhere" or a disabled account) until
+the token expires, which takes up to 1 hour. Checked 2026-11-21:
+`FIREBASE_ADMIN_CREDENTIALS` is not set and no service-account file exists.
+
+To enable it:
+
+1. Firebase Console → Project settings → Service accounts → *Generate new
+   private key*. Save the JSON **outside OneDrive and git**, for example
+   `C:\secure\learnlite-admin.json`, readable only by your user.
+2. Before starting the bridge:
+   `$env:FIREBASE_ADMIN_CREDENTIALS = "C:\secure\learnlite-admin.json"`.
+3. Never commit, email or share this file; it grants admin access to the
+   Firebase project. If it leaks, delete the key in the Console.
+
+## 8. Approve the Terms and Conditions text
+
+Registration asks learners to agree to the Terms and Conditions, but no
+approved text exists in the project. The "Read" link now opens a short
+statement of what the app actually does with data (Firebase Authentication
+for login, learning data only on the device, Tutor questions only to the
+classroom computer, vocabulary pending review) and says the full terms are
+not published yet. Provide the approved text (or a link to it), and it will
+replace that statement. It was not written for you, because legal wording
+must come from you or your institution.
+
+## 9. Decide on the launcher icon
+
+The launch screen now uses the app's dark background. The launcher icon is
+still the orange "L" speech bubble, while the app itself uses the red, gold,
+and black diamond mark. Decide which mark represents LearnLite; replacing the
+icon is a small change once you decide.
+
+## 10. Admin interface (web build) — after the 2026-11-28 merge
+
+The separate `admin LL` app is now the web build of `mobile/` (see
+[docs/ADMIN_MIGRATION.md](docs/ADMIN_MIGRATION.md)). A Firebase **Web app**
+"LearnLite Admin" (`1:593696228310:web:05b9de42c02417eef8da77`) was
+registered in `learnlite-f1dd5` for it. Its browser key
+(`AIzaSyCKk9-…ZWBZk`) is separate from the Android key, so restricting the
+Android key (§3) no longer affects the admin.
+
+1. **Restrict the browser key:** Google Cloud Console → Credentials → "Browser
+   key (auto created by Firebase)": Application restrictions → Websites → add
+   the origins you serve the admin from (for example `http://localhost:5000/*`);
+   API restrictions → *Identity Toolkit API* and *Token Service API*.
+2. **First real admin sign-in:** run `backend\start_admin_server.ps1 -Web`,
+   then the admin (README → "Admin interface (web)") and sign in with the
+   account in `FIREBASE_ADMIN_UIDS`. Check Dashboard, Modules, Dictionary,
+   Security and Sign out.
+3. **Delete `C:\admin LL`** once step 2 works. It is not under git, so the
+   deletion cannot be undone; everything it held is in `mobile/` or listed in
+   the migration log.
+4. **Phone check of the student build:** the emulator could not show the
+   release build on 2026-11-28 (system ANRs). Install
+   `mobile\build\app\outputs\flutter-apk\app-arm64-v8a-release.apk` on a phone
+   and sign in.

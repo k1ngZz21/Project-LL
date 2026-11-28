@@ -93,4 +93,64 @@ void main() {
     ]);
     expect(bodies.last.containsKey('context'), isFalse);
   });
+
+  group('Cebuano and Filipino questions', () {
+    LocalVocabularyEntry withCebuano(
+      String english,
+      String cebuano,
+      String subanen,
+      int row,
+    ) => LocalVocabularyEntry(
+      english: english,
+      bisaya: cebuano,
+      subanen: subanen,
+      module: '1 · Basic Greetings',
+      topic: 'Greetings by time of day',
+      variety: '',
+      alternateForms: '',
+      source: '',
+      reviewStatus: 'Pending review',
+      notes: '',
+      sourceFile: 'LearnLite-Subanen-Vocabulary.xlsx',
+      sourceRow: row,
+    );
+
+    final bilingual = [
+      withCebuano('Good day', 'Maayong adlaw', 'gempya gendao', 2),
+      withCebuano('Good morning', 'Maayong buntag', 'gempya seselem', 3),
+      withCebuano('Good evening', 'Maayong gabii', 'placeholder-evening', 4),
+    ];
+
+    test('a Cebuano question finds entries by their Cebuano meaning', () {
+      final result = relevantVocabulary(
+        'Unsaon nako pag-ingon og maayong buntag sa Subanen?',
+        bilingual,
+      );
+      expect(result.first.subanen, 'gempya seselem',
+          reason: 'matches both "maayong" and "buntag"');
+    });
+
+    test('Cebuano and Filipino question words alone match nothing', () {
+      expect(
+        relevantVocabulary('Unsa ang kahulogan sa pulong?', bilingual),
+        isEmpty,
+      );
+      expect(
+        relevantVocabulary('Ano ang ibig sabihin ng salita?', bilingual),
+        isEmpty,
+      );
+    });
+
+    test('the context carries the Cebuano meaning when the workbook has one',
+        () {
+      expect(tutorContext([bilingual[1]]), [
+        {
+          'english': 'Good morning',
+          'cebuano': 'Maayong buntag',
+          'subanen': 'gempya seselem',
+          'status': 'Pending review',
+        },
+      ]);
+    });
+  });
 }

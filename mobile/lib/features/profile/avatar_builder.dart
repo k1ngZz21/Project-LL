@@ -47,9 +47,7 @@ class AvatarBuilder extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text('Character', style: textTheme.titleSmall),
-            ),
+            Expanded(child: Text('Character', style: textTheme.titleSmall)),
             TextButton.icon(
               key: const ValueKey('avatar-surprise'),
               onPressed: _surprise,
@@ -74,9 +72,8 @@ class AvatarBuilder extends StatelessWidget {
                         ? design.earrings
                         : false,
                   ),
-                  onTap: () => onChanged(
-                    design.copyWith(gender: gender, hairStyle: 0),
-                  ),
+                  onTap: () =>
+                      onChanged(design.copyWith(gender: gender, hairStyle: 0)),
                 ),
               ),
               if (gender == AvatarGender.female) const SizedBox(width: 12),

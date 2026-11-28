@@ -1,0 +1,565 @@
+import 'package:flutter/material.dart';
+
+import '../data/admin_store.dart';
+import '../glassy/glassy.dart';
+import '../learnlite/models.dart';
+import 'admin_shell.dart' show AdminPage;
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key, required this.store, required this.onNavigate});
+
+  final AdminStore store;
+  final ValueChanged<AdminPage> onNavigate;
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  @override
+  void initState() {
+    super.initState();
+    final s = widget.store;
+    if (s.summary.data == null && !s.summary.loading) {
+      // After this frame: loading notifies listeners, which must not happen during build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) s.loadDashboard();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final state = widget.store.summary;
+        final data = state.data;
+        if (data == null) {
+          if (state.error != null) {
+            return GlassPanel(
+              child: GlassMessage(
+                icon: Icons.cloud_off_rounded,
+                color: GlassTokens.danger,
+                title: 'Could not load the dashboard',
+                message: state.error,
+                action: GlassButton(
+                  label: 'Try again',
+                  icon: Icons.refresh_rounded,
+                  onPressed: widget.store.loadDashboard,
+                ),
+              ),
+            );
+          }
+          return const Center(child: CircularProgressIndicator());
+        }
+        return _DashboardBody(data: data, store: widget.store, onNavigate: widget.onNavigate);
+      },
+    );
+  }
+}
+
+class _DashboardBody extends StatelessWidget {
+  const _DashboardBody({required this.data, required this.store, required this.onNavigate});
+
+  final AdminSummary data;
+  final AdminStore store;
+  final ValueChanged<AdminPage> onNavigate;
+
+  /// Shortcuts for what this administrator's role allows, most relevant first.
+  List<Widget> _quickActions() {
+    final s = store;
+    final actions = <(String, IconData, AdminPage)>[
+      if (s.can('modules.edit'))
+        ('Manage modules', Icons.menu_book_rounded, AdminPage.modules)
+      else if (s.can('modules.publish'))
+        ('Publish modules', Icons.public_rounded, AdminPage.modules)
+      else if (s.can('modules.view'))
+        ('View modules', Icons.menu_book_rounded, AdminPage.modules),
+      if (s.can('dictionary.verify'))
+        ('Review dictionary', Icons.translate_rounded, AdminPage.dictionary)
+      else if (s.can('dictionary.edit'))
+        ('Edit dictionary', Icons.translate_rounded, AdminPage.dictionary)
+      else if (s.can('dictionary.view'))
+        ('View dictionary', Icons.translate_rounded, AdminPage.dictionary),
+      if (s.canAny(['security.view', 'admins.view', 'audit.view']))
+        ('Security', Icons.shield_outlined, AdminPage.security),
+    ];
+    return [
+      for (var i = 0; i < actions.length; i++)
+        GlassButton(
+          label: actions[i].$1,
+          icon: actions[i].$2,
+          variant: i == 0 ? GlassButtonVariant.primary : GlassButtonVariant.ghost,
+          onPressed: () => onNavigate(actions[i].$3),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stats = [
+      _Stat('Modules', data.totalModules, Icons.menu_book_rounded, GlassTokens.accent),
+      _Stat('Published', data.publishedModules, Icons.public_rounded, GlassTokens.success),
+      _Stat('Lessons', data.totalLessons, Icons.school_rounded, const Color(0xFFE07A1F)),
+      _Stat('Verified words', data.verifiedEntries, Icons.verified_rounded, GlassTokens.success),
+      _Stat('Resources', data.uploadedResources, Icons.perm_media_rounded, GlassTokens.accent),
+      _Stat('Quiz attempts', data.quizAttempts, Icons.quiz_rounded, GlassTokens.danger),
+    ];
+    return LayoutBuilder(
+      builder: (context, c) {
+        final cols = c.maxWidth >= 1100 ? 3 : 2;
+        final compact = c.maxWidth < 560;
+        final wide = c.maxWidth >= 900;
+        final gap = compact ? 12.0 : 16.0;
+        final cardW = (c.maxWidth - gap * (cols - 1)) / cols;
+        final publishing = _PublishingCard(
+          data: data,
+          onOpen: store.can('modules.view') ? () => onNavigate(AdminPage.modules) : null,
+        );
+        final activity = _ActivityCard(data: data);
+        final identity = store.identity;
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (identity != null) ...[
+                _AccessCard(identity: identity, actions: _quickActions()),
+                SizedBox(height: gap),
+              ],
+              if (store.can('security.view')) ...[
+                _SecurityCard(store: store, onOpen: () => onNavigate(AdminPage.security)),
+                SizedBox(height: gap),
+              ],
+              if (store.summary.error != null) ...[
+                _InlineError(message: store.summary.error!),
+                SizedBox(height: gap),
+              ],
+              Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (var i = 0; i < stats.length; i++)
+                    SizedBox(
+                      width: cardW,
+                      child: _StatCard(stat: stats[i], delay: i, compact: compact),
+                    ),
+                ],
+              ),
+              SizedBox(height: gap),
+              if (wide)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: publishing),
+                      SizedBox(width: gap),
+                      Expanded(child: activity),
+                    ],
+                  ),
+                )
+              else ...[
+                publishing,
+                SizedBox(height: gap),
+                activity,
+              ],
+              SizedBox(height: gap),
+              _UploadsCard(items: data.recentUploads),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Greets the administrator by role and offers the actions it allows.
+class _AccessCard extends StatelessWidget {
+  const _AccessCard({required this.identity, required this.actions});
+
+  final AdminIdentity identity;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final role = identity.roles.isEmpty ? null : identity.roles.first;
+    final readOnly = !identity.canAny([
+      'modules.edit', 'modules.publish', 'modules.delete', 'dictionary.edit',
+      'dictionary.verify', 'dictionary.hide', 'admins.manage',
+    ]);
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.admin_panel_settings_rounded, color: GlassTokens.accent),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'You are signed in as ${identity.rolesLabel}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            [
+              if (role != null && roleInfo[role] != null) roleInfo[role]!.$2,
+              if (readOnly) 'Your access is read-only.',
+            ].join('. '),
+            style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13),
+          ),
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(spacing: 12, runSpacing: 12, children: actions),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Security notifications on the dashboard, for roles that may see them.
+class _SecurityCard extends StatelessWidget {
+  const _SecurityCard({required this.store, required this.onOpen});
+
+  final AdminStore store;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final o = store.security.data;
+    final alerts = o?.alerts ?? const <String>[];
+    final ok = o != null && alerts.isEmpty;
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GlassSectionTitle(
+            'Security',
+            subtitle: o == null
+                ? (store.security.error ?? 'Checking…')
+                : '${o.activeSessions} active session${o.activeSessions == 1 ? '' : 's'} · '
+                    '${o.signIns24h} sign-in${o.signIns24h == 1 ? '' : 's'} in the last 24 hours',
+            trailing: GlassIconButton(
+              icon: Icons.arrow_forward_rounded,
+              tooltip: 'Open security',
+              onPressed: onOpen,
+            ),
+          ),
+          if (o != null) ...[
+            const SizedBox(height: 12),
+            if (ok)
+              const Row(
+                children: [
+                  Icon(Icons.verified_user_outlined, size: 18, color: GlassTokens.success),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('No security alerts.')),
+                ],
+              ),
+            for (final a in alerts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 18, color: GlassTokens.warning),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(a)),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _InlineError extends StatelessWidget {
+  const _InlineError({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded, color: GlassTokens.danger, size: 20),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Showing the last loaded numbers. $message')),
+        ],
+      ),
+    );
+  }
+}
+
+class _Stat {
+  const _Stat(this.label, this.value, this.icon, this.color);
+  final String label;
+  final int value;
+  final IconData icon;
+  final Color color;
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({required this.stat, required this.delay, this.compact = false});
+
+  final _Stat stat;
+  final int delay;
+
+  /// Phone layout: icon above the number, smaller padding.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconSize = compact ? 36.0 : 48.0;
+    final icon = Container(
+      width: iconSize,
+      height: iconSize,
+      decoration: BoxDecoration(
+        color: stat.color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(compact ? 10 : 14),
+        border: Border.all(color: stat.color.withValues(alpha: 0.4)),
+      ),
+      child: Icon(stat.icon, color: stat.color, size: compact ? 18 : 24),
+    );
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          stat.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: GlassTokens.textMuted, fontSize: compact ? 12 : 14),
+        ),
+        const SizedBox(height: 4),
+        TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: stat.value.toDouble()),
+          duration: GlassMotion.of(context, 600 + delay * 60),
+          curve: Curves.easeOutCubic,
+          builder: (_, v, _) => Text(
+            v.round().toString(),
+            style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
+    return GlassPanel(
+      padding: EdgeInsets.all(compact ? 14 : 20),
+      child: Semantics(
+        label: '${stat.label}: ${stat.value}',
+        excludeSemantics: true,
+        child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [icon, const SizedBox(height: 10), text],
+            )
+          : Row(children: [icon, const SizedBox(width: 16), Expanded(child: text)]),
+      ),
+    );
+  }
+}
+
+class _Bar extends StatelessWidget {
+  const _Bar({required this.fraction, this.color, this.height = 12});
+
+  final double fraction;
+  final Color? color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(height),
+      child: Container(
+        height: height,
+        color: Colors.white.withValues(alpha: 0.08),
+        alignment: Alignment.centerLeft,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: fraction.clamp(0, 1).toDouble()),
+          duration: GlassMotion.of(context, 700),
+          curve: Curves.easeOutCubic,
+          builder: (_, v, _) => FractionallySizedBox(
+            widthFactor: v,
+            child: Container(
+              decoration: BoxDecoration(
+                color: color,
+                gradient: color == null ? GlassTokens.warmGradient : null,
+                borderRadius: BorderRadius.circular(height),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PublishingCard extends StatelessWidget {
+  const _PublishingCard({required this.data, required this.onOpen});
+
+  final AdminSummary data;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = data.totalModules;
+    final published = data.publishedModules;
+    final pct = total == 0 ? 0.0 : published / total;
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GlassSectionTitle(
+            'Publishing',
+            subtitle: 'Modules visible to learners',
+            trailing: onOpen == null
+                ? null
+                : GlassIconButton(
+                    icon: Icons.arrow_forward_rounded,
+                    tooltip: 'Open modules',
+                    onPressed: onOpen,
+                  ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${(pct * 100).round()}%',
+                style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: GlassTokens.accent),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '$published of $total published',
+                    style: const TextStyle(color: GlassTokens.textMuted),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _Bar(fraction: pct),
+          const SizedBox(height: 14),
+          Text(
+            total == 0
+                ? 'No modules on the server yet. Create one on the Modules page.'
+                : total - published == 0
+                    ? 'Every module is published.'
+                    : '${total - published} draft module${total - published == 1 ? '' : 's'} waiting to be published.',
+            style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActivityCard extends StatelessWidget {
+  const _ActivityCard({required this.data});
+
+  final AdminSummary data;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = [
+      ('Lessons completed', data.lessonsCompleted, GlassTokens.accent),
+      ('Quizzes submitted', data.quizAttempts, GlassTokens.accent2),
+    ];
+    final maxV = rows.fold<int>(1, (m, r) => r.$2 > m ? r.$2 : m);
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const GlassSectionTitle('Learner activity', subtitle: 'All time, recorded on the server'),
+          const SizedBox(height: 20),
+          for (final (label, value, color) in rows) ...[
+            Row(
+              children: [
+                Expanded(child: Text(label)),
+                Text('$value', style: const TextStyle(fontWeight: FontWeight.w700)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _Bar(fraction: value / maxV, color: color, height: 10),
+            const SizedBox(height: 16),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _UploadsCard extends StatelessWidget {
+  const _UploadsCard({required this.items});
+
+  final List<ResourceItem> items;
+
+  IconData _icon(String type) {
+    if (type.startsWith('audio/')) return Icons.audiotrack_rounded;
+    if (type.startsWith('image/')) return Icons.image_rounded;
+    if (type == 'application/pdf') return Icons.picture_as_pdf_rounded;
+    return Icons.insert_drive_file_rounded;
+  }
+
+  String _size(int b) {
+    if (b >= 1 << 20) return '${(b / (1 << 20)).toStringAsFixed(1)} MB';
+    if (b >= 1 << 10) return '${(b / (1 << 10)).toStringAsFixed(0)} KB';
+    return '$b B';
+  }
+
+  String _ago(DateTime? t) {
+    if (t == null) return '';
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+    if (d.inHours < 24) return '${d.inHours}h ago';
+    return '${d.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const GlassSectionTitle('Recent uploads', subtitle: 'Audio, images and PDFs on the server'),
+          const SizedBox(height: 12),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('No resources uploaded yet.', style: TextStyle(color: GlassTokens.textMuted)),
+            ),
+          for (final r in items)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(_icon(r.mediaType), size: 16, color: GlassTokens.accent),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(r.name, overflow: TextOverflow.ellipsis)),
+                  Text(
+                    '${_size(r.sizeBytes)} · ${_ago(r.createdAt)}',
+                    style: const TextStyle(fontSize: 12, color: GlassTokens.textMuted),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

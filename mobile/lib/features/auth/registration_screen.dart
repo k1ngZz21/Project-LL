@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
 import '../../widgets/decorative_border.dart';
+import '../../widgets/glass_edge_frame.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_brand_mark.dart';
 import '../../widgets/learnlite_card.dart';
@@ -32,7 +33,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   Timer? _availabilityTimer;
-  LearningPreference? _preference;
+  // Both is the sensible default; the learner can still choose one focus.
+  LearningPreference? _preference = LearningPreference.both;
   bool _termsAccepted = false;
   bool _isSubmitting = false;
   bool _obscurePassword = true;
@@ -153,6 +155,18 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Shown in place of the login screen (not pushed as a route), so system
+    // Back would otherwise close the app instead of returning to login.
+    return PopScope(
+      canPop: widget.onLogin == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_isSubmitting) _returnToLogin();
+      },
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Row(
@@ -200,205 +214,228 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                         style: Theme.of(context).textTheme.bodyMedium
                             ?.copyWith(color: AppColors.gray),
                       ),
-                      const SizedBox(height: 18),
-                      const _RegistrationStepIndicator(),
                       const SizedBox(height: 20),
-                      LearnLiteCard(
-                        child: Form(
-                          key: _formKey,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              LearnLiteTextField(
-                                key: const ValueKey('registration-full-name'),
-                                controller: _fullNameController,
-                                label: 'Full Name',
-                                hint: 'Enter your full name',
-                                prefixIcon: Icons.person_outline,
-                                textCapitalization: TextCapitalization.words,
-                                validator: (value) =>
-                                    value == null || value.trim().isEmpty
-                                    ? 'Enter your full name.'
-                                    : null,
-                              ),
-                              const SizedBox(height: 14),
-                              LearnLiteTextField(
-                                key: const ValueKey('registration-email'),
-                                controller: _emailController,
-                                label: 'Email',
-                                hint: 'Enter your email address',
-                                prefixIcon: Icons.email_outlined,
-                                keyboardType: TextInputType.emailAddress,
-                                validator: _validateEmail,
-                              ),
-                              const SizedBox(height: 14),
-                              LearnLiteTextField(
-                                key: const ValueKey('registration-username'),
-                                controller: _usernameController,
-                                label: 'Username',
-                                hint: 'Choose a username',
-                                helperText: _usernameHelpText,
-                                prefixIcon: Icons.alternate_email,
-                                onChanged: _usernameChanged,
-                                validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Choose a username.';
-                                  }
-                                  if (!_validUsername(value.trim())) {
-                                    return 'Use 3–30 letters, numbers, or underscores.';
-                                  }
-                                  return null;
-                                },
-                                suffixIcon: _availabilityIcon,
-                              ),
-                              if (_usernameMessage != null) ...[
-                                const SizedBox(height: 5),
-                                Text(
-                                  _usernameMessage!,
-                                  style: TextStyle(
-                                    color: _usernameAvailable == false
-                                        ? AppColors.primary
-                                        : _usernameAvailable == true
-                                        ? const Color(0xFF3B7A57)
-                                        : AppColors.gray,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 14),
-                              LearnLiteTextField(
-                                key: const ValueKey('registration-password'),
-                                controller: _passwordController,
-                                label: 'Password',
-                                hint: 'Create a password',
-                                prefixIcon: Icons.lock_outline,
-                                obscureText: _obscurePassword,
-                                suffixIcon: IconButton(
-                                  key: const ValueKey(
-                                    'toggle-registration-password-visibility',
-                                  ),
-                                  tooltip: _obscurePassword
-                                      ? 'Show password'
-                                      : 'Hide password',
-                                  onPressed: () => setState(
-                                    () => _obscurePassword = !_obscurePassword,
-                                  ),
-                                  icon: Icon(
-                                    _obscurePassword
-                                        ? Icons.visibility_outlined
-                                        : Icons.visibility_off_outlined,
-                                  ),
-                                ),
-                                validator: _validatePassword,
-                              ),
-                              const SizedBox(height: 14),
-                              LearnLiteTextField(
-                                key: const ValueKey(
-                                  'registration-confirm-password',
-                                ),
-                                controller: _confirmPasswordController,
-                                label: 'Confirm Password',
-                                hint: 'Re-enter your password',
-                                prefixIcon: Icons.lock_reset_outlined,
-                                obscureText: _obscureConfirmPassword,
-                                suffixIcon: IconButton(
-                                  key: const ValueKey(
-                                    'toggle-confirm-password-visibility',
-                                  ),
-                                  tooltip: _obscureConfirmPassword
-                                      ? 'Show password'
-                                      : 'Hide password',
-                                  onPressed: () => setState(
-                                    () => _obscureConfirmPassword =
-                                        !_obscureConfirmPassword,
-                                  ),
-                                  icon: Icon(
-                                    _obscureConfirmPassword
-                                        ? Icons.visibility_outlined
-                                        : Icons.visibility_off_outlined,
-                                  ),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) {
-                                    return 'Confirm your password.';
-                                  }
-                                  if (value != _passwordController.text) {
-                                    return 'Passwords do not match.';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 22),
-                              const SectionHeader(title: 'Learning preference'),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
+                      GlassEdgeFrame(
+                        child: LearnLiteCard(
+                          child: GlassEdgeContent(
+                            child: Form(
+                              key: _formKey,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  for (final preference
-                                      in LearningPreference.values)
-                                    ChoiceChip(
-                                      label: Text(_preferenceLabel(preference)),
-                                      selected: _preference == preference,
-                                      onSelected: _isSubmitting
-                                          ? null
-                                          : (_) => setState(() {
-                                              _preference = preference;
-                                              _errorMessage = null;
-                                            }),
+                                  LearnLiteTextField(
+                                    key: const ValueKey(
+                                      'registration-full-name',
                                     ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              Row(
-                                children: [
-                                  Checkbox(
-                                    value: _termsAccepted,
-                                    onChanged: _isSubmitting
+                                    controller: _fullNameController,
+                                    label: 'Full Name',
+                                    hint: 'Enter your full name',
+                                    prefixIcon: Icons.person_outline,
+                                    textCapitalization:
+                                        TextCapitalization.words,
+                                    validator: (value) =>
+                                        value == null || value.trim().isEmpty
+                                        ? 'Enter your full name.'
+                                        : null,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  LearnLiteTextField(
+                                    key: const ValueKey('registration-email'),
+                                    controller: _emailController,
+                                    label: 'Email',
+                                    hint: 'Enter your email address',
+                                    prefixIcon: Icons.email_outlined,
+                                    keyboardType: TextInputType.emailAddress,
+                                    validator: _validateEmail,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  LearnLiteTextField(
+                                    key: const ValueKey(
+                                      'registration-username',
+                                    ),
+                                    controller: _usernameController,
+                                    label: 'Username',
+                                    hint: 'Choose a username',
+                                    helperText: _usernameHelpText,
+                                    prefixIcon: Icons.alternate_email,
+                                    onChanged: _usernameChanged,
+                                    validator: (value) {
+                                      if (value == null ||
+                                          value.trim().isEmpty) {
+                                        return 'Choose a username.';
+                                      }
+                                      if (!_validUsername(value.trim())) {
+                                        return 'Use 3–30 letters, numbers, or underscores.';
+                                      }
+                                      return null;
+                                    },
+                                    suffixIcon: _availabilityIcon,
+                                  ),
+                                  if (_usernameMessage != null) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      _usernameMessage!,
+                                      style: TextStyle(
+                                        color: _usernameAvailable == false
+                                            ? AppColors.primary
+                                            : _usernameAvailable == true
+                                            ? const Color(0xFF3B7A57)
+                                            : AppColors.gray,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  LearnLiteTextField(
+                                    key: const ValueKey(
+                                      'registration-password',
+                                    ),
+                                    controller: _passwordController,
+                                    label: 'Password',
+                                    hint: 'Create a password',
+                                    prefixIcon: Icons.lock_outline,
+                                    obscureText: _obscurePassword,
+                                    suffixIcon: IconButton(
+                                      key: const ValueKey(
+                                        'toggle-registration-password-visibility',
+                                      ),
+                                      tooltip: _obscurePassword
+                                          ? 'Show password'
+                                          : 'Hide password',
+                                      onPressed: () => setState(
+                                        () => _obscurePassword =
+                                            !_obscurePassword,
+                                      ),
+                                      icon: Icon(
+                                        _obscurePassword
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                      ),
+                                    ),
+                                    validator: _validatePassword,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  LearnLiteTextField(
+                                    key: const ValueKey(
+                                      'registration-confirm-password',
+                                    ),
+                                    controller: _confirmPasswordController,
+                                    label: 'Confirm Password',
+                                    hint: 'Re-enter your password',
+                                    prefixIcon: Icons.lock_reset_outlined,
+                                    obscureText: _obscureConfirmPassword,
+                                    suffixIcon: IconButton(
+                                      key: const ValueKey(
+                                        'toggle-confirm-password-visibility',
+                                      ),
+                                      tooltip: _obscureConfirmPassword
+                                          ? 'Show password'
+                                          : 'Hide password',
+                                      onPressed: () => setState(
+                                        () => _obscureConfirmPassword =
+                                            !_obscureConfirmPassword,
+                                      ),
+                                      icon: Icon(
+                                        _obscureConfirmPassword
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                      ),
+                                    ),
+                                    validator: (value) {
+                                      if (value == null || value.isEmpty) {
+                                        return 'Confirm your password.';
+                                      }
+                                      if (value != _passwordController.text) {
+                                        return 'Passwords do not match.';
+                                      }
+                                      return null;
+                                    },
+                                  ),
+                                  const SizedBox(height: 22),
+                                  const SectionHeader(
+                                    title: 'Learning preference',
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      for (final preference
+                                          in LearningPreference.values)
+                                        ChoiceChip(
+                                          label: Text(
+                                            _preferenceLabel(preference),
+                                          ),
+                                          selected: _preference == preference,
+                                          onSelected: _isSubmitting
+                                              ? null
+                                              : (_) => setState(() {
+                                                  _preference = preference;
+                                                  _errorMessage = null;
+                                                }),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    children: [
+                                      Checkbox(
+                                        value: _termsAccepted,
+                                        onChanged: _isSubmitting
+                                            ? null
+                                            : (value) => setState(() {
+                                                _termsAccepted = value ?? false;
+                                                _errorMessage = null;
+                                              }),
+                                        activeColor: AppColors.primary,
+                                      ),
+                                      const Expanded(
+                                        child: Text(
+                                          'I agree to the Terms and Conditions',
+                                          style: TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'registration-read-terms',
+                                        ),
+                                        onPressed: () =>
+                                            showTermsDialog(context),
+                                        child: const Text('Read'),
+                                      ),
+                                    ],
+                                  ),
+                                  if (_errorMessage != null) ...[
+                                    const SizedBox(height: 8),
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        _errorMessage!,
+                                        style: const TextStyle(
+                                          color: AppColors.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 12),
+                                  LearnLiteButton(
+                                    label: 'Create Account',
+                                    icon: Icons.person_add_alt_1,
+                                    isLoading: _isSubmitting,
+                                    onPressed: _isSubmitting ? null : _submit,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  TextButton(
+                                    onPressed: _isSubmitting
                                         ? null
-                                        : (value) => setState(() {
-                                            _termsAccepted = value ?? false;
-                                            _errorMessage = null;
-                                          }),
-                                    activeColor: AppColors.primary,
-                                  ),
-                                  const Expanded(
-                                    child: Text(
-                                      'I agree to the Terms and Conditions',
-                                      style: TextStyle(fontSize: 13),
+                                        : _returnToLogin,
+                                    child: const Text(
+                                      'Already have an account? Login',
                                     ),
                                   ),
                                 ],
                               ),
-                              if (_errorMessage != null) ...[
-                                const SizedBox(height: 8),
-                                Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    _errorMessage!,
-                                    style: const TextStyle(
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 12),
-                              LearnLiteButton(
-                                label: 'Create Account',
-                                icon: Icons.person_add_alt_1,
-                                isLoading: _isSubmitting,
-                                onPressed: _isSubmitting ? null : _submit,
-                              ),
-                              const SizedBox(height: 14),
-                              TextButton(
-                                onPressed: _isSubmitting
-                                    ? null
-                                    : _returnToLogin,
-                                child: const Text(
-                                  'Already have an account? Login',
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -417,7 +454,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   String get _usernameHelpText {
     if (_checkingUsername) return 'Checking on-device username availability…';
-    return '3–30 letters, numbers, or underscores. Sign in with your email.';
+    return '3–30 letters, numbers, or underscores. Shown on your profile; '
+        'you log in with your email.';
   }
 
   void _returnToLogin() {
@@ -475,44 +513,68 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       };
 }
 
-class _RegistrationStepIndicator extends StatelessWidget {
-  const _RegistrationStepIndicator();
+/// Shows what LearnLite does with the learner's data, as implemented. It is
+/// not legal text: the owner has not supplied approved Terms and Conditions
+/// yet (OWNER_ACTIONS.md), and none are invented here.
+Future<void> showTermsDialog(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: const Text('Terms and Conditions'),
+    content: const SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'The full Terms and Conditions have not been published yet. '
+            'This is how LearnLite handles your information today:',
+          ),
+          SizedBox(height: 12),
+          _TermsPoint(
+            'Your name, email and password are managed by Firebase '
+            'Authentication (Google) so you can log in.',
+          ),
+          _TermsPoint(
+            'Your lessons, quiz results, XP, avatar and saved words are '
+            'stored only on this device. Uninstalling the app removes them.',
+          ),
+          _TermsPoint(
+            'AI Tutor questions are sent to the LearnLite classroom computer '
+            'that runs the Tutor, not to an outside AI service.',
+          ),
+          _TermsPoint(
+            'Subanen vocabulary comes from community workbooks and is marked '
+            '"Pending review" until a fluent speaker verifies it.',
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Close'),
+      ),
+    ],
+  ),
+);
+
+class _TermsPoint extends StatelessWidget {
+  const _TermsPoint(this.text);
+
+  final String text;
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 30,
-          height: 30,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: const Text(
-            '1',
-            style: TextStyle(
-              color: AppColors.white,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+        const Padding(
+          padding: EdgeInsets.only(top: 6, right: 8),
+          child: Icon(Icons.circle, size: 6),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            'Account details',
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          'Step 1 of 1',
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AppColors.gray),
-        ),
+        Expanded(child: Text(text)),
       ],
-    );
-  }
+    ),
+  );
 }

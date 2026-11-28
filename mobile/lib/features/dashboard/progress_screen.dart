@@ -261,8 +261,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                               title: 'Quiz history is unavailable',
                               message: userMessage(
                                 snapshot.error,
-                                fallback:
-                                    'Saved quiz results could not be loaded right now.',
+                                fallback: 'Saved quiz results could not be loaded right now.',
                               ),
                               action: TextButton(
                                 onPressed: () => setState(() {
@@ -585,9 +584,7 @@ class _ModuleProgressCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   '${module.completedLessons} of ${module.lessonCount} lessons completed',
-                  style: textTheme.labelMedium?.copyWith(
-                    color: AppColors.gray,
-                  ),
+                  style: textTheme.labelMedium?.copyWith(color: AppColors.gray),
                 ),
               ],
             ),

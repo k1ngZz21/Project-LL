@@ -3,26 +3,23 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart'
-    show
-        defaultTargetPlatform,
-        kIsWeb,
-        kReleaseMode,
-        TargetPlatform,
-        visibleForTesting;
+    show kIsWeb, kReleaseMode, visibleForTesting;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
+import '../../core/auth/firebase_auth_core.dart';
 import '../../core/vocabulary_pdf.dart';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/bundled_learning_content.dart';
+import '../../core/dashboard_message.dart';
 import '../../core/learning_database.dart';
 import '../../core/local_day.dart';
 import '../../core/offline_content_store.dart';
-import '../../firebase_options.dart';
+import '../../core/server_content_sync.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
 import '../tutor/tutor_gateway.dart';
@@ -35,8 +32,9 @@ class FirebaseAuthGateway
         AuthGateway,
         DictionaryGateway,
         OfflineSyncStatusGateway,
-        AdminGateway,
-        TutorTokenProvider {
+        TutorTokenProvider,
+        ContentSyncProvider,
+        LearnerActivityGateway {
   FirebaseAuthGateway({
     this.firebaseAuth,
     LearningDatabase? database,
@@ -47,10 +45,42 @@ class FirebaseAuthGateway
   final FirebaseAuth? firebaseAuth;
   final LearningDatabase _database;
 
+  /// Each learner's `last_login` as it was when this app session first read
+  /// it. `last_login` is refreshed on every profile load, so without this
+  /// the dashboard could not tell a returning learner from an active one.
+  final Map<String, Future<DateTime?>> _previousActiveByUid = {};
+
+  /// The dashboard message shown in this app session, per learner.
+  final Map<String, String> _sessionMessageByUid = {};
+
+  /// The dashboard message stored by the previous app session, per learner.
+  final Map<String, Future<String?>> _lastShownMessageByUid = {};
+
+  static String _dashboardMessageKey(String uid) =>
+      'dashboard_message_last_shown:$uid';
+
+  /// Reads the learner's previous activity time once per app session. The
+  /// future is stored before any await, so a concurrent login update cannot
+  /// be read in its place.
+  Future<DateTime?> _capturePreviousActive(String uid) =>
+      _previousActiveByUid[uid] ??= () async {
+        final row = await _database.learner(uid);
+        final value = row?['last_login'] as String?;
+        return value == null ? null : DateTime.tryParse(value);
+      }();
+
   String? get currentEmail => firebaseAuth?.currentUser?.email;
 
   @override
   final String? initializationError;
+
+  /// Downloads published modules and dictionary entries from the classroom
+  /// server, using the same verified sign-in as the AI Tutor.
+  @override
+  late final ServerContentSync contentSync = ServerContentSync(
+    database: _database,
+    idTokenProvider: tutorIdToken,
+  );
 
   @override
   Future<String?> tutorIdToken() async {
@@ -71,33 +101,17 @@ class FirebaseAuthGateway
     }
   }
 
-  /// `--dart-define=LEARNLITE_AUTH_EMULATOR=host:port` points a debug or
-  /// profile build at the local Firebase Auth emulator, so registration and
-  /// sign-in can be tested with throwaway accounts. Release builds ignore it.
-  static const authEmulatorAddress = String.fromEnvironment(
-    'LEARNLITE_AUTH_EMULATOR',
-  );
+  /// See [LearnLiteFirebase.authEmulatorAddress].
+  static const authEmulatorAddress = LearnLiteFirebase.authEmulatorAddress;
 
   static ({String host, int port})? parseEmulatorAddress(
     String value, {
     bool releaseMode = kReleaseMode,
-  }) {
-    if (releaseMode || value.trim().isEmpty) return null;
-    final separator = value.lastIndexOf(':');
-    if (separator <= 0) return null;
-    final port = int.tryParse(value.substring(separator + 1));
-    if (port == null || port <= 0 || port > 65535) return null;
-    return (host: value.substring(0, separator).trim(), port: port);
-  }
+  }) => LearnLiteFirebase.parseEmulatorAddress(value, releaseMode: releaseMode);
 
-  static Future<void> useAuthEmulatorIfRequested(FirebaseAuth auth) async {
-    final address = parseEmulatorAddress(authEmulatorAddress);
-    if (address == null) return;
-    await auth.useAuthEmulator(address.host, address.port);
-    appLog('LearnLite: using the Firebase Auth emulator at '
-        '${address.host}:${address.port}');
-  }
-
+  /// The student interface. On the web LearnLite runs the admin interface
+  /// instead (see `main.dart`); the learner app needs SQLite, which the web
+  /// build does not have.
   static Future<AuthGateway> initialize() async {
     if (kIsWeb) {
       return const UnavailableAuthGateway();
@@ -113,10 +127,10 @@ class FirebaseAuthGateway
     timer.lap('vocabulary seed check');
     await _migrateLegacyCache(database, OfflineContentStore());
     timer.lap('legacy cache check');
-    await database.seedBundledModule(
-      key: bundledOfflineModuleKey,
-      module: bundledOfflineModule,
-    );
+    // The old "Offline Study Guide" taught the app's own tools (SQLite,
+    // Firebase), not Subanen, so it is no longer offered. Devices that have
+    // it keep its records, but it is hidden from the learner.
+    await database.retireBundledModule(bundledOfflineModuleKey);
     timer.lap('bundled module');
     try {
       await database.seedWorkbookModulesIfChanged(LocalVocabularyRepository());
@@ -127,30 +141,7 @@ class FirebaseAuthGateway
     }
     timer.lap('workbook modules');
 
-    FirebaseAuth? auth;
-    String? authError;
-    try {
-      if (Firebase.apps.isNotEmpty) {
-        final app = Firebase.app();
-        if (!FirebaseOptionsConfig.matches(app.options)) {
-          authError = 'Firebase is connected to a different project. Check the LearnLite Firebase configuration.';
-        } else {
-          auth = FirebaseAuth.instanceFor(app: app);
-        }
-      } else if (FirebaseOptionsConfig.isConfigured) {
-        await Firebase.initializeApp(options: FirebaseOptionsConfig.current);
-        auth = FirebaseAuth.instance;
-      } else if (defaultTargetPlatform == TargetPlatform.android) {
-        await Firebase.initializeApp();
-        auth = FirebaseAuth.instance;
-      } else {
-        authError = FirebaseOptionsConfig.configurationError;
-      }
-    } on FirebaseException catch (error) {
-      authError =
-          'Firebase initialization failed (${error.code}). Check the LearnLite Firebase options and Android package registration.';
-    }
-    if (auth != null) await useAuthEmulatorIfRequested(auth);
+    final (:auth, error: authError) = await LearnLiteFirebase.initializeAuth();
     timer
       ..lap('firebase init')
       ..report();
@@ -194,6 +185,105 @@ class FirebaseAuthGateway
       eventType: 'vocabulary_quiz_completed',
     );
     return rows.map(VocabularyQuizAttempt.fromHistory).toList();
+  }
+
+  @override
+  Future<LearnerActivity> fetchLearnerActivity() async {
+    final uid = await _ownerUid();
+    final previousActive = await _capturePreviousActive(uid);
+    final db = await _database.database;
+    final learner = await _database.learner(uid);
+    final todayKey = localDateKey(_database.clock());
+
+    final completionRows = await db.query(
+      'lesson_completions',
+      columns: ['completed_at'],
+      where: 'uid = ?',
+      whereArgs: [uid],
+      orderBy: 'completed_at DESC',
+    );
+    final completionTimes = completionRows
+        .map((row) => DateTime.parse(row['completed_at']! as String))
+        .toList();
+    final started = await db.rawQuery(
+      'SELECT COUNT(*) AS count FROM learning_progress '
+      'WHERE uid = ? AND last_lesson_index IS NOT NULL',
+      [uid],
+    );
+
+    // The latest lesson quiz, with its lesson title for the message.
+    final lessonQuiz = await db.rawQuery(
+      '''
+      SELECT q.score, q.completed_at, l.title AS lesson_title
+      FROM quiz_results q
+      LEFT JOIN lessons l
+        ON l.module_id = q.module_id AND l.lesson_index = q.lesson_index
+      WHERE q.uid = ?
+      ORDER BY q.completed_at DESC
+      LIMIT 1
+      ''',
+      [uid],
+    );
+    int? quizScore;
+    DateTime? quizAt;
+    String? quizTopic;
+    if (lessonQuiz.isNotEmpty) {
+      quizScore = lessonQuiz.single['score'] as int?;
+      quizAt = DateTime.tryParse(lessonQuiz.single['completed_at'] as String);
+      quizTopic = lessonQuiz.single['lesson_title'] as String?;
+    }
+    // A newer vocabulary quiz replaces it.
+    final vocabularyQuizzes = await fetchVocabularyQuizAttempts();
+    if (vocabularyQuizzes.isNotEmpty) {
+      final latest = vocabularyQuizzes.first;
+      if (quizAt == null || latest.completedAt.isAfter(quizAt)) {
+        quizScore = latest.score;
+        quizAt = latest.completedAt;
+        quizTopic = latest.category;
+      }
+    }
+
+    final lastShown = await (_lastShownMessageByUid[uid] ??= () async {
+      final rows = await db.query(
+        'app_metadata',
+        columns: ['value'],
+        where: 'key = ?',
+        whereArgs: [_dashboardMessageKey(uid)],
+        limit: 1,
+      );
+      return rows.isEmpty ? null : rows.single['value'] as String?;
+    }());
+
+    final createdAt = learner?['created_at'] as String?;
+    return LearnerActivity(
+      accountCreatedAt: createdAt == null ? null : DateTime.tryParse(createdAt),
+      previousActiveAt: previousActive,
+      completedLessons: completionTimes.length,
+      lessonsCompletedToday: completionTimes
+          .where((time) => localDateKey(time) == todayKey)
+          .length,
+      startedLessons: (started.single['count'] as int?) ?? 0,
+      streak: await _currentStreak(uid),
+      lastLessonCompletedAt: completionTimes.isEmpty
+          ? null
+          : completionTimes.first,
+      lastQuizScore: quizScore,
+      lastQuizAt: quizAt,
+      lastQuizTopic: quizTopic,
+      lastShownMessageId: lastShown,
+      sessionMessageId: _sessionMessageByUid[uid],
+    );
+  }
+
+  @override
+  Future<void> rememberDashboardMessage(String messageId) async {
+    final uid = await _ownerUid();
+    if (_sessionMessageByUid[uid] == messageId) return;
+    _sessionMessageByUid[uid] = messageId;
+    await (await _database.database).insert('app_metadata', {
+      'key': _dashboardMessageKey(uid),
+      'value': messageId,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   static Future<void> _migrateLegacyCache(
@@ -269,6 +359,9 @@ class FirebaseAuthGateway
     if (user == null) {
       // Offline guest: the same local profile that owns guest progress.
       final uid = await _ownerUid();
+      // Guests also get a last-active time, for the dashboard message.
+      await _capturePreviousActive(uid);
+      await _database.recordLearnerLogin(uid: uid, email: '');
       final row = await _database.learner(uid);
       if (row == null) {
         throw const AuthFailure(
@@ -282,6 +375,7 @@ class FirebaseAuthGateway
       email: user.email ?? '',
       fullName: user.displayName ?? '',
     );
+    await _capturePreviousActive(user.uid);
     await _database.recordLearnerLogin(uid: user.uid, email: user.email ?? '');
     final row = await _database.learner(user.uid);
     if (row == null) {
@@ -792,206 +886,6 @@ class FirebaseAuthGateway
   }
 
   @override
-  Future<void> verifyAdministrator() async {
-    final user = _requireUser();
-    try {
-      final claims = (await user.getIdTokenResult()).claims ?? const {};
-      final roles = claims['roles'];
-      final isAdmin =
-          claims['admin'] == true ||
-          claims['role'] == 'admin' ||
-          (roles is List && roles.contains('admin'));
-      if (!isAdmin) {
-        throw const AuthFailure(
-          'Administrator access is not enabled for this Firebase account.',
-        );
-      }
-    } on FirebaseAuthException catch (error) {
-      throw AuthFailure(_firebaseErrorMessage(_codeOf(error)));
-    }
-  }
-
-  @override
-  Future<AdminDashboardSummary> fetchAdminSummary() async {
-    await verifyAdministrator();
-    final db = await _database.database;
-    Future<int> count(String sql) async =>
-        (await db.rawQuery(sql)).single['count']! as int;
-    final recent = await db.query(
-      'local_resources',
-      orderBy: 'created_at DESC',
-      limit: 5,
-    );
-    final activity = await db.query(
-      'learning_history',
-      orderBy: 'created_at DESC',
-      limit: 10,
-    );
-    return AdminDashboardSummary(
-      totalModules: await count(
-        'SELECT COUNT(*) AS count FROM learning_modules',
-      ),
-      publishedModules: await count(
-        'SELECT COUNT(*) AS count FROM learning_modules WHERE is_published = 1',
-      ),
-      totalLessons: await count('SELECT COUNT(*) AS count FROM lessons'),
-      verifiedDictionaryEntries: await count(
-        'SELECT COUNT(*) AS count FROM vocabulary WHERE is_verified = 1 AND is_active = 1',
-      ),
-      uploadedResources: await count(
-        'SELECT COUNT(*) AS count FROM local_resources',
-      ),
-      quizAttempts: await count('SELECT COUNT(*) AS count FROM quiz_results'),
-      recentUploads: recent.map(_resourceFromRow).toList(),
-      activity: activity.map((row) => Map<String, dynamic>.from(row)).toList(),
-    );
-  }
-
-  @override
-  Future<List<AdminModule>> fetchAdminModules() async {
-    await verifyAdministrator();
-    return (await _database.modules(uid: null, includeUnpublished: true))
-        .map(
-          (module) => AdminModule.fromJson({
-            ...module,
-            'is_published': module['is_published'] == 1,
-          }),
-        )
-        .toList();
-  }
-
-  @override
-  Future<AdminModule> createAdminModule(Map<String, dynamic> module) async {
-    await verifyAdministrator();
-    final id = await _database.saveModule(module);
-    return _adminModule(id);
-  }
-
-  @override
-  Future<AdminModule> updateAdminModule(
-    int moduleId,
-    Map<String, dynamic> module,
-  ) async {
-    await verifyAdministrator();
-    await _database.saveModule(module, moduleId: moduleId);
-    return _adminModule(moduleId);
-  }
-
-  Future<AdminModule> _adminModule(int moduleId) async {
-    final module = await _database.module(
-      moduleId,
-      uid: null,
-      includeUnpublished: true,
-    );
-    if (module == null) throw const AuthFailure('Module not found.');
-    return AdminModule.fromJson({
-      ...module,
-      'is_published': module['is_published'] == 1,
-    });
-  }
-
-  @override
-  Future<void> setModulePublished(int moduleId, bool isPublished) async {
-    await verifyAdministrator();
-    await _database.setModulePublished(moduleId, isPublished);
-  }
-
-  @override
-  Future<void> deleteAdminModule(int moduleId) async {
-    await verifyAdministrator();
-    await _database.deleteModule(moduleId);
-  }
-
-  @override
-  Future<List<AdminDictionaryEntry>> fetchAdminDictionary({
-    String query = '',
-  }) async {
-    await verifyAdministrator();
-    return (await _database.adminVocabulary(query: query))
-        .map(_adminDictionaryEntry)
-        .toList();
-  }
-
-  @override
-  Future<AdminDictionaryEntry> saveDictionaryEntry(
-    Map<String, dynamic> entry, {
-    int? entryId,
-  }) async {
-    await verifyAdministrator();
-    if (entry['is_verified'] == true &&
-        (entry['source'] as String? ?? '').trim().isEmpty) {
-      throw const AuthFailure(
-        'Provide a source before verifying a dictionary entry.',
-      );
-    }
-    final id = await _database.saveVocabulary(entry, entryId: entryId);
-    final row = (await _database.adminVocabulary()).firstWhere(
-      (item) => item['id'] == id,
-    );
-    return _adminDictionaryEntry(row);
-  }
-
-  @override
-  Future<void> deactivateDictionaryEntry(int entryId) async {
-    await verifyAdministrator();
-    await _database.deactivateVocabulary(entryId);
-  }
-
-  @override
-  Future<AdminResource> uploadAdminResource({
-    required String filename,
-    required Uint8List bytes,
-    int? moduleId,
-    int? lessonIndex,
-    int? vocabularyId,
-  }) async {
-    await verifyAdministrator();
-    if (bytes.isEmpty || bytes.length > 25 * 1024 * 1024) {
-      throw const AuthFailure(
-        'Choose a non-empty resource smaller than 25 MB.',
-      );
-    }
-    final extension = filename.split('.').last.toLowerCase();
-    const supported = {
-      'pdf': 'application/pdf',
-      'mp3': 'audio/mpeg',
-      'wav': 'audio/wav',
-      'm4a': 'audio/mp4',
-      'png': 'image/png',
-      'jpg': 'image/jpeg',
-      'jpeg': 'image/jpeg',
-      'webp': 'image/webp',
-    };
-    final mediaType = supported[extension];
-    if (mediaType == null) {
-      throw const AuthFailure(
-        'Only PDF, image, and audio resources are supported.',
-      );
-    }
-    final id = const Uuid().v4();
-    await _database.saveResource(
-      id: id,
-      name: filename,
-      mediaType: mediaType,
-      bytes: bytes,
-      moduleId: moduleId,
-      lessonIndex: lessonIndex,
-      vocabularyId: vocabularyId,
-    );
-    return AdminResource(
-      id: id,
-      name: filename,
-      mediaType: mediaType,
-      sizeBytes: bytes.length,
-      url: 'local://resource/$id',
-      createdAt: DateTime.now().toUtc(),
-      moduleId: moduleId,
-      lessonIndex: lessonIndex,
-      vocabularyId: vocabularyId,
-    );
-  }
-
-  @override
   Future<void> register({
     required String fullName,
     required String username,
@@ -1082,6 +976,7 @@ class FirebaseAuthGateway
         email: refreshedUser.email ?? email,
         fullName: refreshedUser.displayName ?? '',
       );
+      await _capturePreviousActive(refreshedUser.uid);
       await _database.recordLearnerLogin(
         uid: refreshedUser.uid,
         email: refreshedUser.email ?? email,
@@ -1317,34 +1212,6 @@ class FirebaseAuthGateway
     target: target,
   );
 
-  AdminResource _resourceFromRow(Map<String, Object?> row) => AdminResource(
-    id: row['id']! as String,
-    name: row['name']! as String,
-    mediaType: row['media_type']! as String,
-    sizeBytes: row['size_bytes']! as int,
-    url: 'local://resource/${row['id']}',
-    createdAt: DateTime.tryParse(row['created_at']! as String),
-    moduleId: row['module_id'] as int?,
-    lessonIndex: row['lesson_index'] as int?,
-    vocabularyId: row['vocabulary_id'] as int?,
-  );
-
-  AdminDictionaryEntry _adminDictionaryEntry(Map<String, Object?> row) =>
-      AdminDictionaryEntry.fromJson({
-        'id': row['id'],
-        'subanen_word': row['subanen'],
-        'english_translation': row['english'],
-        'bisaya_translation': row['bisaya'],
-        'pronunciation': row['pronunciation'],
-        'module': row['module'],
-        'topic': row['topic'],
-        'source': row['source'],
-        'audio_url': row['audio_url'],
-        'review_status': row['review_status'],
-        'is_verified': row['is_verified'] == 1,
-        'is_active': row['is_active'] == 1,
-      });
-
   Map<String, dynamic> _dictionaryJson(Map<String, Object?> row) => {
     'id': row['id'],
     'subanen_word': row['subanen'],
@@ -1379,73 +1246,19 @@ class FirebaseAuthGateway
       initializationError ??
       'Firebase is not configured. Register Android package com.example.learnlite and supply the LearnLite Firebase app options.';
 
-  String _firebaseErrorMessage(String code) => switch (code) {
-    'network-request-failed' => 'Could not reach Firebase. Check your Internet connection. Previously signed-in learners can continue with saved offline content.',
-    'email-already-in-use' =>
-      'An account already uses this email address. Try signing in instead.',
-    'invalid-email' => 'Enter a valid email address.',
-    'weak-password' =>
-      'Use a stronger password that meets Firebase password policy.',
-    'user-not-found' ||
-    'wrong-password' ||
-    'invalid-login-credentials' ||
-    'invalid-credential' => 'Email or password is incorrect.',
-    'user-disabled' => 'This account is disabled. Contact LearnLite support.',
-    'operation-not-allowed' =>
-      'Email/password sign-in is not enabled for this Firebase project.',
-    'requires-recent-login' =>
-      'Sign in again before changing your account details.',
-    'too-many-requests' => 'Too many attempts. Wait a little and try again.',
-    _ => _unmappedFirebaseError(code),
-  };
+  String _firebaseErrorMessage(String code) =>
+      FirebaseAuthErrors.signInMessage(code);
 
-  String _unmappedFirebaseError(String code) {
-    appLog('LearnLite: unmapped Firebase Auth error code "$code"');
-    return 'Firebase sign-in could not be completed. Please try again.';
-  }
-
-  /// Some platform paths report a lost connection as `unknown` or
-  /// `internal-error` instead of `network-request-failed` (seen on Android
-  /// when the auth server refuses the connection). Those are treated as
-  /// offline so learners get the offline guidance, not a vague failure.
+  /// See [FirebaseAuthErrors.normalizedCode].
   @visibleForTesting
-  static String normalizedAuthErrorCode(String code, String? message) {
-    if (code == 'unknown' || code == 'internal-error') {
-      final text = (message ?? '').toLowerCase();
-      if (_networkErrorText.hasMatch(text)) return 'network-request-failed';
-    }
-    return code;
-  }
+  static String normalizedAuthErrorCode(String code, String? message) =>
+      FirebaseAuthErrors.normalizedCode(code, message);
 
-  static final _networkErrorText = RegExp(
-    r'network|connect|unreachable|timed? ?out|timeout|unable to resolve host|'
-    r'failed to resolve|socket|i/o error|no address associated',
-  );
+  static String _codeOf(FirebaseAuthException error) =>
+      FirebaseAuthErrors.codeOf(error);
 
-  static String _codeOf(FirebaseAuthException error) {
-    final code = normalizedAuthErrorCode(error.code, error.message);
-    if (code != error.code) {
-      appLog('LearnLite: Firebase Auth "${error.code}" treated as offline '
-          '(${error.message})');
-    } else if (code == 'unknown') {
-      appLog('LearnLite: Firebase Auth "unknown": ${error.message}');
-    }
-    return code;
-  }
-
-  String _verificationErrorMessage(String code) => switch (code) {
-    'network-request-failed' =>
-      'Could not reach Firebase. Check your Internet connection and try again.',
-    'expired-action-code' =>
-      'This verification link has expired. Request a new verification email.',
-    'invalid-action-code' => 'This verification link is invalid or was already used. Request a new verification email.',
-    'email-already-verified' =>
-      'This email is already verified. Try signing in again.',
-    'too-many-requests' =>
-      'Too many verification attempts. Wait a little before trying again.',
-    'operation-not-allowed' => 'Email verification is not available for this Firebase project. Contact LearnLite support.',
-    _ => 'Firebase could not send or check your verification email. Please try again.',
-  };
+  String _verificationErrorMessage(String code) =>
+      FirebaseAuthErrors.verificationMessage(code);
 }
 
 /// Records how long each startup step takes and prints one summary line in

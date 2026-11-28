@@ -141,7 +141,10 @@ Future<Uint8List> buildVocabularyPdf(
           },
           oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey100),
           border: const pw.TableBorder(
-            horizontalInside: pw.BorderSide(color: PdfColors.grey300, width: 0.4),
+            horizontalInside: pw.BorderSide(
+              color: PdfColors.grey300,
+              width: 0.4,
+            ),
           ),
         ),
         if (stillNeeded.isNotEmpty) ...[

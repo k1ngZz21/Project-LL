@@ -1,0 +1,243 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'models.dart';
+
+class ApiException implements Exception {
+  const ApiException(this.message, {this.statusCode});
+  final String message;
+  final int? statusCode;
+  @override
+  String toString() => message;
+}
+
+/// Client for the admin routes of backend/learnlite_api.
+///
+/// Every admin call sends the Firebase ID token as a Bearer token; the
+/// backend checks the token and that the account's UID is listed in
+/// FIREBASE_ADMIN_UIDS.
+class LearnLiteApi {
+  LearnLiteApi({
+    required this.baseUrl,
+    required this.tokenProvider,
+    this.sessionProvider,
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+  /// Header that carries the admin session secret (admin_security.py).
+  static const sessionHeader = 'X-Admin-Session';
+
+  final String baseUrl;
+  final Future<String> Function() tokenProvider;
+
+  /// Current admin session secret, or null before the session starts.
+  final String? Function()? sessionProvider;
+  final http.Client _client;
+
+  static const _timeout = Duration(seconds: 20);
+
+  // ---- Server ----
+
+  Future<HealthStatus> health() async =>
+      HealthStatus.fromJson(await _send('GET', '/health', auth: false) as Map<String, dynamic>);
+
+  // ---- Admin session ----
+
+  /// Starts a server session after Firebase sign-in. Refused (403) for an
+  /// account that is not an active administrator.
+  Future<StartedSession> startSession() async => StartedSession.fromJson(
+        await _send('POST', '/admin/sessions', session: false) as Map<String, dynamic>,
+      );
+
+  /// Roles and permissions as the server sees them now.
+  Future<AdminIdentity> whoAmI() async =>
+      AdminIdentity.fromJson(await _send('GET', '/admin/session') as Map<String, dynamic>);
+
+  /// Ends a session on the server. Takes the credentials explicitly because
+  /// the app has already forgotten them locally when this runs.
+  Future<void> endSession({required String idToken, required String secret}) async {
+    final request = http.Request('DELETE', Uri.parse('$baseUrl/admin/sessions/current'))
+      ..headers['Authorization'] = 'Bearer $idToken'
+      ..headers[sessionHeader] = secret;
+    await _client.send(request).timeout(_timeout);
+  }
+
+  Future<List<AdminSessionInfo>> sessions({bool all = false}) async {
+    final list = await _send('GET', '/admin/sessions', query: {'scope': all ? 'all' : 'mine'}) as List;
+    return [for (final s in list) AdminSessionInfo.fromJson(s as Map<String, dynamic>)];
+  }
+
+  Future<void> revokeSession(String id) => _send('POST', '/admin/sessions/$id/revoke');
+
+  Future<void> revokeAllSessions(String uid) => _send('POST', '/admin/admins/$uid/sessions/revoke');
+
+  // ---- Administrators ----
+
+  Future<List<AdminAccount>> admins() async {
+    final list = await _send('GET', '/admin/admins') as List;
+    return [for (final a in list) AdminAccount.fromJson(a as Map<String, dynamic>)];
+  }
+
+  Future<void> createAdmin({required String uid, String? email, required List<String> roles}) =>
+      _send('POST', '/admin/admins', body: {
+        'uid': uid.trim(),
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        'roles': roles,
+      });
+
+  Future<void> updateAdmin(
+    String uid, {
+    required int expectedVersion,
+    List<String>? roles,
+    String? status,
+  }) =>
+      _send('PATCH', '/admin/admins/$uid', body: {
+        'expected_version': expectedVersion,
+        'roles': ?roles,
+        'status': ?status,
+      });
+
+  // ---- Audit and security ----
+
+  Future<AuditPage> audit({int limit = 50, int? beforeSeq, String outcome = '', String action = ''}) async =>
+      AuditPage.fromJson(await _send('GET', '/admin/audit', query: {
+        'limit': '$limit',
+        if (beforeSeq != null) 'before_seq': '$beforeSeq',
+        if (outcome.isNotEmpty) 'outcome': outcome,
+        if (action.isNotEmpty) 'action': action,
+      }) as Map<String, dynamic>);
+
+  Future<AuditVerification> verifyAudit() async =>
+      AuditVerification.fromJson(await _send('GET', '/admin/audit/verify') as Map<String, dynamic>);
+
+  Future<SecurityOverview> securityOverview() async =>
+      SecurityOverview.fromJson(await _send('GET', '/admin/security/overview') as Map<String, dynamic>);
+
+  Future<AdminSummary> summary() async =>
+      AdminSummary.fromJson(await _send('GET', '/admin/summary') as Map<String, dynamic>);
+
+  // ---- Modules ----
+
+  Future<List<LearnModule>> modules() async {
+    final list = await _send('GET', '/admin/modules') as List;
+    return [for (final m in list) LearnModule.fromJson(m as Map<String, dynamic>)];
+  }
+
+  Future<LearnModule> saveModule({
+    int? id,
+    required String title,
+    required String description,
+    required List<LessonDraft> lessons,
+  }) async {
+    final body = {
+      'title': title.trim(),
+      'description': description.trim(),
+      'lessons': [for (final l in lessons) l.toInput()],
+    };
+    final json = id == null
+        ? await _send('POST', '/admin/modules', body: body)
+        : await _send('PUT', '/admin/modules/$id', body: body);
+    return LearnModule.fromJson(json as Map<String, dynamic>);
+  }
+
+  Future<void> setPublished(int id, bool published) =>
+      _send('PATCH', '/admin/modules/$id/publication', body: {'is_published': published});
+
+  Future<void> deleteModule(int id) => _send('DELETE', '/admin/modules/$id');
+
+  // ---- Dictionary ----
+
+  Future<List<DictionaryEntry>> dictionary({String query = ''}) async {
+    final list = await _send('GET', '/admin/dictionary', query: {'q': query}) as List;
+    return [for (final e in list) DictionaryEntry.fromJson(e as Map<String, dynamic>)];
+  }
+
+  Future<DictionaryEntry> createEntry(Map<String, Object?> fields) async =>
+      DictionaryEntry.fromJson(
+        await _send('POST', '/admin/dictionary', body: fields) as Map<String, dynamic>,
+      );
+
+  /// Sends only the fields that changed. The backend resets verification
+  /// when any text field changes.
+  Future<DictionaryEntry> updateEntry(int id, Map<String, Object?> changes) async =>
+      DictionaryEntry.fromJson(
+        await _send('PATCH', '/admin/dictionary/$id', body: changes) as Map<String, dynamic>,
+      );
+
+  /// The backend deactivates (hides) the entry; it is not erased.
+  Future<void> deactivateEntry(int id) => _send('DELETE', '/admin/dictionary/$id');
+
+  // ---- Transport ----
+
+  Future<Object?> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    bool auth = true,
+    bool session = true,
+  }) async {
+    final base = Uri.parse('$baseUrl$path');
+    final uri = query == null ? base : base.replace(queryParameters: query);
+    final request = http.Request(method, uri)..headers['Accept'] = 'application/json';
+    if (auth) {
+      request.headers['Authorization'] = 'Bearer ${await tokenProvider()}';
+      final secret = session ? sessionProvider?.call() : null;
+      if (secret != null && secret.isNotEmpty) request.headers[sessionHeader] = secret;
+    }
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+
+    final http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(request).timeout(_timeout));
+    } on TimeoutException {
+      throw ApiException('The LearnLite server at $baseUrl did not answer in time.');
+    } on Exception {
+      throw ApiException(
+        'Cannot reach the LearnLite server at $baseUrl. Make sure the backend is running.',
+      );
+    }
+
+    Object? decoded;
+    if (res.bodyBytes.isNotEmpty) {
+      try {
+        decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      } on FormatException {
+        decoded = null;
+      }
+    }
+    if (res.statusCode >= 400) {
+      throw ApiException(_errorMessage(res.statusCode, decoded, path), statusCode: res.statusCode);
+    }
+    return decoded;
+  }
+
+  static String _errorMessage(int status, Object? decoded, String path) {
+    final detail = decoded is Map ? decoded['detail'] : null;
+    // FastAPI answers "Not Found" when the route itself is missing: the
+    // backend runs in bridge-only mode with the admin routes switched off.
+    if (status == 404 && (detail == null || detail == 'Not Found') && path.startsWith('/admin')) {
+      return 'Admin routes are off on the LearnLite server. Start it with LEARNLITE_LEGACY_ROUTES=true.';
+    }
+    if (status == 403 && detail == 'Administrator access is required.') {
+      return 'This account is not a LearnLite administrator. Add its UID to FIREBASE_ADMIN_UIDS on the server.';
+    }
+    if (status == 403 && detail == 'This administrator account is suspended.') {
+      return 'This administrator account is suspended. Ask a Super Admin to restore it.';
+    }
+    if (detail is String && detail.isNotEmpty) return detail;
+    return switch (status) {
+      401 => 'Your session is not valid. Sign in again.',
+      403 => 'Access denied.',
+      404 => 'Not found.',
+      422 => 'Some fields are invalid.',
+      503 => 'The LearnLite server is not fully configured.',
+      _ => 'The LearnLite server returned an error ($status).',
+    };
+  }
+}

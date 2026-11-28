@@ -32,19 +32,29 @@ More in [docs/screenshots](docs/screenshots/).
 
 ## Architecture
 
+One Flutter app (`mobile/`) with two interfaces on one Firebase
+Authentication. `lib/main.dart` picks the interface by platform: the Android
+build is the **student** interface, the web build is the **admin** interface.
+
 ```
-Phone (Flutter app)
+Phone: Android build (student interface)
  ├─ SQLite (learnlite.db) ── all lessons, vocabulary, progress, quiz results
  ├─ Firebase Authentication ── sign-in only (no cloud database)
- └─ AI Tutor (optional) ──HTTP──> classroom PC: backend/learnlite_api ──> Ollama qwen2.5:3b
+ ├─ AI Tutor (optional) ──HTTP──> classroom PC: backend/learnlite_api ──> Ollama qwen2.5:3b
+ └─ Content sync (optional) ──HTTP GET /content/sync──> classroom PC: published modules + dictionary
+
+Browser: web build (admin interface)
+ ├─ Firebase Authentication ── same project, same accounts, same plugin
+ └─ Admin routes ──HTTP /admin/*──> classroom PC: backend/learnlite_api
+      (the server decides who is an administrator: FIREBASE_ADMIN_UIDS + its admin registry)
 ```
 
 | Layer | Technology | Notes |
 |---|---|---|
-| App | Flutter 3.47 (`mobile/`) | All UI and logic. |
+| App | Flutter 3.47 (`mobile/`) | All UI and logic. Android = student interface, web = admin interface. |
 | Data | SQLite via `sqflite` | The only learning data store. Bundled workbooks are imported on first launch. |
-| Identity | Firebase Authentication, project `learnlite-f1dd5` | Used only for accounts. |
-| Tutor bridge | `backend/learnlite_api` (FastAPI) | Used only for `POST /ai/chat`. |
+| Identity | Firebase Authentication, project `learnlite-f1dd5` | Used only for accounts. One integration for both interfaces (`mobile/lib/core/auth/firebase_auth_core.dart`). Android app and the "LearnLite Admin" Web app are both registered in the project. |
+| Tutor bridge | `backend/learnlite_api` (FastAPI) | `POST /ai/chat` (Tutor) and `GET /content/sync` (new lessons and dictionary entries). |
 | AI model | Ollama, `qwen2.5:3b` | Runs on the classroom PC. |
 
 ## Repository layout
@@ -53,7 +63,10 @@ Phone (Flutter app)
 |---|---|
 | `mobile/lib/app/` | Theme, colours, navigation shell |
 | `mobile/lib/core/` | SQLite database, workbook module generator, helpers |
-| `mobile/lib/features/` | Screens by feature (auth, modules, content, dashboard, profile, rewards, settings, tutor, admin) |
+| `mobile/lib/features/` | Student screens by feature (auth, modules, content, dashboard, profile, rewards, settings, tutor) |
+| `mobile/lib/admin/` | Admin interface (web): store, API client, glass theme, dashboard, modules, dictionary, security center, settings |
+| `mobile/lib/core/auth/` | The shared Firebase Authentication integration |
+| `mobile/lib/entry/` | Platform entry points (student on native, admin on web) |
 | `mobile/lib/widgets/` | Shared design-system widgets |
 | `mobile/assets/vocabulary/` | The bundled workbook data (JSON exports of the Excel workbooks) |
 | `mobile/test/` | Unit and widget tests |
@@ -133,6 +146,17 @@ on the same network.
    against Google's public signing keys (signature, project, issuer, expiry,
    verified email); it only skips the revoked-token check. Allow inbound TCP 8000 in Windows Firewall on the
    classroom network only.
+
+   The bridge serves only `GET /health`, `POST /ai/chat`,
+   `GET /content/sync` and `GET /content/resources/{id}` (see "Content
+   sync" below). Requests over
+   1 MB get HTTP 413, and every error is `{"detail": "..."}`. Each learner may
+   ask 12 questions a minute, and at most 2 replies run at once (8 can wait);
+   both limits can be changed with environment variables (see
+   IMPLEMENTATION_NOTES.md). Older routes
+   from the original backend stay off unless `LEARNLITE_LEGACY_ROUTES=true`
+   is set; the app never needs them. The full contract is in
+   IMPLEMENTATION_NOTES.md ("Tutor bridge").
 3. **App:** build with the PC's address, for example:
 
    ```powershell
@@ -150,7 +174,69 @@ on the same network.
 
    The opt-in accepts only private IPv4 addresses (10.x, 172.16–31.x,
    192.168.x). On that network the learner's sign-in token is sent
-   unencrypted, so use it only on a trusted classroom network.
+   unencrypted, so use it only on a trusted classroom network. **Do not use
+   public or coin-operated Wi-Fi**: such hotspots usually block phone-to-PC
+   traffic, and the token would cross a shared network.
+
+### Content sync
+
+Lessons and dictionary entries edited on the classroom server (for example
+with the admin interface) reach phones through `GET /content/sync`.
+The app uses the same `LEARNLITE_API_BASE_URL` and the same verified sign-in
+as the Tutor.
+
+- **Automatic:** when a signed-in learner opens the app, it syncs if the last
+  sync was more than 30 minutes ago. If the device is offline, nothing
+  happens and no error is shown.
+- **Manual:** Downloads > "Classroom server" > **Sync now** shows the last
+  sync time and any error.
+- Synced content is stored in SQLite and works offline. A module the server
+  no longer publishes is unpublished on the phone, not deleted, so learner
+  progress is kept. A hidden dictionary entry is hidden on the phone. A
+  module that is published again comes back with its progress.
+- Lesson audio, lesson pictures and dictionary audio are downloaded too
+  (`GET /content/resources/{id}`), so they play offline. Only files used by
+  published lessons or active entries are served. A file already on the
+  phone with the same size is not downloaded again, and files no longer
+  used are deleted from the phone.
+- Each sync is one transaction: if any server content is invalid or any file
+  fails to download, nothing on the phone changes.
+- Guests do not sync, but they see content that a signed-in account on the
+  same phone already synced.
+
+## Admin interface (web)
+
+The admin interface is the web build of the same app. Admins sign in with
+their LearnLite Firebase account; the server must list them as
+administrators (bootstrap: `FIREBASE_ADMIN_UIDS`), and the account email must
+be verified. Pages: Dashboard, Modules, Dictionary, Security (sessions,
+administrators, audit log) and Settings. A student who signs in is refused by
+the server and signed out.
+
+1. Start the server with the admin routes on (sets `FIREBASE_ADMIN_UIDS`,
+   `LEARNLITE_LEGACY_ROUTES=true` and, with `-Web`, CORS):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File backend\start_admin_server.ps1 -Web
+   ```
+
+2. Run or build the admin:
+
+   ```powershell
+   cd mobile
+   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   # or a release build, served locally:
+   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   py -3 -m http.server 5000 --bind 127.0.0.1 --directory build\web
+   ```
+
+   The Firebase Web app options are built in (`firebase_options.dart`); no
+   `--dart-define` is needed for Firebase. If you set `CORS_ORIGINS` yourself
+   instead of `-Web`, allow `http://localhost:5000`.
+
+Admin tests run with the rest: `flutter test` (`test/admin/`). The migration
+from the former separate `admin LL` project is logged in
+[docs/ADMIN_MIGRATION.md](docs/ADMIN_MIGRATION.md).
 
 Bridge tests (no Firebase needed; the live-reply test runs when Ollama is up):
 
@@ -174,7 +260,9 @@ cd backend
 - The Tutor is local-network AI, not on-device AI, and is unavailable without
   the classroom PC. Release builds accept an HTTPS Tutor address, or a
   private-network HTTP address when built with the LAN opt-in above.
-- Admin edits change a single device's database; they are not distributed.
+- Admin edits made inside the app change a single device's database. Edits made
+  on the classroom server reach phones through content sync, and the next sync
+  overwrites in-app edits to server-synced modules.
 - Android only (no web or iOS build is maintained).
 - The application ID is still `com.example.learnlite`; changing it needs a new
   Firebase Android app registration.

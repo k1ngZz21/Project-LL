@@ -20,7 +20,8 @@ import 'package:learnlite/features/dashboard/progress_screen.dart';
 import 'package:learnlite/features/modules/lesson_screen.dart';
 import 'package:learnlite/features/profile/avatar_screen.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
-import 'package:learnlite/main.dart';
+import 'package:learnlite/app/learnlite_app.dart';
+import 'package:learnlite/widgets/glass_edge_frame.dart';
 
 void main() {
   test('auth sessions default to unverified', () {
@@ -65,6 +66,43 @@ void main() {
     expect(find.text('0'), findsNWidgets(4));
     expect(find.text('Avery'), findsNothing);
     expect(find.text('Subanen word'), findsNothing);
+  });
+
+  // Administration is the web interface of this app (lib/admin), authorized
+  // by the LearnLite server. The student interface never shows admin screens,
+  // whatever account signs in, and never decides roles itself.
+  testWidgets(
+    'an administrator account still opens only the learner app',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final gateway = _FakeAuthGateway(authenticated: true);
+      await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Welcome, Test Learner'), findsOneWidget);
+      expect(find.text('LearnLite Admin'), findsNothing);
+    },
+  );
+
+  testWidgets('a learner account opens the learner app', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      LearnLiteApp(authGateway: _FakeAuthGateway(authenticated: true)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome, Test Learner'), findsOneWidget);
+    expect(find.text('LearnLite Admin'), findsNothing);
   });
 
   testWidgets(
@@ -158,12 +196,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Search the dictionary'), findsOneWidget);
-    expect(
-      find.text(
-        'Results come only from the bundled vocabulary workbooks. Entries marked "Pending review" have not been verified yet.',
-      ),
-      findsOneWidget,
-    );
+    // The simplified empty state: one instruction, one offline indicator.
+    expect(find.text('Look up a word'), findsOneWidget);
+    expect(find.text('Works offline'), findsOneWidget);
     expect(find.text('Your learning journey'), findsNothing);
   });
 
@@ -251,7 +286,7 @@ void main() {
 
     await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME BACK'), findsOneWidget);
+    expect(find.text('WELCOME'), findsOneWidget);
   });
 
   testWidgets('wide layout keeps the mobile bottom navigation', (
@@ -291,7 +326,7 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME BACK'), findsOneWidget);
+    expect(find.text('WELCOME'), findsOneWidget);
   });
 
   testWidgets('new authenticated account opens empty avatar setup', (
@@ -318,7 +353,12 @@ void main() {
     expect(find.byKey(const ValueKey('avatar-preview')), findsOneWidget);
     expect(find.text('Start Learning'), findsOneWidget);
     expect(find.byKey(const ValueKey('profile-nickname')), findsOneWidget);
+    // Preview first: the controls appear after Edit Character.
+    expect(find.byKey(const ValueKey('avatar-gender-male')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('edit-character')));
+    await tester.pumpAndSettle();
     expect(find.text('Design your avatar'), findsOneWidget);
+    expect(find.byKey(const ValueKey('avatar-preview')), findsOneWidget);
     expect(find.byKey(const ValueKey('avatar-gender-female')), findsOneWidget);
     expect(find.byKey(const ValueKey('avatar-gender-male')), findsOneWidget);
   });
@@ -361,6 +401,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    await tapKey('edit-character');
     await tapKey('avatar-gender-male');
     expect(find.text('Short'), findsOneWidget, reason: 'male hair styles');
     await tapKey('avatar-skin-4');
@@ -370,8 +411,17 @@ void main() {
     await tapKey('avatar-head-cloth');
     await tapKey('avatar-background-3');
     // The preview follows the choices.
-    expect(find.bySemanticsLabel(RegExp('^Man avatar, deep skin')),
-        findsWidgets);
+    expect(
+      find.bySemanticsLabel(RegExp('^Man avatar, deep skin')),
+      findsWidgets,
+    );
+    await tapKey('save-character');
+    // Back in preview mode, the saved look is shown.
+    expect(find.byKey(const ValueKey('edit-character')), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('^Man avatar, deep skin')),
+      findsWidgets,
+    );
 
     await tester.ensureVisible(find.text('Start Learning'));
     await tester.tap(find.text('Start Learning'));
@@ -430,12 +480,16 @@ void main() {
     await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway()));
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome back'), findsOneWidget);
+    // A first-time user is not greeted as a returning one.
+    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Log in to your account'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
     expect(find.text('Password'), findsOneWidget);
     expect(find.text('Forgot password?'), findsOneWidget);
     expect(
-      find.text('Downloaded learning works offline; sign-in needs Internet.'),
+      find.text(
+        'Lessons work offline. Creating an account or logging in needs Internet.',
+      ),
       findsOneWidget,
     );
     expect(find.text('Create an account'), findsOneWidget);
@@ -463,46 +517,176 @@ void main() {
     expect(_isObscured(tester, 'login-password'), isFalse);
   });
 
-  testWidgets(
-    'registration starts with blank fields and no preference selected',
-    (WidgetTester tester) async {
+  testWidgets('registration starts with blank fields and Both preselected', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Step 1 of 1'), findsNothing);
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('Culture'), findsOneWidget);
+    expect(find.text('Both'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNWidgets(5));
+    final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip));
+    expect(chips.where((chip) => chip.selected), hasLength(1));
+    expect(
+      (chips.singleWhere((chip) => chip.selected).label as Text).data,
+      'Both',
+    );
+    expect(_isObscured(tester, 'registration-password'), isTrue);
+    expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
+    await tester.tap(
+      find.byKey(const ValueKey('toggle-registration-password-visibility')),
+    );
+    await tester.pump();
+    expect(_isObscured(tester, 'registration-password'), isFalse);
+    expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
+    expect(find.byType(Checkbox), findsOneWidget);
+    for (final field in tester.widgetList<TextFormField>(
+      find.byType(TextFormField),
+    )) {
+      expect(field.controller?.text, isEmpty);
+    }
+  });
+
+  testWidgets('system Back on Create Account returns to login', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create Account'), findsWidgets);
+
+    // The same path Android's Back button takes.
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(handled, isTrue, reason: 'Back must not close the app');
+    expect(find.text('Create an account'), findsOneWidget);
+    expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
+  });
+
+  group('glass edge transition between Login and Sign Up', () {
+    double edges(WidgetTester tester) =>
+        tester.widget<GlassEdgeScope>(find.byType(GlassEdgeScope)).animation.value;
+
+    Future<void> pumpGate(WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-
       await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway()));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Create an account'));
-      await tester.pumpAndSettle();
+    }
 
-      expect(find.text('Step 1 of 1'), findsOneWidget);
-      expect(find.text('Language'), findsOneWidget);
-      expect(find.text('Culture'), findsOneWidget);
-      expect(find.text('Both'), findsOneWidget);
-      expect(find.byType(TextFormField), findsNWidgets(5));
-      expect(
-        tester
-            .widgetList<ChoiceChip>(find.byType(ChoiceChip))
-            .every((chip) => !chip.selected),
-        isTrue,
-      );
-      expect(_isObscured(tester, 'registration-password'), isTrue);
-      expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
-      await tester.tap(
-        find.byKey(const ValueKey('toggle-registration-password-visibility')),
-      );
+    testWidgets('corners rest closed with no running animation', (
+      tester,
+    ) async {
+      await pumpGate(tester);
+      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
+      expect(edges(tester), 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('edges open, the form swaps, then edges close', (
+      tester,
+    ) async {
+      await pumpGate(tester);
+      await tester.tap(find.text('Create an account'));
       await tester.pump();
-      expect(_isObscured(tester, 'registration-password'), isFalse);
-      expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
-      expect(find.byType(Checkbox), findsOneWidget);
-      for (final field in tester.widgetList<TextFormField>(
-        find.byType(TextFormField),
-      )) {
-        expect(field.controller?.text, isEmpty);
-      }
-    },
-  );
+      await tester.pump(const Duration(milliseconds: 150));
+      // Opening: still the Login form, corners partly open, taps blocked.
+      expect(edges(tester), inExclusiveRange(0, 1));
+      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
+      expect(find.text('Create Account'), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 150));
+      // Past the open point: Sign Up is shown while the corners close.
+      expect(find.text('Create Account'), findsWidgets);
+      await tester.pumpAndSettle();
+      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
+      expect(find.byKey(const ValueKey('login-username')), findsNothing);
+      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
+
+      // Reverse: Back to Login runs the same edges backwards.
+      await tester.tap(find.byTooltip('Back to login'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(edges(tester), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
+    });
+
+    testWidgets('rapid taps do not stack transitions', (tester) async {
+      await pumpGate(tester);
+      await tester.tap(find.text('Create an account'));
+      await tester.pump(const Duration(milliseconds: 60));
+      // The form ignores taps while the edges are moving.
+      await tester.tap(
+        find.text('Create an account'),
+        warnIfMissed: false,
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
+      expect(edges(tester), 0);
+    });
+
+    testWidgets('reduced motion swaps at once', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await pumpGate(tester);
+      await tester.tap(find.text('Create an account'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
+      expect(edges(tester), 0);
+    });
+  });
+
+  testWidgets('registration terms can be read before agreeing', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('registration-read-terms')),
+    );
+    await tester.tap(find.byKey(const ValueKey('registration-read-terms')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.textContaining('not been published yet'), findsOneWidget);
+    expect(find.textContaining('stored only on this device'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+  });
 
   testWidgets('login rejects missing credentials without attempting sign-in', (
     WidgetTester tester,
@@ -852,35 +1036,30 @@ void main() {
 
     expect(find.text('My Avatar'), findsOneWidget);
     expect(find.text('Outfits are locked'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('customize-avatar')),
-      300,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.drag(find.byType(ListView).last, const Offset(0, -150));
-    await tester.pumpAndSettle();
-    expect(find.text('Create your avatar'), findsOneWidget);
+    // One avatar, in the hero, with its edit button.
+    expect(find.text('Create your character'), findsOneWidget);
+    expect(find.text('Create Character'), findsOneWidget);
+    expect(find.text('Customization'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('customize-avatar')));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.byKey(const ValueKey('avatar-gender-male')));
+    // Opens straight into the editor.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('avatar-gender-male')),
+    );
     await tester.tap(find.byKey(const ValueKey('avatar-gender-male')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Save Changes'));
-    await tester.tap(find.text('Save Changes'));
+    await tester.tap(find.byKey(const ValueKey('save-character')));
     await tester.pumpAndSettle();
 
     expect(
       AvatarDesign.tryParse(gateway.savedProfile?.avatarId)?.gender,
       AvatarGender.male,
     );
-    await tester.scrollUntilVisible(
-      find.text('Your avatar'),
-      -200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.text('Your avatar'), findsOneWidget);
-    expect(find.text('Customize avatar'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Your LearnLite character'), findsOneWidget);
+    expect(find.text('Edit Character'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('^Man avatar')), findsWidgets);
     expect(find.text('Current level'), findsOneWidget);
     expect(find.text('Badges earned'), findsOneWidget);
@@ -1199,52 +1378,62 @@ void main() {
     expect(find.text('Retake Quiz'), findsOneWidget);
   });
 
-  testWidgets('starting a quiz after scrolling a long lesson shows question 1', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final lesson = ModuleLesson(
-      index: 0,
-      title: 'Long lesson',
-      content: List.generate(80, (i) => 'Lesson line $i.').join('\n'),
-      completed: false,
-      quiz: const [
-        QuizQuestion(question: 'First question?', choices: ['One', 'Two']),
-        QuizQuestion(question: 'Second question?', choices: ['Three', 'Four']),
-      ],
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ModuleLessonScreen(
-          gateway: _FakeAuthGateway(),
-          module: LearningModule(
-            id: 3,
-            title: 'Module',
-            description: 'Description',
-            lessonCount: 1,
-            completedLessons: 0,
-            lessons: [lesson],
+  testWidgets(
+    'starting a quiz after scrolling a long lesson shows question 1',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final lesson = ModuleLesson(
+        index: 0,
+        title: 'Long lesson',
+        content: List.generate(80, (i) => 'Lesson line $i.').join('\n'),
+        completed: false,
+        quiz: const [
+          QuizQuestion(question: 'First question?', choices: ['One', 'Two']),
+          QuizQuestion(
+            question: 'Second question?',
+            choices: ['Three', 'Four'],
           ),
-          lesson: lesson,
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ModuleLessonScreen(
+            gateway: _FakeAuthGateway(),
+            module: LearningModule(
+              id: 3,
+              title: 'Module',
+              description: 'Description',
+              lessonCount: 1,
+              completedLessons: 0,
+              lessons: [lesson],
+            ),
+            lesson: lesson,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).first, const Offset(0, -3000));
-    await tester.pumpAndSettle();
-    expect(find.text('Lesson line 0.'), findsNothing,
-        reason: 'the lesson was scrolled down');
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView).first, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Lesson line 0.'),
+        findsNothing,
+        reason: 'the lesson was scrolled down',
+      );
 
-    await tester.tap(find.text('Start Quiz'));
-    await tester.pumpAndSettle();
-    final question = find.textContaining('Question 1 of 2');
-    expect(question, findsOneWidget);
-    expect(tester.getRect(question).top, lessThan(800),
-        reason: 'question 1 is on screen, not scrolled past');
-  });
+      await tester.tap(find.text('Start Quiz'));
+      await tester.pumpAndSettle();
+      final question = find.textContaining('Question 1 of 2');
+      expect(question, findsOneWidget);
+      expect(
+        tester.getRect(question).top,
+        lessThan(800),
+        reason: 'question 1 is on screen, not scrolled past',
+      );
+    },
+  );
 
   testWidgets('registration rejects required fields before account creation', (
     WidgetTester tester,

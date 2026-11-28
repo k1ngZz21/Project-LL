@@ -7,6 +7,7 @@ import '../../app/app_colors.dart';
 import '../../core/display_format.dart';
 import '../../core/user_message.dart';
 import '../../core/workbook_modules.dart';
+import '../../widgets/skeleton.dart';
 import '../../widgets/answer_option_tile.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
@@ -61,6 +62,10 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
   int _cardIndex = 0;
   bool _showSubanen = false;
   bool _isSaving = false;
+  // Optimistic learned/bookmark changes for the flashcard (see
+  // _setVocabularyStatus) and the word whose write is still running.
+  final Map<int, ({bool learned, bool bookmarked})> _optimistic = {};
+  int? _statusInFlight;
   bool _quizStarted = false;
   bool _quizFinished = false;
   bool _answerChecked = false;
@@ -340,38 +345,63 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
     }
   }
 
+  LocalVocabularyEntry _shown(LocalVocabularyEntry entry) {
+    final pending = _optimistic[entry.id];
+    return pending == null
+        ? entry
+        : entry.withStatus(
+            learned: pending.learned,
+            bookmarked: pending.bookmarked,
+          );
+  }
+
+  /// Optimistic update: the flashcard shows the new status at once, the
+  /// SQLite write runs behind it, and a failed write is rolled back with a
+  /// message. Taps are ignored while a write is running (no duplicates).
   Future<void> _setVocabularyStatus(
     LocalVocabularyEntry entry, {
     bool? learned,
     bool? bookmarked,
   }) async {
     final id = entry.id;
-    if (id == null || _isSaving) return;
+    if (id == null || _statusInFlight != null) return;
+    final target = (
+      learned: learned ?? entry.isLearned,
+      bookmarked: bookmarked ?? entry.isBookmarked,
+    );
     setState(() {
-      _isSaving = true;
+      _statusInFlight = id;
+      _optimistic[id] = target;
       _errorMessage = null;
     });
+    String? failure;
     try {
       await widget.gateway.setVocabularyLearningStatus(
         vocabularyId: id,
-        learned: learned ?? entry.isLearned,
-        bookmarked: bookmarked ?? entry.isBookmarked,
+        learned: target.learned,
+        bookmarked: target.bookmarked,
       );
-      if (mounted) {
-        setState(() {
-          _catalogFuture = widget.gateway.localVocabulary();
-        });
-      }
+      if (!mounted) return;
+      final reload = widget.gateway.localVocabulary();
+      setState(() {
+        _catalogFuture = reload;
+      });
+      await reload.then<void>((_) {}, onError: (Object _) {});
+      if (mounted) setState(() => _optimistic.remove(id));
     } on AuthFailure catch (error) {
-      if (mounted) setState(() => _errorMessage = error.message);
+      failure = error.message;
     } on DatabaseException {
-      if (mounted) {
-        setState(
-          () => _errorMessage = 'Could not save your vocabulary progress.',
-        );
-      }
+      failure = 'Could not save your vocabulary progress.';
+    } on Exception {
+      failure = 'Could not save your vocabulary progress.';
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      _statusInFlight = null;
+    }
+    if (failure != null && mounted) {
+      setState(() {
+        _optimistic.remove(id);
+        _errorMessage = failure;
+      });
     }
   }
 
@@ -387,8 +417,21 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
         // word learned) is in flight, so the page does not jump to the top.
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
-          return const Center(
-            child: CircularProgressIndicator(color: AppColors.primary),
+          return const SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, 28),
+            child: Skeleton(
+              key: ValueKey('practice-skeleton'),
+              label: 'Loading flashcards',
+              child: Column(
+                children: [
+                  SkeletonCard(height: 56, maxLines: 0),
+                  SizedBox(height: 14),
+                  SkeletonCard(height: 230, maxLines: 4),
+                  SizedBox(height: 14),
+                  SkeletonCard(height: 120),
+                ],
+              ),
+            ),
           );
         }
         if (snapshot.hasError) {
@@ -397,15 +440,14 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
             title: 'Vocabulary could not be loaded',
             message: userMessage(
               snapshot.error,
-              fallback:
-                  'The vocabulary on this device could not be opened. Restart LearnLite and try again.',
+              fallback: 'The vocabulary on this device could not be opened. Restart LearnLite and try again.',
             ),
           );
         }
         final entries = _entries(snapshot.data!);
         final currentCard = entries.isEmpty
             ? null
-            : entries[_cardIndex % entries.length];
+            : _shown(entries[_cardIndex % entries.length]);
         return ListView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           children: [
@@ -491,32 +533,32 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                     KeyedSubtree(
                       key: ValueKey('category-for-$_module'),
                       child: DropdownButtonFormField<String>(
-                      key: const ValueKey('practice-category-filter'),
-                      initialValue: _category,
-                      isExpanded: true,
-                      borderRadius: BorderRadius.circular(16),
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
-                        prefixIcon: Icon(Icons.category_outlined),
-                      ),
-                      items: [
-                        const DropdownMenuItem(
-                          value: 'All categories',
-                          child: Text('All categories'),
+                        key: const ValueKey('practice-category-filter'),
+                        initialValue: _category,
+                        isExpanded: true,
+                        borderRadius: BorderRadius.circular(16),
+                        decoration: const InputDecoration(
+                          labelText: 'Category',
+                          prefixIcon: Icon(Icons.category_outlined),
                         ),
-                        for (final category in _categories(snapshot.data!))
-                          DropdownMenuItem(
-                            value: category,
-                            child: Text(
-                              category,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'All categories',
+                            child: Text('All categories'),
                           ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) _selectCategory(value);
-                      },
-                    ),
+                          for (final category in _categories(snapshot.data!))
+                            DropdownMenuItem(
+                              value: category,
+                              child: Text(
+                                category,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) _selectCategory(value);
+                        },
+                      ),
                     ),
                     const SizedBox(height: 12),
                     SegmentedButton<_PracticeMode>(
@@ -660,10 +702,8 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
           Expanded(
             child: OutlinedButton.icon(
               key: const ValueKey('practice-mark-learned'),
-              onPressed: _isSaving
-                  ? null
-                  : () =>
-                        _setVocabularyStatus(entry, learned: !entry.isLearned),
+              onPressed: () =>
+                  _setVocabularyStatus(entry, learned: !entry.isLearned),
               icon: Icon(
                 entry.isLearned
                     ? Icons.check_circle
@@ -676,12 +716,8 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
           IconButton(
             key: const ValueKey('practice-bookmark'),
             tooltip: entry.isBookmarked ? 'Remove bookmark' : 'Bookmark word',
-            onPressed: _isSaving
-                ? null
-                : () => _setVocabularyStatus(
-                    entry,
-                    bookmarked: !entry.isBookmarked,
-                  ),
+            onPressed: () =>
+                _setVocabularyStatus(entry, bookmarked: !entry.isBookmarked),
             icon: Icon(
               entry.isBookmarked ? Icons.bookmark : Icons.bookmark_outline,
               color: AppColors.primary,
@@ -786,9 +822,8 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
               const SizedBox(height: 4),
               Text(
                 'Score: $_quizScore%',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: AppColors.inkSoft,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 10),
               StatusPill(
@@ -868,9 +903,8 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                       _identify
                           ? 'Choose the English meaning of'
                           : 'Choose the Subanen form for',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: AppColors.gold,
-                      ),
+                      style: Theme.of(context).textTheme.labelLarge
+                          ?.copyWith(color: AppColors.gold),
                     ),
                     const SizedBox(height: 10),
                     Text(
@@ -974,9 +1008,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
     future: _quizHistoryFuture,
     builder: (context, snapshot) {
       if (snapshot.connectionState == ConnectionState.waiting) {
-        return const Center(
-          child: CircularProgressIndicator(color: AppColors.primary),
-        );
+        return const SkeletonList(count: 2, itemHeight: 72);
       }
       if (snapshot.hasError) {
         return EmptyState(

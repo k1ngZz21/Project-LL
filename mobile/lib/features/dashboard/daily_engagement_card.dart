@@ -243,9 +243,8 @@ class _CalendarDay extends StatelessWidget {
         children: [
           Text(
             day.weekday.length > 3 ? day.weekday.substring(0, 3) : day.weekday,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: AppColors.white.withValues(alpha: 0.55),
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
           ),
           const SizedBox(height: 6),
           Container(

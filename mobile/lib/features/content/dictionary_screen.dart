@@ -12,7 +12,6 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
 import 'local_vocabulary_screen.dart';
-import 'offline_content_screen.dart';
 
 class DictionaryScreen extends StatefulWidget {
   const DictionaryScreen({required this.gateway, super.key});
@@ -130,31 +129,14 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SectionHeader(
+                SectionHeader(
                   title: 'Search the dictionary',
-                  subtitle: 'Bundled vocabulary is available offline.',
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Icon(
-                        Icons.info_outline_rounded,
-                        size: 16,
-                        color: AppColors.gray,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Results come only from the bundled vocabulary workbooks. Entries marked "Pending review" have not been verified yet.',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: AppColors.inkSoft),
-                      ),
-                    ),
-                  ],
+                  trailing: const StatusPill(
+                    key: ValueKey('dictionary-offline'),
+                    icon: Icons.offline_pin_rounded,
+                    label: 'Works offline',
+                    tone: IconBadgeTone.cream,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 LearnLiteCard(
@@ -251,55 +233,23 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _DictionaryLink(
-                        icon: Icons.menu_book_rounded,
-                        label: 'Browse vocabulary',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => Scaffold(
-                              appBar: AppBar(
-                                title: const Text(
-                                  'Offline Vocabulary Reference',
-                                ),
-                                bottom: weaveAppBarBottom,
-                              ),
-                              body: SafeArea(
-                                child: LocalVocabularyScreen(
-                                  gateway: widget.gateway,
-                                ),
-                              ),
-                            ),
-                          ),
+                _DictionaryLink(
+                  icon: Icons.menu_book_rounded,
+                  label: 'Browse vocabulary',
+                  subtitle: 'See every word by topic',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(
+                          title: const Text('Offline Vocabulary Reference'),
+                          bottom: weaveAppBarBottom,
+                        ),
+                        body: SafeArea(
+                          child: LocalVocabularyScreen(gateway: widget.gateway),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _DictionaryLink(
-                        icon: Icons.download_for_offline_rounded,
-                        tone: IconBadgeTone.gold,
-                        label: 'Offline content',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => Scaffold(
-                              appBar: AppBar(
-                                title: const Text('Offline Content Packs'),
-                                bottom: weaveAppBarBottom,
-                              ),
-                              body: SafeArea(
-                                child: OfflineContentScreen(
-                                  gateway: widget.gateway,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 if (_recentSearches.isNotEmpty) ...[
                   const SizedBox(height: 22),
@@ -324,28 +274,66 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 ],
                 const SizedBox(height: 22),
                 if (_isSearching)
-                  const LoadingCard(height: 140)
+                  Semantics(
+                    label: 'Searching the dictionary',
+                    child: const LoadingCard(height: 140),
+                  )
                 else if (_errorMessage != null)
-                  _ErrorMessage(message: _errorMessage!)
-                else if (_results.isNotEmpty)
+                  EmptyState(
+                    key: const ValueKey('dictionary-error'),
+                    icon: Icons.error_outline_rounded,
+                    title: 'Search did not finish',
+                    message: _errorMessage!,
+                    action: _queryController.text.trim().isEmpty
+                        ? null
+                        : TextButton.icon(
+                            onPressed: () => _search(),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Try again'),
+                          ),
+                  )
+                else if (_results.isNotEmpty) ...[
+                  Text(
+                    _results.length == 1
+                        ? '1 result'
+                        : '${_results.length} results',
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(color: AppColors.inkSoft),
+                  ),
+                  if (_results.any((result) => !result.entry.isVerified)) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      key: const ValueKey('dictionary-pending-note'),
+                      '"Pending review" entries have not been verified yet.',
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: AppColors.gray),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
                   for (final result in _results) ...[
                     _DictionaryResultCard(
                       result: result,
                       onPlayAudio: () => _playAudio(result.entry),
                     ),
                     const SizedBox(height: 12),
-                  ]
-                else if (_hasSearched)
+                  ],
+                ] else if (_hasSearched)
                   const EmptyState(
+                    key: ValueKey('dictionary-no-results'),
                     icon: Icons.search_off,
-                    title: 'No matching entry found',
-                    message: 'This word is not in the bundled vocabulary for the selected languages. No translation was generated.',
+                    title: 'No matching word found',
+                    message:
+                        'Check the spelling, switch the languages, or browse '
+                        'the vocabulary list.',
                   )
                 else
                   const EmptyState(
-                    icon: Icons.menu_book_outlined,
-                    title: 'Dictionary ready',
-                    message: 'Search the bundled vocabulary. It works offline.',
+                    key: ValueKey('dictionary-initial'),
+                    icon: Icons.translate_rounded,
+                    title: 'Look up a word',
+                    message:
+                        'Type a Subanen, English or Cebuano word above, or '
+                        'browse the full vocabulary.',
                   ),
                 if (_playingError != null)
                   Padding(
@@ -386,9 +374,8 @@ class _DictionaryResultCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   entry.subanenWord,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: AppColors.primary,
-                  ),
+                  style: Theme.of(context).textTheme.headlineSmall
+                      ?.copyWith(color: AppColors.primary),
                 ),
               ),
               const SizedBox(width: 8),
@@ -468,13 +455,13 @@ class _DictionaryLink extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.tone = IconBadgeTone.red,
+    this.subtitle,
   });
 
   final IconData icon;
   final String label;
+  final String? subtitle;
   final VoidCallback onTap;
-  final IconBadgeTone tone;
 
   @override
   Widget build(BuildContext context) => LearnLiteCard(
@@ -482,26 +469,24 @@ class _DictionaryLink extends StatelessWidget {
     padding: const EdgeInsets.all(14),
     child: Row(
       children: [
-        IconBadge(icon: icon, tone: tone, size: 36),
-        const SizedBox(width: 10),
+        IconBadge(icon: icon, size: 40),
+        const SizedBox(width: 12),
         Expanded(
-          child: Text(
-            label,
-            maxLines: 2,
-            style: Theme.of(context).textTheme.labelLarge,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.titleSmall),
+              if (subtitle != null)
+                Text(
+                  subtitle!,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: AppColors.gray),
+                ),
+            ],
           ),
         ),
+        const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
       ],
     ),
   );
-}
-
-class _ErrorMessage extends StatelessWidget {
-  const _ErrorMessage({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) =>
-      Text(message, style: const TextStyle(color: AppColors.primary));
 }

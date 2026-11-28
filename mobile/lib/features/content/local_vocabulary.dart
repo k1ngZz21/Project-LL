@@ -39,6 +39,27 @@ class LocalVocabularyEntry {
 
   bool get needsSubanenForm => subanen.trim().isEmpty;
 
+  /// A copy with a different learned or saved status, for showing a change
+  /// on screen before the database write finishes (optimistic update).
+  LocalVocabularyEntry withStatus({bool? learned, bool? bookmarked}) =>
+      LocalVocabularyEntry(
+        id: id,
+        english: english,
+        bisaya: bisaya,
+        subanen: subanen,
+        module: module,
+        topic: topic,
+        variety: variety,
+        alternateForms: alternateForms,
+        source: source,
+        reviewStatus: reviewStatus,
+        notes: notes,
+        sourceFile: sourceFile,
+        sourceRow: sourceRow,
+        isLearned: learned ?? isLearned,
+        isBookmarked: bookmarked ?? isBookmarked,
+      );
+
   // Entries are immutable, so the lowercase search text is computed once per
   // entry instead of on every keystroke.
   static final _searchableTextCache = Expando<String>('searchableText');
@@ -64,7 +85,9 @@ class LocalVocabularyEntry {
     final file = sourceFile.trim().isEmpty
         ? 'LearnLite local entry'
         : sourceFile.trim();
-    return isLocalEntry ? '$file · added on this device' : '$file · row $sourceRow';
+    return isLocalEntry
+        ? '$file · added on this device'
+        : '$file · row $sourceRow';
   }
 }
 

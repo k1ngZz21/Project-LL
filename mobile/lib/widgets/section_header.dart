@@ -24,10 +24,7 @@ class SectionHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        if (showAccent) ...[
-          const _DiamondAccent(),
-          const SizedBox(width: 10),
-        ],
+        if (showAccent) ...[const _DiamondAccent(), const SizedBox(width: 10)],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -68,11 +65,7 @@ class _DiamondAccent extends StatelessWidget {
           color: AppColors.primary,
           borderRadius: BorderRadius.circular(2),
         ),
-        child: Container(
-          width: 4,
-          height: 4,
-          color: AppColors.gold,
-        ),
+        child: Container(width: 4, height: 4, color: AppColors.gold),
       ),
     ),
   );

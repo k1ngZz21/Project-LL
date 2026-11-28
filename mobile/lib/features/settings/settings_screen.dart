@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
 import '../../core/user_message.dart';
+import '../../widgets/skeleton.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
@@ -211,8 +212,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       builder: (context, snapshot) {
                         if (snapshot.connectionState ==
                             ConnectionState.waiting) {
-                          return const LinearProgressIndicator(
-                            color: AppColors.primary,
+                          // A quick local read: a text-sized skeleton that
+                          // stays invisible unless the read is slow.
+                          return const Skeleton(
+                            label: 'Loading storage',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SkeletonLine(fraction: 0.6),
+                                SizedBox(height: 8),
+                                SkeletonLine(fraction: 0.4),
+                              ],
+                            ),
                           );
                         }
                         if (snapshot.hasError) {
@@ -222,8 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Text(
                                 userMessage(
                                   snapshot.error,
-                                  fallback:
-                                      'Downloaded storage could not be loaded right now.',
+                                  fallback: 'Downloaded storage could not be loaded right now.',
                                 ),
                                 style: const TextStyle(
                                   color: AppColors.primary,
@@ -282,9 +292,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         width: double.infinity,
                         child: OutlinedButton.icon(
                           onPressed: widget.onManageDownloads,
-                          icon: const Icon(
-                            Icons.download_for_offline_outlined,
-                          ),
+                          icon: const Icon(Icons.download_for_offline_outlined),
                           label: const Text('Manage offline content'),
                         ),
                       ),

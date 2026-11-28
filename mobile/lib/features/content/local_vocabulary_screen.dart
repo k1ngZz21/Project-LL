@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../app/app_colors.dart';
+import '../../widgets/async_states.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/skeleton.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
 import 'local_vocabulary.dart';
@@ -26,7 +28,8 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
   late Future<LocalVocabularyCatalog> _catalogFuture;
   Timer? _searchDebounce;
   String _searchQuery = '';
-  int? _savingVocabularyId;
+  final Map<int, ({bool learned, bool bookmarked})> _optimistic = {};
+  final Set<int> _inFlight = {};
   String _source = 'All';
   String _category = 'All categories';
 
@@ -58,40 +61,65 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
     });
   }
 
+  LocalVocabularyEntry _shown(LocalVocabularyEntry entry) {
+    final pending = _optimistic[entry.id];
+    return pending == null
+        ? entry
+        : entry.withStatus(
+            learned: pending.learned,
+            bookmarked: pending.bookmarked,
+          );
+  }
+
+  /// Optimistic update: the new status shows at once, the SQLite write runs
+  /// behind it, and the change is rolled back with a message if the write
+  /// fails. A second tap on the same word is ignored until the first one
+  /// finishes, so the screen and the database cannot disagree.
   Future<void> _setVocabularyStatus(
     LocalVocabularyEntry entry, {
     bool? learned,
     bool? bookmarked,
   }) async {
     final id = entry.id;
-    if (id == null) return;
-    setState(() => _savingVocabularyId = id);
+    if (id == null || _inFlight.contains(id)) return;
+    final target = (
+      learned: learned ?? entry.isLearned,
+      bookmarked: bookmarked ?? entry.isBookmarked,
+    );
+    setState(() {
+      _inFlight.add(id);
+      _optimistic[id] = target;
+    });
+    String? failure;
     try {
       await widget.gateway.setVocabularyLearningStatus(
         vocabularyId: id,
-        learned: learned ?? entry.isLearned,
-        bookmarked: bookmarked ?? entry.isBookmarked,
+        learned: target.learned,
+        bookmarked: target.bookmarked,
       );
-      if (mounted) {
-        // Block body: setState must not receive the Future returned by an
-        // assignment expression (asserts in debug builds).
-        setState(() {
-          _catalogFuture = widget.gateway.localVocabulary();
-        });
-      }
+      if (!mounted) return;
+      final reload = widget.gateway.localVocabulary();
+      // Block body: setState must not receive the Future returned by an
+      // assignment expression (asserts in debug builds).
+      setState(() {
+        _catalogFuture = reload;
+      });
+      // The optimistic value stays until the reloaded catalog carries it.
+      await reload.then<void>((_) {}, onError: (Object _) {});
+      if (mounted) setState(() => _optimistic.remove(id));
     } on AuthFailure catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
+      failure = error.message;
     } on DatabaseException {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save vocabulary progress.')),
-        );
-      }
+      failure = 'Could not save vocabulary progress.';
+    } on Exception {
+      failure = 'Could not save vocabulary progress.';
     } finally {
-      if (mounted) setState(() => _savingVocabularyId = null);
+      _inFlight.remove(id);
+    }
+    if (failure != null && mounted) {
+      setState(() => _optimistic.remove(id));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(failure)));
     }
   }
 
@@ -122,14 +150,13 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
           if (index == 0) {
             return _constrained(_buildHeader(context, snapshot, entries));
           }
-          final entry = entries[index - 1];
+          final entry = _shown(entries[index - 1]);
           return _constrained(
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: _VocabularyCard(
                 key: ValueKey('vocabulary-entry-${entry.id ?? index}'),
                 entry: entry,
-                isSaving: _savingVocabularyId == entry.id,
                 onLearnedChanged: (learned) =>
                     _setVocabularyStatus(entry, learned: learned),
                 onBookmarkedChanged: (bookmarked) =>
@@ -204,18 +231,28 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
           final catalog = snapshot.data;
           if (catalog == null) {
             if (snapshot.hasError) {
-              return const EmptyState(
-                icon: Icons.error_outline,
+              return ErrorState(
                 title: 'Vocabulary could not be loaded',
-                message: 'The bundled vocabulary data is unavailable on this device. Try reopening the app.',
+                message:
+                    'The bundled vocabulary data is unavailable on this '
+                    'device. Try again, or reopen the app.',
+                onRetry: () => setState(() {
+                  _catalogFuture = widget.gateway.localVocabulary();
+                }),
               );
             }
-            return const Center(child: CircularProgressIndicator());
+            return const SkeletonList(
+              key: ValueKey('vocabulary-skeleton'),
+              label: 'Loading vocabulary',
+            );
           }
           return Column(
             children: [
               DropdownButtonFormField<String>(
                 key: const ValueKey('vocabulary-category-filter'),
+                // Long workbook category names otherwise overflow narrow
+                // phones (94 px at 390 px wide).
+                isExpanded: true,
                 initialValue: _category,
                 decoration: const InputDecoration(
                   labelText: 'Category',
@@ -264,13 +301,11 @@ class _VocabularyCard extends StatelessWidget {
   const _VocabularyCard({
     super.key,
     required this.entry,
-    required this.isSaving,
     required this.onLearnedChanged,
     required this.onBookmarkedChanged,
   });
 
   final LocalVocabularyEntry entry;
-  final bool isSaving;
   final ValueChanged<bool> onLearnedChanged;
   final ValueChanged<bool> onBookmarkedChanged;
 
@@ -288,9 +323,7 @@ class _VocabularyCard extends StatelessWidget {
                 tooltip: entry.isLearned
                     ? 'Mark as not learned'
                     : 'Mark as learned',
-                onPressed: isSaving
-                    ? null
-                    : () => onLearnedChanged(!entry.isLearned),
+                onPressed: () => onLearnedChanged(!entry.isLearned),
                 icon: Icon(
                   entry.isLearned
                       ? Icons.check_circle
@@ -299,9 +332,7 @@ class _VocabularyCard extends StatelessWidget {
               ),
               IconButton(
                 tooltip: entry.isBookmarked ? 'Remove saved word' : 'Save word',
-                onPressed: isSaving
-                    ? null
-                    : () => onBookmarkedChanged(!entry.isBookmarked),
+                onPressed: () => onBookmarkedChanged(!entry.isBookmarked),
                 icon: Icon(
                   entry.isBookmarked ? Icons.bookmark : Icons.bookmark_outline,
                 ),

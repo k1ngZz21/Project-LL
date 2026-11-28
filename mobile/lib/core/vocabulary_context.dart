@@ -5,7 +5,10 @@ import '../features/content/local_vocabulary.dart';
 ///
 /// Matching is plain word overlap: the question is split into words of three
 /// or more letters, and an entry scores one point for each of those words
-/// that appears as a whole word in its English meaning or Subanen form.
+/// that appears as a whole word in its English meaning, Cebuano (Bisaya)
+/// meaning or Subanen form, so questions in English or Cebuano both work.
+/// The workbook has no Filipino column, so a Filipino question matches only
+/// through English or Subanen words it contains.
 /// Entries without both an English and a Subanen form are ignored. Results
 /// are ordered by score, then by workbook order, and capped at [limit].
 List<LocalVocabularyEntry> relevantVocabulary(
@@ -27,7 +30,11 @@ List<LocalVocabularyEntry> relevantVocabulary(
     if (!seen.add('${english.toLowerCase()}|${subanen.toLowerCase()}')) {
       continue;
     }
-    final entryWords = {..._words(english), ..._words(subanen)};
+    final entryWords = {
+      ..._words(english),
+      ..._words(entry.bisaya),
+      ..._words(subanen),
+    };
     final score = words.where(entryWords.contains).length;
     if (score > 0) scored.add((entry: entry, score: score, order: order));
   }
@@ -44,6 +51,7 @@ List<Map<String, String>> tutorContext(List<LocalVocabularyEntry> entries) => [
   for (final entry in entries)
     {
       'english': entry.english.trim(),
+      if (entry.bisaya.trim().isNotEmpty) 'cebuano': entry.bisaya.trim(),
       'subanen': entry.subanen.trim(),
       'status': entry.reviewStatus.trim().isEmpty
           ? 'Pending review'
@@ -51,14 +59,25 @@ List<Map<String, String>> tutorContext(List<LocalVocabularyEntry> entries) => [
     },
 ];
 
-Iterable<String> _words(String text) => RegExp(r"[a-z0-9']+")
-    .allMatches(text.toLowerCase())
-    .map((match) => match.group(0)!);
+Iterable<String> _words(String text) =>
+    RegExp(r"[a-z0-9']+")
+        .allMatches(text.toLowerCase())
+        .map((match) => match.group(0)!);
 
-/// Common English words that would match too many entries to be useful.
+/// Common English, Cebuano and Filipino words that would match too many
+/// entries to be useful.
 const _stopWords = {
+  // English
   'the', 'and', 'for', 'you', 'your', 'are', 'how', 'what', 'say', 'does',
   'did', 'can', 'mean', 'means', 'word', 'words', 'subanen', 'english',
   'translate', 'translation', 'with', 'this', 'that', 'from', 'into',
   'please', 'tell', 'about', 'there', 'they', 'them', 'have', 'has',
+  // Cebuano (Bisaya)
+  'unsa', 'unsaon', 'unsay', 'nako', 'nimo', 'imong', 'akong', 'kini',
+  'niini', 'kana', 'ang', 'mga', 'mao', 'pag', 'ingon', 'isulti', 'sulti',
+  'pulong', 'kahulogan', 'kahulugan', 'subanon', 'bisaya', 'cebuano',
+  'palihug', 'gusto', 'nga', 'diay', 'lang', 'gyud',
+  // Filipino (Tagalog)
+  'ano', 'paano', 'ito', 'iyan', 'sabihin', 'sasabihin', 'ibig', 'salita',
+  'nang', 'naman', 'yung', 'kung', 'filipino', 'tagalog',
 };

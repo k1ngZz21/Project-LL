@@ -203,8 +203,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
                         children: [
                           const SectionHeader(
                             title: 'Learning Modules',
-                            subtitle:
-                                'Explore available language and culture lessons.',
+                            subtitle: 'Explore available language and culture lessons.',
                           ),
                           const SizedBox(height: 12),
                           Wrap(
@@ -213,8 +212,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
                             children: const [
                               StatusPill(
                                 icon: Icons.offline_pin_rounded,
-                                label:
-                                    'Lessons stored on this device work offline.',
+                                label: 'Lessons stored on this device work offline.',
                               ),
                             ],
                           ),
@@ -236,8 +234,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
                               return Padding(
                                 padding: const EdgeInsets.only(top: 10),
                                 child: Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     const Icon(
                                       Icons.sync_problem_rounded,

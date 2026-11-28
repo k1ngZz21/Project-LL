@@ -22,6 +22,7 @@ class AvatarScreen extends StatefulWidget {
     required this.profile,
     required this.gateway,
     this.onEditNickname,
+    this.onEditCharacter,
     this.onOpenRewards,
     this.onSignOut,
     super.key,
@@ -30,6 +31,9 @@ class AvatarScreen extends StatefulWidget {
   final LearnerProfile profile;
   final AuthGateway gateway;
   final VoidCallback? onEditNickname;
+
+  /// Opens the character editor directly in edit mode.
+  final VoidCallback? onEditCharacter;
   final VoidCallback? onOpenRewards;
   final Future<void> Function()? onSignOut;
 
@@ -84,6 +88,7 @@ class _AvatarScreenState extends State<AvatarScreen> {
                       child: _ProfileHero(
                         profile: widget.profile,
                         levelProgress: levelProgress,
+                        onEditCharacter: widget.onEditCharacter,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -106,13 +111,6 @@ class _AvatarScreenState extends State<AvatarScreen> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 26),
-                    const SectionHeader(title: 'Customization'),
-                    const SizedBox(height: 12),
-                    _CustomizeAvatarCard(
-                      avatarId: widget.profile.avatarId,
-                      onCustomize: widget.onEditNickname,
-                    ),
                     const SizedBox(height: 26),
                     const SectionHeader(title: 'Account'),
                     const SizedBox(height: 12),
@@ -191,9 +189,8 @@ class _AvatarScreenState extends State<AvatarScreen> {
                   : () async {
                       await widget.onSignOut!();
                       if (settingsContext.mounted) {
-                        Navigator.of(
-                          settingsContext,
-                        ).popUntil((route) => route.isFirst);
+                        Navigator.of(settingsContext)
+                            .popUntil((route) => route.isFirst);
                       }
                     },
               onManageDownloads: dictionaryGateway == null
@@ -222,14 +219,20 @@ class _AvatarScreenState extends State<AvatarScreen> {
 }
 
 class _ProfileHero extends StatelessWidget {
-  const _ProfileHero({required this.profile, required this.levelProgress});
+  const _ProfileHero({
+    required this.profile,
+    required this.levelProgress,
+    this.onEditCharacter,
+  });
 
   final LearnerProfile profile;
   final double levelProgress;
+  final VoidCallback? onEditCharacter;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final hasDesign = AvatarDesign.tryParse(profile.avatarId) != null;
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
       padding: EdgeInsets.zero,
@@ -258,13 +261,28 @@ class _ProfileHero extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  AvatarDesign.tryParse(profile.avatarId) == null
-                      ? 'Design your avatar below.'
-                      : 'Your LearnLite avatar',
+                  hasDesign
+                      ? 'Your LearnLite character'
+                      : 'Create your character',
                   style: textTheme.bodySmall?.copyWith(
                     color: AppColors.white.withValues(alpha: 0.6),
                   ),
                 ),
+                if (onEditCharacter != null) ...[
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    key: const ValueKey('customize-avatar'),
+                    onPressed: onEditCharacter,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.gold,
+                      foregroundColor: AppColors.ink,
+                    ),
+                    icon: const Icon(Icons.brush_rounded, size: 18),
+                    label: Text(
+                      hasDesign ? 'Edit Character' : 'Create Character',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 Row(
                   children: [
@@ -450,55 +468,6 @@ class _StatCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _CustomizeAvatarCard extends StatelessWidget {
-  const _CustomizeAvatarCard({required this.avatarId, this.onCustomize});
-
-  final String? avatarId;
-  final VoidCallback? onCustomize;
-
-  @override
-  Widget build(BuildContext context) {
-    final design = AvatarDesign.tryParse(avatarId);
-    final textTheme = Theme.of(context).textTheme;
-    return LearnLiteCard(
-      child: Row(
-        children: [
-          LearnerAvatar(avatarId: avatarId, size: 64),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  design == null ? 'Create your avatar' : 'Your avatar',
-                  style: textTheme.titleSmall,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Female or male character, skin tone, hair, outfit, woven '
-                  'band, beads and background. No photo needed.',
-                  style: textTheme.bodySmall?.copyWith(color: AppColors.gray),
-                ),
-                if (onCustomize != null) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    key: const ValueKey('customize-avatar'),
-                    onPressed: onCustomize,
-                    icon: const Icon(Icons.brush_outlined, size: 18),
-                    label: Text(
-                      design == null ? 'Create avatar' : 'Customize avatar',
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }

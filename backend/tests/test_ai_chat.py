@@ -81,7 +81,7 @@ class AiChatBridgeTest(unittest.TestCase):
         self.assertEqual(response.json()["response"], "Hello!")
         system = captured["payload"]["messages"][0]
         self.assertEqual(system["role"], "system")
-        self.assertIn('"Good morning" -> "gempya seselem" (Pending review)', system["content"])
+        self.assertIn('English "Good morning" -> Subanen "gempya seselem" (Pending review)', system["content"])
         self.assertIn("NOT verified", system["content"])
 
     def test_context_is_validated(self) -> None:

@@ -99,7 +99,8 @@ class AvatarDesign {
   String get outfitHex =>
       '#${outfit.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
 
-  String encode() => '$prefix'
+  String encode() =>
+      '$prefix'
       'g=${gender == AvatarGender.female ? 'f' : 'm'};'
       's=$skinTone;h=$hairStyle;c=$hairColor;o=$outfitColor;'
       'p=${pattern.index};bg=$background;'
@@ -124,7 +125,8 @@ class AvatarDesign {
       hairStyle: number('h', 2),
       hairColor: number('c', hairColors.length - 1),
       outfitColor: number('o', outfitColors.length - 1),
-      pattern: AvatarPattern.values[number('p', AvatarPattern.values.length - 1)],
+      pattern:
+          AvatarPattern.values[number('p', AvatarPattern.values.length - 1)],
       background: number('bg', backgrounds.length - 1),
       beads: fields['b'] == '1',
       earrings: fields['e'] == '1',

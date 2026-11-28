@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../app/app_navigation.dart';
 import '../../widgets/decorative_border.dart';
+import '../../widgets/glass_edge_frame.dart';
 import '../../widgets/learnlite_brand_mark.dart';
 import 'auth_gateway.dart';
 import 'avatar_creation_screen.dart';
@@ -19,8 +20,14 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate>
+    with SingleTickerProviderStateMixin {
   bool _showRegistration = false;
+
+  /// Drives the glass edges between Login and Sign Up (GlassEdgeScope):
+  /// 0 = corners closed around the panel, 1 = corners open.
+  late final AnimationController _edges = AnimationController(vsync: this);
+  bool _switchingPanel = false;
   bool _showOfflineLearning = false;
   String? _profileUid;
   String? _verifiedUid;
@@ -42,6 +49,56 @@ class _AuthGateState extends State<AuthGate> {
     super.initState();
     _authStates = widget.gateway.authStateChanges;
   }
+
+  @override
+  void dispose() {
+    _edges.dispose();
+    super.dispose();
+  }
+
+  /// Login <-> Sign Up: the corners open while the form fades, the screens
+  /// swap at the open point, then the corners close as the new form fades
+  /// in. A request during a switch is ignored, so rapid taps cannot stack
+  /// transitions. Reduced motion swaps at once.
+  Future<void> _switchPanel(bool showRegistration) async {
+    if (_switchingPanel || showRegistration == _showRegistration) return;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      setState(() => _showRegistration = showRegistration);
+      return;
+    }
+    _switchingPanel = true;
+    try {
+      await _edges.animateTo(
+        1,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeIn,
+      );
+      if (!mounted) return;
+      setState(() => _showRegistration = showRegistration);
+      await _edges.animateBack(
+        0,
+        duration: const Duration(milliseconds: 360),
+        curve: Curves.easeOut,
+      );
+    } on TickerCanceled {
+      // The gate was disposed mid-switch.
+    } finally {
+      _switchingPanel = false;
+    }
+  }
+
+  /// The Login or Sign Up screen with the shared edge animation, cross-faded
+  /// at the swap so the screen change is not a hard cut.
+  Widget _authPanel(Widget screen) => GlassEdgeScope(
+    animation: _edges,
+    child: AnimatedSwitcher(
+      duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      child: KeyedSubtree(key: ValueKey(_showRegistration), child: screen),
+    ),
+  );
 
   @override
   void didUpdateWidget(covariant AuthGate oldWidget) {
@@ -148,15 +205,20 @@ class _AuthGateState extends State<AuthGate> {
           );
         }
         if (_showRegistration) {
-          return RegistrationScreen(
-            authGateway: widget.gateway,
-            onLogin: () => setState(() => _showRegistration = false),
+          return _authPanel(
+            RegistrationScreen(
+              authGateway: widget.gateway,
+              onLogin: () => _switchPanel(false),
+            ),
           );
         }
-        return LoginScreen(
-          authGateway: widget.gateway,
-          onCreateAccount: () => setState(() => _showRegistration = true),
-          onContinueOffline: () => setState(() => _showOfflineLearning = true),
+        return _authPanel(
+          LoginScreen(
+            authGateway: widget.gateway,
+            onCreateAccount: () => _switchPanel(true),
+            onContinueOffline: () =>
+                setState(() => _showOfflineLearning = true),
+          ),
         );
       },
     );
@@ -166,6 +228,7 @@ class _AuthGateState extends State<AuthGate> {
     try {
       await widget.gateway.signOut();
       if (mounted) {
+        _edges.value = 0;
         setState(() {
           _showRegistration = false;
           _showOfflineLearning = false;

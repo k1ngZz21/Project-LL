@@ -13,13 +13,18 @@ class SubanenAvatar extends StatelessWidget {
   final AvatarDesign design;
   final double size;
 
+  // The portrait is many vector paths. Its own layer keeps nearby animations
+  // (selected swatches, chips, cards in the editor) from repainting it on
+  // every frame; it repaints only when the design changes (shouldRepaint).
   @override
   Widget build(BuildContext context) => Semantics(
     label: design.description,
     image: true,
-    child: SizedBox.square(
-      dimension: size,
-      child: CustomPaint(painter: SubanenAvatarPainter(design)),
+    child: RepaintBoundary(
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(painter: SubanenAvatarPainter(design)),
+      ),
     ),
   );
 }
@@ -171,7 +176,11 @@ class SubanenAvatarPainter extends CustomPainter {
   Color _bandAccent(Color outfit) =>
       outfit.computeLuminance() > 0.45 ? AppColors.primary : AppColors.gold;
 
-  void _paintBand(Canvas canvas, {required double top, required double height}) {
+  void _paintBand(
+    Canvas canvas, {
+    required double top,
+    required double height,
+  }) {
     final bandBase = design.outfit.computeLuminance() < 0.08
         ? AppColors.primary
         : AppColors.darkBackground;
@@ -252,12 +261,19 @@ class SubanenAvatarPainter extends CustomPainter {
   }
 
   void _paintBeads(Canvas canvas) {
-    const colors = [AppColors.primary, AppColors.gold, AppColors.darkBackground];
+    const colors = [
+      AppColors.primary,
+      AppColors.gold,
+      AppColors.darkBackground,
+    ];
     const count = 11;
     for (var i = 0; i < count; i++) {
       final t = i / (count - 1);
       final angle = math.pi * (0.15 + 0.7 * t);
-      final center = Offset(0.5 + 0.12 * math.cos(angle), 0.73 + 0.07 * math.sin(angle));
+      final center = Offset(
+        0.5 + 0.12 * math.cos(angle),
+        0.73 + 0.07 * math.sin(angle),
+      );
       canvas.drawCircle(center, 0.016, _fill(colors[i % colors.length]));
       canvas.drawCircle(
         center,
@@ -274,16 +290,28 @@ class SubanenAvatarPainter extends CustomPainter {
     final skin = _fill(design.skin);
     // Ears.
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(0.325, 0.45), width: 0.06, height: 0.09),
+      Rect.fromCenter(
+        center: const Offset(0.325, 0.45),
+        width: 0.06,
+        height: 0.09,
+      ),
       skin,
     );
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(0.675, 0.45), width: 0.06, height: 0.09),
+      Rect.fromCenter(
+        center: const Offset(0.675, 0.45),
+        width: 0.06,
+        height: 0.09,
+      ),
       skin,
     );
     final width = _female ? 0.33 : 0.35;
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(0.5, 0.43), width: width, height: 0.4),
+      Rect.fromCenter(
+        center: const Offset(0.5, 0.43),
+        width: width,
+        height: 0.4,
+      ),
       skin,
     );
   }
@@ -328,7 +356,9 @@ class SubanenAvatarPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
     // Cheeks.
-    final blush = _fill(AppColors.primary.withValues(alpha: _female ? 0.18 : 0.1));
+    final blush = _fill(
+      AppColors.primary.withValues(alpha: _female ? 0.18 : 0.1),
+    );
     canvas.drawCircle(const Offset(0.41, 0.52), 0.028, blush);
     canvas.drawCircle(const Offset(0.59, 0.52), 0.028, blush);
     // Smile.
