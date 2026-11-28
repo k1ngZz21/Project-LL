@@ -104,6 +104,25 @@ C3, F1, F2 and F3 were addressed in Phase 1. See PHASE_PROGRESS.md for verificat
 | F13 (new) | **Fixed (2026-11-20, `d6e87fe`).** Decided without the owner (they asked for autonomous work), choosing the conservative option: HTTPS stays the default; a build made with `--dart-define=LEARNLITE_ALLOW_LAN_HTTP=true` also accepts `http://` to a private IPv4 address only. Trade-off: on classroom Wi-Fi the Firebase ID token (1-hour lifetime) travels unencrypted. Verified with a release build on the emulator. Reversible by building without the flag. |
 | F14 (new) | Open (environment). On this PC (7.6 GB RAM), running the emulator, Ollama, Gradle and the editor together caused "isn't responding" dialogs for LearnLite and for Android's System UI. LearnLite threads were idle; the device's `system_server` and the host were saturated. Recheck on the physical phone with the Tutor PC separate. |
 
+### Status update (2026-11-20, afternoon)
+| ID | Status |
+|---|---|
+| C2 | **Mostly closed.** All account flows verified on an Android emulator against the Firebase Auth emulator (7/7). Live-project inbox checks remain for the owner. |
+| F1 | **Closed.** Verified on a device ("2 / 5 correct answers · 40%"). |
+| G3, F4 | **PDF closed:** offline word-list PDF built from the workbooks. Audio still open (no licensed recordings). |
+| S1 | Release signing **done** (random-password keystore outside the repo). Application ID still open: needs the owner's Firebase registration. |
+| S3 | Open (owner). Read-only check: no SHA fingerprints registered. Steps in OWNER_ACTIONS.md. |
+| F15 (new) | **Fixed.** Sign-in with no reachable server showed a vague error (SDK code `unknown`). |
+| F16 (new) | **Fixed.** Guests always saw 0 XP / Level 0 (constant profile; saved guest progress never loaded). |
+| F17 (new) | **Fixed.** "Welcome," with an empty name. |
+| F18 (new) | **Fixed.** Start Quiz opened at the last question (lesson scroll offset reused). |
+| F19 (new) | **Fixed.** Offline downloads text claimed only verified entries. |
+| F20 (new) | Open (environment). Android 7.0 system image could not be downloaded; the minimum-version / low-end emulator test is pending. |
+| G-Avatar | **Done (owner request, 2026-11-20).** Drawn avatar builder: female/male, 5 skin tones, 3 hair styles each, 4 hair colours, 5 outfit colours, zigzag/diamond/stripes/plain woven band, bead necklace, earrings, head cloth, 5 backgrounds, "Surprise me". Vector drawing in code (`lib/widgets/subanen_avatar.dart`): no photos, no uploads, no image files, works offline. Stored in the existing `avatar_id` column (`sbn1:` format), no schema change. Labelled as inspired by LearnLite's woven style, not official or ceremonial Subanen attire. Verified on `LL_Phone_API36` with an Auth-emulator account: create, save, shown on Home and Profile, kept after restart. |
+| F21 (new) | **Fixed.** `AuthGate` passed a new auth stream to `StreamBuilder` on every rebuild, so any profile save flashed the splash and rebuilt the app shell (learner sent back to Home). The stream is now subscribed once and the saved profile is held in state. Widget test. |
+| F22 (new) | **Fixed.** The woven divider drew past its right edge inside cards (painter not clipped). |
+| F23 (new) | **Fixed.** Selected chips in the avatar builder used gold text on pale backgrounds (low contrast). |
+
 ## 4. Documentation conflicts and their resolution
 
 All seven conflicts were resolved on 2026-11-19. See decisions D1–D7 in

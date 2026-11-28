@@ -79,6 +79,7 @@ class LearningModule {
     required this.lessonCount,
     required this.completedLessons,
     this.lastLessonIndex,
+    this.lastActivityAt,
     this.lessons = const [],
   });
 
@@ -88,6 +89,9 @@ class LearningModule {
   final int lessonCount;
   final int completedLessons;
   final int? lastLessonIndex;
+
+  /// When the learner last opened or finished a lesson here (null if never).
+  final DateTime? lastActivityAt;
   final List<ModuleLesson> lessons;
 
   factory LearningModule.fromJson(Map<String, dynamic> json) {
@@ -105,6 +109,9 @@ class LearningModule {
       lessonCount: _intValue(json['lesson_count']),
       completedLessons: _intValue(json['completed_lessons']),
       lastLessonIndex: json['last_lesson_index'] as int?,
+      lastActivityAt: json['last_activity_at'] is String
+          ? DateTime.tryParse(json['last_activity_at'] as String)
+          : null,
       lessons: lessonsJson is List
           ? lessonsJson
                 .map(
@@ -127,6 +134,7 @@ class LearningModule {
     lessonCount: lessonCount,
     completedLessons: completedLessons ?? this.completedLessons,
     lastLessonIndex: lastLessonIndex ?? this.lastLessonIndex,
+    lastActivityAt: lastActivityAt,
     lessons: lessons ?? this.lessons,
   );
 }

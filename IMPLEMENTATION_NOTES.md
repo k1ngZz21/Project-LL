@@ -30,7 +30,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 | Flutter | 3.47.1 (stable) |
 | Ollama | Installed. `qwen2.5:3b` is the configured Tutor model and must not be changed. |
 | Python | 3.14.7 (used only to run the existing backend bridge, D1) |
-| Firebase project | `learnlite-f1dd5`; Android package `com.example.learnlite` |
+| Firebase project | `learnlite-f1dd5`; Android package `com.innobytes.learnlite` (was `com.example.learnlite`; namespace unchanged) |
 
 ## Architecture constraints
 
@@ -42,7 +42,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 ## Known limitations
 
 - The admin edits a single device's database. Edits are not distributed to other learners.
-- Web builds are not supported (no sqflite support, and the auth gateway is disabled on web).
+- The web build is the admin interface only (no sqflite on the web, so no learner dashboard there).
 - All workbook vocabulary is unverified ("Pending review").
 
 ## Change log
@@ -60,7 +60,42 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 | 2026-11-20 | 7 | `userMessage()` replaces raw error text; UI dumps untracked; `.gitignore` covers dumps, `backend/.venv`, `backend/data`. |
 | 2026-11-20 | 9 | Release signing from `android/key.properties`; README rewritten. |
 | 2026-11-20 | 4–9 | Committed as `5bab2fc`. |
+| 2026-11-20 | 2, 4, 7, 9 | `f21e62c`: Auth-emulator hook and device account test (7/7), offline sign-in fix (F15), word-list PDF, release signing outside the repo, OWNER_ACTIONS.md. `bfd7b8c`: guest progress (F16), greeting (F17), quiz scroll (F18), text (F19). 100 unit/widget tests. |
 | 2026-11-20 | 5, 7 | `d6e87fe`: LAN-HTTP opt-in for release builds (F13); admin-created entries listed and deactivated entries hidden (F11). 92 tests. Release APK smoke-tested on the emulator; database unchanged across release ↔ debug installs. |
+| 2026-11-21 | 8 | Activity-based Home greeting (`lib/core/dashboard_message.dart`, `LearnerActivityGateway`); the previous visit is captured once per session before `last_login` is refreshed; guests get a last-active time. Character editor: preview mode, pinned live preview, draft with Cancel/Back/Save Character. Dictionary simplified (one "Works offline" chip, Offline content card removed, clear states). **Uncommitted.** |
+| 2026-11-21 | 7, 8 | First-time-user fixes (Back on Create Account, login wording, "Try the lessons without an account", no "Step 1 of 1", username hint, preference defaults to Both, readable Terms dialog); bridge rate limits and Ollama capacity (429/503); `RepaintBoundary` on `SubanenAvatar` (editor ANR analysis); dark launch screen; audio recording inventory (251 entries). Flutter 157/157, backend 32/32, probes 49/49. **Uncommitted.** |
+| 2026-11-21 | 5, 7 | Bridge: `email_verified` claim must be `true`; bridge-only mode (`LEARNLITE_LEGACY_ROUTES`); 1 MB body limit (413); uniform `{"detail": str}` errors. App: Tutor network errors mapped to friendly `TutorFailure` kinds. Flutter 154/154, backend 24/24, probes 47/47, analyze clean, release APK built. **Uncommitted.** |
+| 2026-11-28 | Release audit | Firestore `(default)` database allowed unauthenticated reads: deny-all `firestore.rules` deployed and checked (403). Shared sign-in: `GET /auth/role` (bridge route, read-only) and `RoleRouter` send admins to the admin dashboard on the phone, learners to the learner dashboard. `LEARNLITE_ADMIN_ROUTES` serves `/admin/*` without the legacy password routes; `start_admin_server.ps1` uses it, exact CORS origins, no UID in the script. `backend/provision_admin.py` grants roles only to existing verified accounts. Phone builds apply the HTTPS/LAN rule to the admin API too. docs/DEPLOYMENT.md. |
+| 2026-11-28 | Startup screen | Startup work moved behind the first frame: `StartupApp` (`lib/app/startup_app.dart`) shows `StartupScreen` (`lib/widgets/startup_screen.dart`, spinner + progress bar + percent + status) while `FirebaseAuthGateway.initialize(progress:)` / `createAdminStore(progress:)` run. `StartupProgress` (`lib/core/startup/`) counts real stages only (student: database, vocabulary, saved data, lessons, Firebase, sign-in, profile, role; admin: Firebase, saved session); percent = settled stages / total, 100 only when all settle; stages not needed are skipped (signed out, unverified). Failed stage: reason + Try again (database open retries). 'Taking longer than usual' after 12 s in one stage. |
+
+## Device integration tests
+
+- `mobile/integration_test/auth_flow_test.dart` drives the real Firebase Auth plugin and SQLite on a device against the **Firebase Auth emulator**:
+  ```powershell
+  firebase emulators:start --only auth --project demo-learnlite          # repo root; config in firebase.json
+  # in %TEMP%\learnlite_verify (after verify.ps1 copied the sources):
+  flutter test integration_test/auth_flow_test.dart -d emulator-5554 --dart-define=LEARNLITE_AUTH_EMULATOR=10.0.2.2:9099
+  ```
+- **Never run it on `Flutter_Emulator`** (it holds the owner's account and progress). Use `LL_Phone_API36` / `LL_Tablet_API36`.
+- The emulator stores accounts under `demo-learnlite`; the test reads verification links from there (`LEARNLITE_AUTH_EMULATOR_PROJECT` overrides).
+- `LEARNLITE_AUTH_EMULATOR` only works in debug/profile builds.
+
+## Release signing
+
+- `mobile/tool/create_release_keystore.ps1` creates `%USERPROFILE%\.learnlite-signing\learnlite-upload.jks` and `key.properties` (random password, current-user ACL). It refuses to overwrite an existing key.
+- Gradle looks for `key.properties` in `LEARNLITE_KEY_PROPERTIES`, then that folder, then `android/key.properties`; without one it signs with the debug key and warns on release tasks.
+- A release-signed APK cannot replace a debug-signed install (signature mismatch). Don't install release builds on `Flutter_Emulator` unless losing its local data is acceptable.
+
+## Avatars
+
+- `lib/core/avatar_design.dart` holds the choices and the `sbn1:` string stored in `learners.avatar_id` (outfit colour also in `outfit_color` as hex). `tryParse` returns null for anything else, so old or empty values show the generic icon. **Add a new prefix (e.g. `sbn2:`) if the meaning of existing fields ever changes.**
+- `lib/widgets/subanen_avatar.dart` draws it with `CustomPainter` in a 0–1 unit space; `LearnerAvatar(avatarId: …)` uses it everywhere.
+- Builder controls: `lib/features/profile/avatar_builder.dart`, used by `AvatarCreationScreen` (onboarding and "Customize avatar" on Profile). Guests have no Profile tab, so avatars are for accounts.
+- To preview many designs without a device, render `SubanenAvatar` widgets in a test and save `RenderRepaintBoundary.toImage()` (see `docs/screenshots/16-avatar-gallery.png`).
+
+## Word-list PDF
+
+- `lib/core/vocabulary_pdf.dart` builds the PDF from the SQLite vocabulary catalog; it is stored as content pack `vocabulary-pdf` (bytes in `content_packs.media_json`) and opened with `printing`. Regenerate it after vocabulary changes by removing and downloading it again.
 
 ## Workbook modules
 
@@ -72,6 +107,22 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 
 - Run it as described in the README. In this workspace a venv lives at `%LOCALAPPDATA%\learnlite_backend_venv` and runtime data at `%LOCALAPPDATA%\learnlite_backend_data` (outside OneDrive).
 - `POST /ai/chat` body: `messages` (1–10, user/assistant) and optional `context` (≤ 12 objects with `english`, `subanen`, `status`, each ≤ 200 characters).
+- **Tutor Classroom (2026-11-28).** Optional `/ai/chat` fields: `mode` (`chat` default, or `classroom`), `topic` (required for classroom, 1–80 characters, quotes removed) and `language` (`English`, `Cebuano` or `Filipino`; overrides detection). The reply also carries `language`. The app's Classroom (`lib/features/tutor/classroom_screen.dart`, opened from the Tutor's school icon) shows a workbook topic on a board, asks the Tutor to teach it with that topic's words as `context`, takes questions ("Raise your hand") and runs a quick check built only from workbook data (`classroom_lessons.dart`), so the board and quiz work offline and for guests.
+- **Tutor reliability (2026-11-28).** `LEARNLITE_OLLAMA_KEEP_ALIVE` = `30m` (model stays loaded between questions; Ollama's 5-minute default unloaded it during breaks), `LEARNLITE_OLLAMA_NUM_CTX` = 4096 (sent every request), `LEARNLITE_TUTOR_HISTORY_CHARS` = 6000 (oldest history dropped first; the latest learner message is always sent). `OLLAMA_TIMEOUT_SECONDS` (90) is now one overall deadline covering queue wait and generation, below the app's 100 s timeout. A missing model gives 503 with the `ollama pull` command; a non-object Ollama reply gives 502 instead of 500; `<think>` blocks are removed.
+- **Subanen word guard (2026-11-28).** The live model invented Subanen words ("kamatokan", "Kalkas") for questions with no workbook match. Now the answer pattern is shown only when workbook words are sent; otherwise the prompt forbids any Subanen word. `guard_subanen_words` then removes any reply sentence that mentions Subanen and quotes text that is not a sent workbook field or the learner's own words (unless it also quotes a real workbook form), replacing an emptied reply with a fixed "no verified word" sentence in the reply language.
+- **API contract (2026-11-21).** By default the bridge serves only these routes (D1). The legacy routes come back only with `LEARNLITE_LEGACY_ROUTES=true`, which the app never needs.
+
+  | Route | Auth | Success | Errors |
+  |---|---|---|---|
+  | `GET /auth/role` | Bearer token, verified email | 200 `{uid, is_admin, status, roles, permissions}` (no session, no audit record) | 401 · 403 unverified |
+  | `GET /health` | none | 200 `{status, database, firebase_enabled, ollama_model}` | — |
+  | `POST /ai/chat` | `Authorization: Bearer <Firebase ID token>`; `email_verified` must be `true` (a missing claim is refused) | 200 `{response, model, language}` | 401 missing/invalid/expired token · 403 unverified email · 413 body > 1 MB · 422 invalid body · 429 rate limit (with `Retry-After`) · 502 invalid/empty Ollama reply · 503 Ollama down/timeout, Tutor busy, or Firebase disabled · 405 wrong method |
+
+  Every error body is `{"detail": "<one sentence>"}`. Validation errors never echo the submitted input.
+- **Body limit:** `MAX_REQUEST_BODY_BYTES` = 1 MB on every route (`BodySizeLimitMiddleware`). A declared Content-Length is checked before reading; chunked bodies are counted while streaming. The limit applies before authentication. The legacy `/admin/resources` upload keeps its 25 MB limit when legacy routes are on.
+- **App-side errors:** `OllamaTutorGateway` maps transport failures to `TutorFailure(kind: …)` by type name and OS wording (no `dart:io` import, because of the web target). Learner messages never include the token, exception text, OS codes or the address; only the error type is logged, and only in debug builds.
+- **Revocation:** checked only when `FIREBASE_ADMIN_CREDENTIALS` points to a service-account file (not configured; OWNER_ACTIONS.md §7).
+- **Rate limits** (in memory, one process): `LEARNLITE_TUTOR_PER_MINUTE` = 12 questions per learner per minute; `LEARNLITE_TUTOR_IP_PER_MINUTE` = 60 `/ai/chat` requests per client IP per minute, checked before the token; `LEARNLITE_TUTOR_MAX_CONCURRENT` = 2 Ollama replies at once; `LEARNLITE_TUTOR_MAX_WAITING` = 8 queued. Exceeding a limit gives 429 with `Retry-After`; a full queue gives 503 ("busy"). `0` disables a limit. `/health` is not limited.
 - Debug builds allow `http://`; release builds require `https://` (`OllamaTutorGateway.configurationMessage`) unless built with `--dart-define=LEARNLITE_ALLOW_LAN_HTTP=true`, which also allows `http://` to a private IPv4 literal (`isPrivateNetworkAddress`). Host names are never allowed over HTTP in release.
 - Emulator → PC: `http://10.0.2.2:8000`. The bridge logs these requests as coming from `127.0.0.1`.
 - On this 7.6 GB PC, close Gradle daemons (`gradlew --stop`) and other heavy apps before running the emulator and Ollama together (F14).
@@ -93,3 +144,4 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 
 - Emulator: `Flutter_Emulator` (start with `%LOCALAPPDATA%\Android\Sdk\emulator\emulator.exe -avd Flutter_Emulator`). adb is at `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` and is not on PATH.
 - The emulator holds a signed-in real Firebase account. Avoid actions that change its progress unless the owner approves.
+

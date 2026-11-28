@@ -138,3 +138,46 @@ This phase is reconsidered only if the decision changes.
 6. The Phase 7 security checklist is complete.
 7. A signed release APK installs and runs.
 8. Documentation matches the app, and remaining limitations (local-network Tutor, unverified vocabulary) are stated openly.
+
+---
+
+## Roadmap part 2: unified app (approved by the owner 2026-11-28)
+
+After the admin merge (docs/ADMIN_MIGRATION.md) LearnLite is one Flutter app:
+Android = student interface, web = admin interface, both on one Firebase
+Authentication. Part 2 makes the admin a complete classroom tool and adds
+learner features. Same rules as part 1: no new database, no new auth
+provider, Ollama unchanged, nothing unverified marked COMPLETED.
+
+### Recorded decisions (2026-11-28)
+
+| # | Topic | Decision |
+|---|---|---|
+| D8 | Learner progress reporting | Signed-in learners' progress summaries (lessons completed, quiz scores, words missed) are sent to the **classroom server** during content sync, so the admin can see learners and class reports. Guests never report. Firebase stays authentication-only (D2 unchanged); the classroom server's SQLite stores the reports. |
+| D9 | Order | Phone install first, then admin content tools, then reporting, then admin look, then student features. |
+
+### Phase 10: Phone install and real-device baseline
+- **Tasks:** install `app-arm64-v8a-release.apk` on the owner's phone; sign in; lessons, quiz and dictionary in airplane mode; Tutor and content sync over the classroom LAN; first real admin sign-in on the web.
+- **Complete when:** each item is checked on the phone and the web admin, and defects found are fixed.
+
+### Phase 11: Admin content tools
+- **Tasks:**
+  1. Upload audio and pictures for lessons and dictionary entries (`POST /admin/resources`, already on the server; phones already download them during sync).
+  2. Dictionary review queue: pending entries first, verify with a source, bulk actions.
+  3. Lesson preview: see a lesson and its quiz the way a learner will.
+- **Complete when:** an uploaded file appears in the admin and is served by `/content/resources/{id}`; tests cover upload, review and preview.
+
+### Phase 12: Learner progress reporting (D8)
+- **Tasks:** server tables and routes for progress reports (learner-authenticated upload, admin-only read with a new `learners.view` permission); the phone sends a summary with each content sync; admin Learners page and class report (completion per module, quiz averages, most-missed words).
+- **Complete when:** backend tests cover upload, isolation and permissions; phone tests cover what is sent (signed-in only); admin tests cover the pages.
+
+### Phase 13: Admin look and power tools
+- **Tasks:** dashboard charts (content pipeline, learner activity), activity timeline from the audit log, Ctrl+K command palette, role/permission editor and security settings (`/admin/roles`, `/admin/security/config`, already on the server).
+- **Complete when:** every page works on phone and desktop widths, with tests.
+
+### Phase 14: Student features
+- **Tasks:** review of words missed in quizzes, a daily goal the learner sets, a lesson-completion celebration (respecting reduced motion). No invented Subanen content.
+- **Complete when:** each feature works offline with tests.
+
+### Phase 15: Release readiness
+- **Tasks:** owner steps (real application ID, API-key restrictions, delete `C:\admin LL`), full phone pass, updated screenshots and docs.

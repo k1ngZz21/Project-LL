@@ -14,25 +14,13 @@ abstract final class AppRadius {
 abstract final class AppShadows {
   /// Soft, warm elevation for white cards on cream.
   static const card = [
-    BoxShadow(
-      color: Color(0x0F5A3A1A),
-      blurRadius: 18,
-      offset: Offset(0, 6),
-    ),
-    BoxShadow(
-      color: Color(0x0A5A3A1A),
-      blurRadius: 3,
-      offset: Offset(0, 1),
-    ),
+    BoxShadow(color: Color(0x0F5A3A1A), blurRadius: 18, offset: Offset(0, 6)),
+    BoxShadow(color: Color(0x0A5A3A1A), blurRadius: 3, offset: Offset(0, 1)),
   ];
 
   /// Stronger lift for hero and dark feature cards.
   static const raised = [
-    BoxShadow(
-      color: Color(0x295A3A1A),
-      blurRadius: 24,
-      offset: Offset(0, 10),
-    ),
+    BoxShadow(color: Color(0x295A3A1A), blurRadius: 24, offset: Offset(0, 10)),
   ];
 }
 
@@ -41,71 +29,72 @@ abstract final class AppTheme {
   /// If the Nunito font is approved and bundled, set this to 'Nunito'.
   static const String? fontFamily = null;
 
-  static final TextTheme _textTheme = const TextTheme(
-    displaySmall: TextStyle(
-      fontSize: 34,
-      fontWeight: FontWeight.w800,
-      height: 1.15,
-      letterSpacing: -0.6,
-    ),
-    headlineLarge: TextStyle(
-      fontSize: 30,
-      fontWeight: FontWeight.w800,
-      height: 1.18,
-      letterSpacing: -0.5,
-    ),
-    headlineMedium: TextStyle(
-      fontSize: 26,
-      fontWeight: FontWeight.w800,
-      height: 1.2,
-      letterSpacing: -0.4,
-    ),
-    headlineSmall: TextStyle(
-      fontSize: 22,
-      fontWeight: FontWeight.w800,
-      height: 1.25,
-      letterSpacing: -0.3,
-    ),
-    titleLarge: TextStyle(
-      fontSize: 19,
-      fontWeight: FontWeight.w800,
-      height: 1.25,
-      letterSpacing: -0.2,
-    ),
-    titleMedium: TextStyle(
-      fontSize: 16,
-      fontWeight: FontWeight.w700,
-      height: 1.3,
-      letterSpacing: -0.1,
-    ),
-    titleSmall: TextStyle(
-      fontSize: 14,
-      fontWeight: FontWeight.w700,
-      height: 1.3,
-    ),
-    bodyLarge: TextStyle(fontSize: 16, height: 1.55),
-    bodyMedium: TextStyle(fontSize: 14.5, height: 1.5),
-    bodySmall: TextStyle(fontSize: 12.5, height: 1.4),
-    labelLarge: TextStyle(
-      fontSize: 14,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.1,
-    ),
-    labelMedium: TextStyle(
-      fontSize: 12.5,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.2,
-    ),
-    labelSmall: TextStyle(
-      fontSize: 11.5,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.3,
-    ),
-  ).apply(
-    fontFamily: fontFamily,
-    bodyColor: AppColors.ink,
-    displayColor: AppColors.ink,
-  );
+  static final TextTheme _textTheme =
+      const TextTheme(
+        displaySmall: TextStyle(
+          fontSize: 34,
+          fontWeight: FontWeight.w800,
+          height: 1.15,
+          letterSpacing: -0.6,
+        ),
+        headlineLarge: TextStyle(
+          fontSize: 30,
+          fontWeight: FontWeight.w800,
+          height: 1.18,
+          letterSpacing: -0.5,
+        ),
+        headlineMedium: TextStyle(
+          fontSize: 26,
+          fontWeight: FontWeight.w800,
+          height: 1.2,
+          letterSpacing: -0.4,
+        ),
+        headlineSmall: TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          height: 1.25,
+          letterSpacing: -0.3,
+        ),
+        titleLarge: TextStyle(
+          fontSize: 19,
+          fontWeight: FontWeight.w800,
+          height: 1.25,
+          letterSpacing: -0.2,
+        ),
+        titleMedium: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+          letterSpacing: -0.1,
+        ),
+        titleSmall: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
+        ),
+        bodyLarge: TextStyle(fontSize: 16, height: 1.55),
+        bodyMedium: TextStyle(fontSize: 14.5, height: 1.5),
+        bodySmall: TextStyle(fontSize: 12.5, height: 1.4),
+        labelLarge: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.1,
+        ),
+        labelMedium: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+        ),
+        labelSmall: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3,
+        ),
+      ).apply(
+        fontFamily: fontFamily,
+        bodyColor: AppColors.ink,
+        displayColor: AppColors.ink,
+      );
 
   static final RoundedRectangleBorder _pillShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(AppRadius.pill),

@@ -116,3 +116,6 @@ window_dump*.xml
 # Tutor bridge local environment and runtime data
 backend/.venv/
 backend/data/
+
+# Release build outputs copied for the owner (web bundle)
+release/**/admin-web/

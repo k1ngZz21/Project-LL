@@ -2,4 +2,6 @@
 <resources>
     <!-- LearnLite red, behind the adaptive launcher icon. -->
     <color name="ic_launcher_background">#C8202A</color>
+    <!-- Same as AppColors.darkBackground, so the launch screen matches the app. -->
+    <color name="launch_background">#FF111111</color>
 </resources>

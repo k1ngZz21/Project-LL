@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
+import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -18,6 +19,8 @@ class TutorScreen extends StatefulWidget {
     this.onSignIn,
     this.apiBaseUrl,
     this.vocabularyLookup,
+    this.onOpenClassroom,
+    this.gateway,
     super.key,
   });
 
@@ -30,6 +33,12 @@ class TutorScreen extends StatefulWidget {
   /// Tutor (labelled pending review) and listed under its reply.
   final Future<List<LocalVocabularyEntry>> Function(String question)?
   vocabularyLookup;
+
+  /// Opens the Tutor Classroom, where the Tutor teaches workbook topics.
+  final VoidCallback? onOpenClassroom;
+
+  /// For tests; by default the screen makes its own gateway.
+  final OllamaTutorGateway? gateway;
 
   @override
   State<TutorScreen> createState() => _TutorScreenState();
@@ -49,17 +58,19 @@ class _TutorScreenState extends State<TutorScreen> {
   @override
   void initState() {
     super.initState();
-    _gateway = OllamaTutorGateway(
-      idTokenProvider: widget.idTokenProvider ?? () async => null,
-      apiBaseUrl: widget.apiBaseUrl,
-    );
+    _gateway =
+        widget.gateway ??
+        OllamaTutorGateway(
+          idTokenProvider: widget.idTokenProvider ?? () async => null,
+          apiBaseUrl: widget.apiBaseUrl,
+        );
   }
 
   @override
   void dispose() {
     _inputController.dispose();
     _scrollController.dispose();
-    _gateway.close();
+    if (widget.gateway == null) _gateway.close();
     super.dispose();
   }
 
@@ -202,6 +213,13 @@ class _TutorScreenState extends State<TutorScreen> {
         ],
       ),
       actions: [
+        if (widget.onOpenClassroom != null)
+          IconButton(
+            key: const ValueKey('tutor-open-classroom'),
+            tooltip: 'Open the Tutor Classroom',
+            onPressed: widget.onOpenClassroom,
+            icon: const Icon(Icons.school_rounded),
+          ),
         if (_displayedMessages.isNotEmpty)
           IconButton(
             tooltip: 'Clear conversation',
@@ -266,12 +284,22 @@ class _TutorScreenState extends State<TutorScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Ask for help understanding a lesson or planning how to study. '
-              'The tutor runs on LearnLite\'s own local AI and never invents '
+              'Ask for help understanding a lesson or planning how to study, '
+              'in English, Cebuano or Filipino. The tutor answers in the same '
+              'language, runs on LearnLite\'s own local AI and never invents '
               'Subanen words or dictionary entries.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
+            if (widget.onOpenClassroom case final openClassroom?) ...[
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                key: const ValueKey('tutor-enter-classroom'),
+                onPressed: openClassroom,
+                icon: const Icon(Icons.school_rounded),
+                label: const Text('Enter the Classroom'),
+              ),
+            ],
             if (widget.isGuest) ...[
               const SizedBox(height: 18),
               const Text(
@@ -311,8 +339,10 @@ class _TutorScreenState extends State<TutorScreen> {
                 label: 'Ask a question',
                 hint: widget.isGuest
                     ? 'Sign in to use the AI Tutor'
-                    : 'Type your question',
-                enabled: !widget.isGuest && !_isSending,
+                    : 'English, Cebuano or Filipino',
+                // Stays usable while the Tutor thinks, so the next question
+                // can be typed; the send button blocks a second send.
+                enabled: !widget.isGuest,
                 maxLines: 3,
                 maxLength: 4000,
                 textInputAction: TextInputAction.newline,
@@ -331,9 +361,10 @@ class _TutorScreenState extends State<TutorScreen> {
                   ? null
                   : _send,
               icon: _isSending
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                  ? const InlineSpinner(
+                      size: 20,
+                      color: AppColors.white,
+                      label: 'Waiting for the Tutor',
                     )
                   : const Icon(Icons.send),
             ),
@@ -400,16 +431,14 @@ class _MessageBubble extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   'Workbook entries shared with the Tutor (pending review):',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.goldDeep,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(color: AppColors.goldDeep),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   message.sharedEntries.join(' · '),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColors.inkSoft,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: AppColors.inkSoft),
                 ),
               ],
             ],

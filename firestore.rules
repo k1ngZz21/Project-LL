@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// LearnLite does not use Cloud Firestore (decision D2: Firebase is used for
+// authentication only; learning data lives in SQLite on the device and on the
+// classroom server). The project's (default) database exists, so every read
+// and write from client SDKs and the REST API is refused. The Admin SDK is
+// not affected by these rules.
+//
+// Deploy:  firebase deploy --only firestore:rules --project learnlite-f1dd5
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

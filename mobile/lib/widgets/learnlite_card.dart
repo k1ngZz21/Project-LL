@@ -39,7 +39,8 @@ class LearnLiteCard extends StatelessWidget {
     final hasShadow = elevated ?? isWhite;
     final radius = BorderRadius.circular(borderRadius);
     final isDark = backgroundColor.computeLuminance() < 0.2;
-    final side = borderColor ??
+    final side =
+        borderColor ??
         (isDark || gradient != null
             ? Colors.transparent
             : isWhite

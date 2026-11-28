@@ -1,12 +1,12 @@
 {
-    "name": "learnlite",
-    "short_name": "learnlite",
+    "name": "LearnLite Admin",
+    "short_name": "LearnLite Admin",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#111111",
+    "theme_color": "#111111",
+    "description": "LearnLite admin: manage modules, the Subanen dictionary and administrator access.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

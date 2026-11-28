@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
 import '../../app/responsive_layout.dart';
+import '../../core/app_log.dart';
+import '../../core/dashboard_message.dart';
 import '../../core/learning_snapshot.dart';
 import 'daily_engagement_card.dart';
 import '../../widgets/decorative_border.dart';
@@ -46,6 +48,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late Future<RewardsOverview> _rewardsFuture;
   Future<LocalVocabularyCatalog>? _vocabularyFuture;
   bool _isContinuingLearning = false;
+  DashboardMessage _message = DashboardMessage.fallback;
 
   @override
   void initState() {
@@ -55,6 +58,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final gateway = widget.gateway;
     if (gateway is DictionaryGateway) {
       _vocabularyFuture = (gateway as DictionaryGateway).localVocabulary();
+    }
+    _loadMessage();
+  }
+
+  /// Chooses the greeting from the learner's saved activity. On any failure
+  /// the neutral fallback stays, so Home always renders.
+  Future<void> _loadMessage() async {
+    final gateway = widget.gateway;
+    if (gateway is! LearnerActivityGateway) return;
+    final activityGateway = gateway as LearnerActivityGateway;
+    try {
+      final activity = await activityGateway.fetchLearnerActivity();
+      final message = selectDashboardMessage(activity, now: DateTime.now());
+      if (!mounted) return;
+      setState(() => _message = message);
+      await activityGateway.rememberDashboardMessage(message.id);
+    } on Object catch (error) {
+      appLog('LearnLite: dashboard message skipped: $error');
     }
   }
 
@@ -69,6 +90,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         snapshot.userLevel != oldSnapshot.userLevel) {
       _modulesFuture = widget.gateway.fetchModules();
       _rewardsFuture = widget.gateway.fetchRewards();
+      _loadMessage();
     }
   }
 
@@ -110,7 +132,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   EntranceFade(
-                    child: _WelcomeCard(snapshot: widget.snapshot),
+                    child: _WelcomeCard(
+                      snapshot: widget.snapshot,
+                      message: _message,
+                    ),
                   ),
                   const SizedBox(height: 26),
                   EntranceFade(
@@ -232,9 +257,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                         children: [
                                           Text(
                                             earnedBadges[index].title,
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.titleSmall,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall,
                                           ),
                                           Text(
                                             earnedBadges[index].description,
@@ -294,14 +319,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               );
             }
             final modules = modulesSnapshot.data ?? const [];
-            LearningModule? currentModule;
-            for (final module in modules) {
-              if (module.completedLessons < module.lessonCount) {
-                currentModule = module;
-                break;
-              }
-            }
-            currentModule ??= modules.isNotEmpty ? modules.first : null;
+            final currentModule = continueModule(modules);
             if (currentModule == null) {
               return LearnLiteCard(
                 child: Column(
@@ -525,10 +543,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
+/// The module "Continue learning" opens: the unfinished module the learner
+/// worked in most recently, so they pick up where they stopped. Without any
+/// activity yet, the first unfinished module; when all are done, the first.
+LearningModule? continueModule(List<LearningModule> modules) {
+  if (modules.isEmpty) return null;
+  bool unfinished(LearningModule m) => m.completedLessons < m.lessonCount;
+  LearningModule? recent;
+  for (final module in modules.where(unfinished)) {
+    final at = module.lastActivityAt;
+    if (at == null) continue;
+    final best = recent?.lastActivityAt;
+    if (best == null || at.isAfter(best)) recent = module;
+  }
+  return recent ?? modules.where(unfinished).firstOrNull ?? modules.first;
+}
+
+/// Nickname, then full name, then "learner"; blank values are skipped so the
+/// greeting never reads "Welcome, ".
+String _displayName(LearningSnapshot snapshot) =>
+    [snapshot.nickname, snapshot.fullName]
+        .map((value) => value?.trim() ?? '')
+        .firstWhere((value) => value.isNotEmpty, orElse: () => 'learner');
+
 class _WelcomeCard extends StatelessWidget {
-  const _WelcomeCard({required this.snapshot});
+  const _WelcomeCard({required this.snapshot, required this.message});
 
   final LearningSnapshot snapshot;
+  final DashboardMessage message;
 
   @override
   Widget build(BuildContext context) {
@@ -584,6 +626,7 @@ class _WelcomeCard extends StatelessWidget {
                           children: [
                             LearnerAvatar(
                               imageUrl: snapshot.avatarUrl,
+                              avatarId: snapshot.avatarId,
                               size: 56,
                               backgroundColor: AppColors.lightPink,
                               borderColor: AppColors.gold,
@@ -594,7 +637,7 @@ class _WelcomeCard extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'WELCOME BACK',
+                                    message.eyebrow,
                                     style: textTheme.labelSmall?.copyWith(
                                       color: AppColors.gold,
                                       letterSpacing: 1.6,
@@ -603,7 +646,7 @@ class _WelcomeCard extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    'Welcome, ${snapshot.nickname ?? snapshot.fullName ?? 'learner'}',
+                                    'Welcome, ${_displayName(snapshot)}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: textTheme.titleLarge?.copyWith(
@@ -618,14 +661,14 @@ class _WelcomeCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 14),
                         Text(
-                          'Ready for today’s lesson?',
+                          message.headline,
                           style: textTheme.headlineSmall?.copyWith(
                             color: AppColors.white,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Build your Subanen language and culture skills, one step at a time.',
+                          message.body,
                           style: textTheme.bodyMedium?.copyWith(
                             color: AppColors.white.withValues(alpha: 0.86),
                           ),
@@ -679,13 +722,13 @@ class _SnapshotStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = [
-      (Icons.auto_stories_rounded, '${snapshot.completedLessons}', 'Lessons done'),
-      (Icons.bolt_rounded, '${snapshot.xp}', 'XP'),
       (
-        Icons.local_fire_department_rounded,
-        '${snapshot.streak}',
-        'Day streak',
+        Icons.auto_stories_rounded,
+        '${snapshot.completedLessons}',
+        'Lessons done',
       ),
+      (Icons.bolt_rounded, '${snapshot.xp}', 'XP'),
+      (Icons.local_fire_department_rounded, '${snapshot.streak}', 'Day streak'),
       (Icons.stars_rounded, '${snapshot.userLevel}', 'Level'),
     ];
     return LearnLiteCard(
@@ -772,7 +815,10 @@ class _ModuleCategoryCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
-          const IconBadge(icon: Icons.category_rounded, tone: IconBadgeTone.gold),
+          const IconBadge(
+            icon: Icons.category_rounded,
+            tone: IconBadgeTone.gold,
+          ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -861,7 +907,8 @@ class _DailyWordCard extends StatelessWidget {
                 const SizedBox(height: 8),
                 const _TranslationLine(
                   label: 'Filipino',
-                  value: 'Translation not yet available in the vocabulary data.',
+                  value:
+                      'Translation not yet available in the vocabulary data.',
                   muted: true,
                 ),
                 if (word.topic.isNotEmpty ||
@@ -963,9 +1010,8 @@ class _TranslationLine extends StatelessWidget {
         width: 112,
         child: Text(
           label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: AppColors.white.withValues(alpha: 0.55),
-          ),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
         ),
       ),
       Expanded(

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import math
 import os
+import time
 import re
 import sqlite3
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -15,14 +20,21 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from . import admin_security
 
 
 ROOT = Path(__file__).resolve().parents[1]
+logger = logging.getLogger("learnlite")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+# Largest request body the bridge reads. A full Tutor request (10 messages of
+# 4,000 characters plus 12 context entries) is far below this.
+MAX_REQUEST_BODY_BYTES = 1024 * 1024
 ALLOWED_RESOURCE_TYPES = {
     ".pdf": "application/pdf",
     ".mp3": "audio/mpeg",
@@ -68,6 +80,12 @@ class Settings:
             if item.strip()
         )
     )
+    # HMAC key for the admin audit log, kept outside the database. Optional:
+    # without it records are hash-chained but not signed.
+    audit_hmac_key: str | None = field(
+        default_factory=lambda: os.getenv("LEARNLITE_AUDIT_HMAC_KEY") or None,
+        repr=False,
+    )
     ollama_base_url: str = field(
         default_factory=lambda: os.getenv(
             "OLLAMA_BASE_URL", "http://localhost:11434"
@@ -88,6 +106,65 @@ class Settings:
             for value in os.getenv("CORS_ORIGINS", "").split(",")
             if value.strip()
         )
+    )
+    # D1: the app uses this API only as the Ollama bridge. The older routes
+    # (accounts, modules, rewards, admin) stay in the code but are served only
+    # when this is explicitly enabled.
+    legacy_routes: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_LEGACY_ROUTES", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Classroom server mode for the admin console: the bridge routes plus the
+    # /admin/* routes. Unlike legacy_routes it does not serve the old learner
+    # account routes, which include a server-side password sign-in
+    # (/auth/login) and account creation (/auth/register) that would bypass
+    # the app's one Firebase sign-in.
+    admin_routes: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ADMIN_ROUTES", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # FastAPI's /docs, /redoc and /openapi.json describe the API to anyone on
+    # the network (OWASP API9). Off unless explicitly enabled for development.
+    api_docs: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_API_DOCS", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Longest Tutor reply, in model tokens. Long rambling replies made open
+    # questions time out on a CPU-only PC; short answers also suit learners.
+    tutor_max_reply_tokens: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_MAX_TOKENS", "320"))
+    )
+    # Tutor rate limits for a small classroom network; 0 turns a limit off.
+    # A learner rarely asks more than a few questions a minute, and one PC
+    # can only run a couple of Ollama replies at once.
+    tutor_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_PER_MINUTE", "12"))
+    )
+    tutor_ip_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_IP_PER_MINUTE", "60"))
+    )
+    tutor_max_concurrent: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_MAX_CONCURRENT", "2"))
+    )
+    tutor_max_waiting: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_MAX_WAITING", "8"))
+    )
+    # How long Ollama keeps the model in memory after a reply. Its own default
+    # (5 minutes) unloads the model during a lesson break, and reloading it on
+    # a CPU-only PC made the next question time out.
+    ollama_keep_alive: str = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OLLAMA_KEEP_ALIVE", "30m")
+    )
+    # Context window sent to Ollama. Set explicitly so the system rules are
+    # never cut off by an older Ollama default (2048 tokens).
+    ollama_num_ctx: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_OLLAMA_NUM_CTX", "4096"))
+    )
+    # Most characters of chat history sent with a question. Older messages
+    # are dropped first; the learner's latest message is always kept. Long
+    # histories made the prompt slow to read on a CPU-only PC.
+    tutor_history_chars: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_HISTORY_CHARS", "6000"))
     )
 
 
@@ -182,6 +259,43 @@ class PublicationUpdate(BaseModel):
 
 class QuizSubmission(BaseModel):
     answers: list[int] = Field(max_length=100)
+
+
+class ModuleProgressReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+    server_module_id: int | None = Field(default=None, ge=1)
+    lessons_total: int = Field(ge=0, le=500)
+    lessons_completed: int = Field(ge=0, le=500)
+    best_quiz_percent: int | None = Field(default=None, ge=0, le=100)
+
+
+class MissedWordReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    word: str = Field(min_length=1, max_length=120)
+    answer: str = Field(default="", max_length=120)
+    misses: int = Field(ge=1, le=100_000)
+
+
+class ProgressReport(BaseModel):
+    """What a signed-in learner's phone reports to the classroom server
+    (decision D8). Summaries only: no quiz answers, searches or Tutor text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(default="", max_length=120)
+    username: str = Field(default="", max_length=60)
+    xp: int = Field(default=0, ge=0, le=100_000_000)
+    streak_days: int = Field(default=0, ge=0, le=100_000)
+    lessons_completed: int = Field(default=0, ge=0, le=100_000)
+    quiz_attempts: int = Field(default=0, ge=0, le=1_000_000)
+    quiz_average_percent: int | None = Field(default=None, ge=0, le=100)
+    vocabulary_quizzes: int = Field(default=0, ge=0, le=1_000_000)
+    last_active_at: datetime | None = None
+    modules: list[ModuleProgressReport] = Field(default_factory=list, max_length=200)
+    missed_words: list[MissedWordReport] = Field(default_factory=list, max_length=20)
 
 
 class DictionaryInput(BaseModel):
@@ -294,6 +408,14 @@ CREATE TABLE IF NOT EXISTS offline_events (
     lesson_index INTEGER NOT NULL,
     completed_at TEXT NOT NULL,
     accepted_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learner_reports (
+    uid TEXT PRIMARY KEY,
+    email TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    report_json TEXT NOT NULL,
+    reported_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_progress_user_date
     ON lesson_progress(uid, completed_at);
@@ -430,11 +552,14 @@ def get_current_uid(request: Request) -> str:
         raise
     except Exception as error:
         raise HTTPException(status_code=401, detail="The Firebase ID token is invalid.") from error
-    if not decoded.get("email_verified", True):
+    # A token without the claim is treated as unverified.
+    if decoded.get("email_verified") is not True:
         raise HTTPException(status_code=403, detail="Verify your email before continuing.")
     uid = decoded.get("uid")
     if not isinstance(uid, str) or not uid:
         raise HTTPException(status_code=401, detail="The Firebase identity is invalid.")
+    # Verified claims, for the admin session check (email shown in the log).
+    request.state.firebase_claims = decoded
     return uid
 
 
@@ -738,6 +863,33 @@ def _dictionary_record(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _resource_id_from_url(value: object) -> str | None:
+    if isinstance(value, str) and value.startswith("/resources/"):
+        resource_id = value[len("/resources/"):]
+        return resource_id or None
+    return None
+
+
+def _synced_resource_ids(connection: sqlite3.Connection) -> set[str]:
+    """IDs of files used by published lessons or active dictionary entries."""
+    ids: set[str] = set()
+    for row in connection.execute(
+        "SELECT lessons_json FROM modules WHERE is_published = 1"
+    ).fetchall():
+        for lesson in json.loads(row["lessons_json"]):
+            for key in ("audio_url", "image_url"):
+                resource_id = _resource_id_from_url(lesson.get(key))
+                if resource_id:
+                    ids.add(resource_id)
+    for row in connection.execute(
+        "SELECT audio_url FROM dictionary_entries WHERE is_active = 1"
+    ).fetchall():
+        resource_id = _resource_id_from_url(row["audio_url"])
+        if resource_id:
+            ids.add(resource_id)
+    return ids
+
+
 def _ensure_local_resource_url(value: str | None) -> None:
     if value and not value.startswith("/resources/"):
         raise HTTPException(
@@ -746,24 +898,542 @@ def _ensure_local_resource_url(value: str | None) -> None:
         )
 
 
+# Words that mark a question as Cebuano (Bisaya) or Filipino (Tagalog). Words
+# the two share ("sa", "ang", "ako", "mga", "wala", "salamat") are left out,
+# and common English words are counted too, so an English question that
+# quotes a Cebuano phrase stays English.
+_CEBUANO_WORDS = frozenset("""
+unsa unsaon unsay nako nimo imong akong imo ako-a kini niini kana kanang nganong
+ngano asa kanus-a pila kinsa maayong buntag gabii udto dili naa adunay karon
+ugma gahapon kaayo gyud lagi diay og ug mao niya nato ato palihug pagtuon
+pag-ingon ingon isulti sulti tudloi tabangi tabang nahibal-an kahibalo gusto'g
+""".split())
+_FILIPINO_WORDS = frozenset("""
+ano paano ko ng nang ito iyan yan nito magandang umaga gabi tanghali hindi po
+naman kasi ngayon bukas kahapon saan sino bakit ilan ibig sabihin sasabihin
+gamitin pag-aaral talaga siya natin namin kayo mo akin ikaw paki salita aralin
+tulungan turuan alam gusto kong
+""".split())
+_ENGLISH_WORDS = frozenset("""
+how what the is are do does can could say mean means please i you my in of to
+and word words translate translation tell me about why when where which who
+this that with for
+""".split())
+
+TUTOR_LANGUAGES = ("English", "Cebuano", "Filipino")
+
+
+def detect_learner_language(text: str) -> str:
+    """Best guess at the language of the learner's message.
+
+    Counts marker words for each language; the highest count wins, and a tie
+    or no markers falls back to English. Mixed messages (Taglish, Bislish)
+    get the language they use most.
+    """
+    words = re.findall(r"[a-z][a-z'-]*", text.lower())
+    scores = {
+        "English": sum(word in _ENGLISH_WORDS for word in words),
+        "Cebuano": sum(word in _CEBUANO_WORDS for word in words),
+        "Filipino": sum(word in _FILIPINO_WORDS for word in words),
+    }
+    best = max(scores.values())
+    if best == 0 or scores["English"] == best:
+        return "English"
+    return "Cebuano" if scores["Cebuano"] >= scores["Filipino"] else "Filipino"
+
+
+# One short worked example per language, sent before the learner's
+# conversation. A small model copies the language and style of an example far
+# more reliably than it follows a rule. They contain no Subanen words.
+TUTOR_EXAMPLES: dict[str, tuple[str, str]] = {
+    "Cebuano": (
+        "Unsa ang flashcard?",
+        "Ang flashcard usa ka gamay nga kard. Sa usa ka bahin naa ang pulong, "
+        "ug sa pikas bahin ang kahulogan niini. Basaha ang pulong, hinumdomi ang "
+        "tubag, dayon ibali ang kard aron makita kung sakto ka.",
+    ),
+    "Filipino": (
+        "Ano ang flashcard?",
+        "Ang flashcard ay isang maliit na kard. Nasa isang panig ang salita at "
+        "nasa kabila ang kahulugan nito. Basahin ang salita, alalahanin ang "
+        "sagot, saka baligtarin ang kard para makita kung tama ka.",
+    ),
+}
+
+# How to present a workbook word in each reply language. The Subanen form
+# goes in the second quotes; the first quotes hold the learner's phrase.
+ANSWER_PATTERN = {
+    "English": 'In Subanen, "good morning" is "<Subanen word>".',
+    "Cebuano": 'Sa Subanen, ang "maayong buntag" kay "<Subanen word>".',
+    "Filipino": 'Sa Subanen, ang "magandang umaga" ay "<Subanen word>".',
+}
+
+# Tagalog words a small model tends to slip into Cebuano, with the Cebuano
+# word to use instead.
+CEBUANO_NOT_TAGALOG = (
+    '"kay" or "mao" (not "ay"), "pulong" (not "salita"), "kini" (not "ito"), '
+    '"nagpakita" (not "nagpapakita"), "og" or "sa" (not "ng"), '
+    '"dili" (not "hindi"), "unsa" (not "ano")'
+)
+
+# How to say "pending review by a fluent speaker" in each reply language.
+PENDING_NOTE = {
+    "English": "pending review by a fluent speaker",
+    "Cebuano": "gisusi pa sa hanas nga mamumulong",
+    "Filipino": "sinusuri pa ng mahusay na tagapagsalita",
+}
+
+
+def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
+    reply_rule = (
+        "Reply in English."
+        if language == "English"
+        else f"The learner's latest message is in {language}. Reply only in {language}."
+    )
+    return (
+        "You are LearnLite, a friendly tutor for students learning the Subanen "
+        "language and culture.\n"
+        "Languages: learners write in English, Cebuano (Bisaya) or Filipino "
+        "(Tagalog), sometimes mixed. Understand all three. "
+        f"{reply_rule} Cebuano and Filipino are different languages: do not mix "
+        "Tagalog words into Cebuano or Cebuano words into Filipino, and never use "
+        "Spanish.\n"
+        + (
+            f"In Cebuano use {CEBUANO_NOT_TAGALOG}."
+            if language == "Cebuano"
+            else ""
+        )
+        + "\nKeep every answer short and simple: at most five sentences or a short "
+        "list, in words a student understands.\n"
+        "Subanen: never invent Subanen words, translations, meanings, word parts, "
+        "grammar, pronunciation or cultural facts. Use only Subanen words listed "
+        "below from the learner's workbook, quoted exactly. The Subanen word is the "
+        "one after \"Subanen\" in the list, never the English or Cebuano meaning. "
+        + (
+            "Answer with a full sentence like: "
+            f"{ANSWER_PATTERN.get(language, ANSWER_PATTERN['English'])} Then add "
+            f'"({PENDING_NOTE.get(language, PENDING_NOTE["English"])})". '
+            "If no workbook word is listed, say you do not have a verified Subanen "
+            "form and suggest the Dictionary or a fluent speaker.\n"
+            if has_workbook_words
+            # Showing the answer pattern with no word to fill it made the small
+            # model invent a Subanen word for questions like "what is a flashcard".
+            else "No workbook words were found for this question, so do not write "
+            "any Subanen word at all. If the learner asks for one, say you do not "
+            "have a verified Subanen form yet and suggest the Dictionary or a "
+            "fluent speaker.\n"
+        )
+        + "Do not claim to have accessed learner records."
+    )
+
+
+# Classroom mode (the app's Tutor Classroom): the Tutor teaches one workbook
+# topic like a teacher instead of answering a single question.
+CLASSROOM_RULES = (
+    "\n\nClassroom mode: you are teaching a short class on the workbook topic "
+    "{topic}. Speak like a kind teacher to the whole class. Start with one "
+    "sentence about the topic, then teach only the workbook words listed below, "
+    "then end with one simple practice question for the learner. Do not answer "
+    "your own practice question. If no workbook words are listed, explain the "
+    "topic in general terms without any Subanen words."
+)
+
+# Said instead of a reply whose Subanen words were not in the workbook.
+NO_VERIFIED_WORD = {
+    "English": "I do not have a verified Subanen word for that yet. Check the "
+    "Dictionary or ask a fluent speaker.",
+    "Cebuano": "Wala pa koy napamatud-ang pulong sa Subanen alang niana. Tan-awa "
+    "ang Dictionary o pangutan-a ang hanas nga mamumulong.",
+    "Filipino": "Wala pa akong napatunayang salitang Subanen para diyan. Tingnan "
+    "ang Dictionary o magtanong sa mahusay na tagapagsalita.",
+}
+
+_QUOTED = re.compile(r'"([^"\n]{1,60})"')
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+_SUBANEN_LABEL = re.compile(r"\bsubanen\s*[:=–—-]\s*([^\"\n.!?(]{1,40})", re.IGNORECASE)
+
+
+def _straight_quotes(text: str) -> str:
+    return text.replace("“", '"').replace("”", '"')
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def guard_subanen_words(
+    reply: str,
+    subanen_forms: set[str],
+    other_allowed: set[str],
+    learner_text: str,
+    language: str,
+) -> str:
+    """Drops sentences that quote a Subanen form the model was not given.
+
+    The small model sometimes invents a Subanen word despite the rules. A
+    sentence that mentions Subanen is removed when it quotes unknown text
+    (not a workbook field sent with the question, not part of the learner's
+    message) and quotes no workbook Subanen form at all. If too little is
+    left, a fixed "no verified word" reply is used.
+    """
+    forms = {_norm(item) for item in subanen_forms if item.strip()}
+    known = forms | {_norm(item) for item in other_allowed if item.strip()}
+    learner = _norm(_straight_quotes(learner_text))
+    kept, dropped = [], False
+    for sentence in _SENTENCE_BREAK.split(_straight_quotes(reply)):
+        quoted = [_norm(item) for item in _QUOTED.findall(sentence)]
+        # Unquoted "Subanen: word" (seen from the live model) counts too.
+        quoted += [
+            _norm(item.strip(" ,;()"))
+            for item in _SUBANEN_LABEL.findall(sentence)
+            if item.strip(" ,;()")
+        ]
+        unknown = [q for q in quoted if q not in known and q not in learner]
+        if "subanen" in sentence.lower() and unknown and not any(q in forms for q in quoted):
+            dropped = True
+            continue
+        kept.append(sentence.strip())
+    if not dropped:
+        return reply
+    text = " ".join(part for part in kept if part)
+    fallback = NO_VERIFIED_WORD.get(language, NO_VERIFIED_WORD["English"])
+    return f"{text} {fallback}" if len(text) >= 20 else fallback
+
+
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def clean_tutor_reply(text: str) -> str:
+    """Removes reasoning blocks some models (qwen3, deepseek-r1) emit."""
+    text = _THINK_BLOCK.sub("", text)
+    # An unclosed block means the reply was cut off while still "thinking".
+    if "<think>" in text.lower():
+        text = text[: text.lower().index("<think>")]
+    return text.strip()
+
+
+def trim_history(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
+    """Keeps the newest messages that fit in `budget` characters.
+
+    The learner's latest message is always kept, and the kept history starts
+    with a learner message so the model never sees a reply with no question.
+    """
+    if budget <= 0 or not messages:
+        return messages
+    kept = [messages[-1]]
+    used = len(messages[-1]["content"])
+    for message in reversed(messages[:-1]):
+        used += len(message["content"])
+        if used > budget:
+            break
+        kept.append(message)
+    kept.reverse()
+    while len(kept) > 1 and kept[0]["role"] != "user":
+        kept.pop(0)
+    return kept
+
+
+class SlidingWindowLimiter:
+    """Allows `limit` events per key in any `window`-second span, in memory.
+
+    The bridge is one process on one classroom PC, so no shared store is
+    needed. Idle keys are dropped so memory stays bounded.
+    """
+
+    def __init__(self, limit: int, window: float = 60.0, clock: Any = time.monotonic) -> None:
+        self.limit = limit
+        self.window = window
+        self.clock = clock
+        self._events: dict[str, deque[float]] = {}
+
+    def retry_after(self, key: str) -> int | None:
+        """Records an event; returns seconds to wait if it is over the limit."""
+        if self.limit <= 0:
+            return None
+        now = self.clock()
+        events = self._events.setdefault(key, deque())
+        while events and events[0] <= now - self.window:
+            events.popleft()
+        if len(events) >= self.limit:
+            return max(1, math.ceil(events[0] + self.window - now))
+        events.append(now)
+        if len(self._events) > 1000:
+            for stale in [k for k, v in self._events.items() if not v or v[-1] <= now - self.window]:
+                del self._events[stale]
+        return None
+
+
+class TutorCapacity:
+    """Caps simultaneous Ollama replies and how many requests may wait."""
+
+    def __init__(self, max_concurrent: int, max_waiting: int) -> None:
+        self.max_concurrent = max_concurrent
+        self.max_waiting = max_waiting
+        self._semaphore = asyncio.Semaphore(max(1, max_concurrent))
+        self._pending = 0
+
+    @asynccontextmanager
+    async def slot(self):
+        if self.max_concurrent <= 0:
+            yield
+            return
+        if self._pending >= self.max_concurrent + max(0, self.max_waiting):
+            raise HTTPException(
+                status_code=503,
+                detail="The AI Tutor is busy with other learners. Try again in a moment.",
+            )
+        self._pending += 1
+        try:
+            async with self._semaphore:
+                yield
+        finally:
+            self._pending -= 1
+
+
+def _too_many(retry_after: int, detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=429, detail=detail, headers={"Retry-After": str(retry_after)}
+    )
+
+
+class SecurityHeadersMiddleware:
+    """Adds defensive headers to every response (OWASP API8).
+
+    The bridge serves JSON to the app, never pages, so responses are not
+    cached, not sniffed, not framed, and may load nothing. The interactive
+    docs (only when enabled) need scripts, so they skip the strict CSP.
+    """
+
+    HEADERS = (
+        (b"x-content-type-options", b"nosniff"),
+        (b"x-frame-options", b"DENY"),
+        (b"referrer-policy", b"no-referrer"),
+        (b"cache-control", b"no-store"),
+        (b"cross-origin-resource-policy", b"same-origin"),
+    )
+    CSP = (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")
+    DOC_PATHS = ("/docs", "/redoc")
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        is_docs = scope.get("path", "").startswith(self.DOC_PATHS)
+
+        async def with_headers(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+                extra = list(self.HEADERS) + ([] if is_docs else [self.CSP])
+                headers.extend(h for h in extra if h[0] not in present)
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
+
+
+class RequestBodyTooLarge(HTTPException):
+    """Raised while a request body is being read and passes the limit.
+
+    It is an HTTPException so FastAPI re-raises it unchanged from body
+    parsing (other exceptions there become a 400) and returns a 413.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail="The request is too large.")
+
+
+class BodySizeLimitMiddleware:
+    """Pure ASGI middleware that caps request bodies.
+
+    A declared Content-Length above the limit is refused before anything is
+    read. Bodies without one (chunked uploads) are counted while they are
+    received, and reading stops at the first chunk that passes the limit, so
+    an oversized body is never held in memory.
+    """
+
+    def __init__(self, app: Any, limit_for: Any) -> None:
+        self.app = app
+        self.limit_for = limit_for
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = self.limit_for(scope.get("path", ""))
+        declared = None
+        for name, value in scope.get("headers", []):
+            if name == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    await _send_json_error(send, 400, "The Content-Length header is invalid.")
+                    return
+        if declared is not None and declared > limit:
+            await _send_json_error(send, 413, "The request is too large.")
+            return
+
+        received = 0
+        response_started = False
+
+        async def limited_receive() -> dict:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise RequestBodyTooLarge()
+            return message
+
+        async def tracking_send(message: dict) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except RequestBodyTooLarge:
+            # Normally FastAPI turns it into a 413 itself; this covers a body
+            # read outside FastAPI's request handling.
+            if response_started:
+                raise
+            await _send_json_error(send, 413, "The request is too large.")
+
+
+async def _send_json_error(send: Any, status: int, detail: str) -> None:
+    body = json.dumps({"detail": detail}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"connection", b"close"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def _validation_detail(error: RequestValidationError) -> str:
+    """One safe sentence for a request FastAPI could not parse or validate.
+
+    The raw error list can echo the submitted input, so it is not returned.
+    """
+    errors = error.errors()
+    if any(item.get("type") == "json_invalid" for item in errors):
+        return "The request body is not valid JSON."
+    if any(item.get("loc", ())[:1] == ("body",) for item in errors):
+        return "The request body must be a JSON object with the expected fields."
+    return "The request is invalid."
+
+
+def _check_storage_paths(settings: Settings) -> None:
+    """Refuses to start with storage inside a read-only deployment bundle.
+
+    On Vercel (which sets VERCEL=1) the code bundle, /var/task, is read-only,
+    so the local defaults under backend/data cannot work there. The paths
+    must be given explicitly; no location is chosen on the operator's behalf.
+    """
+    if not os.getenv("VERCEL"):
+        return
+    bundle = ROOT.resolve()
+    problems = []
+    for name, path in (
+        ("LEARNLITE_DB_PATH", settings.database_path),
+        ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
+    ):
+        resolved = path.resolve()
+        if not resolved.is_relative_to(bundle):
+            logger.info("LearnLite storage: %s = %s", name, resolved)
+            continue
+        # Paths are not secrets; the raw value is shown (shortened) so that
+        # quotes, spaces or a pasted "NAME=value" line are visible in the log.
+        raw = os.getenv(name)
+        if raw is None:
+            problems.append(f"{name} is not set in this deployment's environment")
+        else:
+            problems.append(
+                f"{name} is set to {raw[:120]!r}, which resolves to {resolved}; "
+                "it must be an absolute path outside the bundle, without quotes or spaces"
+            )
+    if problems:
+        message = (
+            "LearnLite storage is inside the read-only deployment bundle "
+            f"({bundle}): {'; '.join(problems)}. Fix it in this deployment's "
+            "environment variables (Preview or Production, and the branch it "
+            "applies to), then redeploy."
+        )
+        logger.error(message)
+        raise RuntimeError(message)
+
+
 def _make_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        initialize_db(settings.database_path)
-        settings.resource_dir.mkdir(parents=True, exist_ok=True)
+        _check_storage_paths(settings)
+        try:
+            initialize_db(settings.database_path)
+            admin_security.initialize(settings.database_path)
+            settings.resource_dir.mkdir(parents=True, exist_ok=True)
+        except (OSError, sqlite3.OperationalError) as error:
+            raise RuntimeError(
+                "LearnLite cannot create its database or resource folder "
+                f"(database: {settings.database_path}, resources: "
+                f"{settings.resource_dir}): {error}. Check LEARNLITE_DB_PATH "
+                "and LEARNLITE_RESOURCE_DIR."
+            ) from error
         yield
 
-    app = FastAPI(title="LearnLite API", version="1.0.0", lifespan=lifespan)
+    docs = settings.api_docs
+    app = FastAPI(
+        title="LearnLite API",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
     app.state.settings = settings
+
+    def body_limit_for(path: str) -> int:
+        # Only the legacy resource upload (off by default) takes large files.
+        if (settings.legacy_routes or settings.admin_routes) and path == "/admin/resources":
+            return MAX_UPLOAD_BYTES
+        return MAX_REQUEST_BODY_BYTES
+
+    app.add_middleware(BodySizeLimitMiddleware, limit_for=body_limit_for)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": _validation_detail(error)})
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, error: Exception) -> JSONResponse:
+        # No stack trace or exception text reaches the client (OWASP API8);
+        # uvicorn still logs the error on the PC.
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "The Tutor service had an unexpected problem. Try again."},
+        )
+
     if settings.cors_origins:
         from fastapi.middleware.cors import CORSMiddleware
 
+        # The app sends a Bearer token, never cookies, so credentialed CORS is
+        # never needed. With it off, even a "*" origin cannot be abused to
+        # make a learner's browser send cookies to the bridge.
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_credentials=True,
+            allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_headers=["Authorization", "Content-Type", admin_security.SESSION_HEADER],
         )
 
     def db():
@@ -772,8 +1442,29 @@ def _make_app(settings: Settings) -> FastAPI:
     def user(uid: str = Depends(get_current_uid)) -> str:
         return uid
 
-    def admin(uid: str = Depends(require_admin)) -> str:
-        return uid
+    learner_limiter = SlidingWindowLimiter(settings.tutor_requests_per_minute)
+    address_limiter = SlidingWindowLimiter(settings.tutor_ip_requests_per_minute)
+    tutor_capacity = TutorCapacity(settings.tutor_max_concurrent, settings.tutor_max_waiting)
+
+    def address_limit(request: Request) -> None:
+        # Checked before the token, so floods of bad tokens are cut off too.
+        address = request.client.host if request.client else "unknown"
+        wait = address_limiter.retry_after(address)
+        if wait is not None:
+            raise _too_many(wait, "Too many requests from this device. Wait a minute and try again.")
+
+    # Admin routes: RBAC, sessions and audit log (admin_security.py). Every
+    # admin route below names the one permission it needs.
+    security = admin_security.AdminSecurity(
+        database_path=settings.database_path,
+        bootstrap_uids=settings.firebase_admin_uids,
+        audit_key=settings.audit_hmac_key,
+        connect=connect_db,
+    )
+    admin_context = security.install(app, get_current_uid)
+
+    def perm(name: str):
+        return security.require(admin_context, name)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -1402,8 +2093,135 @@ def _make_app(settings: Settings) -> FastAPI:
                 headers={"Content-Disposition": f'attachment; filename="learnlite-certificate-{certificate_id}.pdf"'},
             )
 
+    @app.post("/content/progress")
+    def report_progress(
+        body: ProgressReport,
+        request: Request,
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Stores the latest progress summary of a signed-in learner (D8).
+
+        One row per learner, replaced by each report. Any verified Firebase
+        user may report only their own progress: the UID comes from the
+        token, never from the body. Read by administrators with
+        ``learners.view``.
+        """
+        claims = getattr(request.state, "firebase_claims", None) or {}
+        email = claims.get("email") if isinstance(claims.get("email"), str) else None
+        received = iso_utc()
+        report = body.model_dump(mode="json")
+        with db() as connection:
+            connection.execute(
+                "INSERT INTO learner_reports(uid, email, display_name, username, report_json, reported_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET email = excluded.email, "
+                "display_name = excluded.display_name, username = excluded.username, "
+                "report_json = excluded.report_json, reported_at = excluded.reported_at",
+                (uid, email, body.display_name.strip(), body.username.strip(), json.dumps(report), received),
+            )
+        return {"received_at": received}
+
+    @app.get("/content/sync")
+    def content_sync(
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Published content for the app to store offline.
+
+        Any verified Firebase user may read it (no backend learner row is
+        needed, as for the Tutor). Returns every published module with its
+        lessons and quiz answers (the app grades quizzes offline) and every
+        active dictionary entry. A module or entry missing from the reply was
+        unpublished or hidden by an administrator.
+        """
+        with db() as connection:
+            module_rows = connection.execute(
+                "SELECT * FROM modules WHERE is_published = 1 ORDER BY id"
+            ).fetchall()
+            modules = []
+            for row in module_rows:
+                data = _module_data(connection, row, None, admin=True)
+                data.pop("is_published", None)
+                data.pop("completed_lessons", None)
+                data.pop("last_lesson_index", None)
+                for lesson in data["lessons"]:
+                    lesson.pop("completed", None)
+                data["updated_at"] = row["updated_at"]
+                modules.append(data)
+            entries = connection.execute(
+                "SELECT * FROM dictionary_entries WHERE is_active = 1 ORDER BY id"
+            ).fetchall()
+            ids = _synced_resource_ids(connection)
+            resources = (
+                connection.execute(
+                    f"SELECT id, media_type, size_bytes FROM resources WHERE id IN ({', '.join('?' * len(ids))}) ORDER BY id",
+                    sorted(ids),
+                ).fetchall()
+                if ids
+                else []
+            )
+            return {
+                "generated_at": iso_utc(),
+                "modules": modules,
+                "dictionary": [_dictionary_record(row) for row in entries],
+                # Media used by the content above, for offline lessons.
+                "resources": [
+                    {
+                        "id": row["id"],
+                        "media_type": row["media_type"],
+                        "size_bytes": row["size_bytes"],
+                        "url": f"/content/resources/{row['id']}",
+                    }
+                    for row in resources
+                ],
+            }
+
+    # Media downloads are many small requests during one sync, so they get a
+    # separate, higher per-device limit than the Tutor.
+    media_limiter = SlidingWindowLimiter(600)
+
+    @app.get("/content/resources/{resource_id}")
+    def content_resource(
+        resource_id: str,
+        request: Request,
+        uid: str = Depends(user),
+    ) -> Response:
+        """One audio, image or PDF file used by published content.
+
+        Files used only by drafts or hidden entries are not served.
+        """
+        address = request.client.host if request.client else "unknown"
+        wait = media_limiter.retry_after(address)
+        if wait is not None:
+            raise _too_many(wait, "Too many downloads from this device. Wait a minute and try again.")
+        with db() as connection:
+            if resource_id not in _synced_resource_ids(connection):
+                raise HTTPException(status_code=404, detail="Resource not found.")
+            row = connection.execute(
+                "SELECT * FROM resources WHERE id = ?", (resource_id,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Resource not found.")
+        path = Path(row["path"])
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Resource file is unavailable.")
+        payload = path.read_bytes()
+        return Response(
+            payload,
+            media_type=row["media_type"],
+            headers={"Content-Length": str(len(payload)), "Cache-Control": "private, max-age=3600"},
+        )
+
     @app.post("/ai/chat")
-    async def ai_chat(body: dict[str, Any], request: Request, uid: str = Depends(user)) -> dict[str, Any]:
+    async def ai_chat(
+        body: dict[str, Any],
+        request: Request,
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        wait = learner_limiter.retry_after(uid)
+        if wait is not None:
+            raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
         # D1: any verified Firebase user may use the Tutor. Learning data lives
         # in the app's SQLite database, so no backend learner row is required.
         messages = body.get("messages")
@@ -1419,73 +2237,130 @@ def _make_app(settings: Settings) -> FastAPI:
             safe_messages.append({"role": message["role"], "content": content.strip()})
         if safe_messages[-1]["role"] != "user":
             raise HTTPException(status_code=422, detail="The last chat message must be from the learner.")
-        system_message = (
-            "You are LearnLite, a patient educational tutor. Explain concepts clearly, "
-            "offer examples, and help learners practice. Never invent or assert Subanen "
-            "translations, cultural facts, or pronunciation; say when verified source "
-            "material is unavailable. Do not claim to have accessed learner records."
-        )
+        safe_messages = trim_history(safe_messages, settings.tutor_history_chars)
+        # Optional reply language chosen in the app (the Classroom has a
+        # language picker); otherwise it follows the learner's message.
+        requested_language = body.get("language")
+        if requested_language is not None and requested_language not in TUTOR_LANGUAGES:
+            raise HTTPException(status_code=422, detail="Language must be English, Cebuano or Filipino.")
+        language = requested_language or detect_learner_language(safe_messages[-1]["content"])
+        mode = body.get("mode", "chat")
+        if mode not in {"chat", "classroom"}:
+            raise HTTPException(status_code=422, detail="Mode must be chat or classroom.")
+        classroom_rules = ""
+        if mode == "classroom":
+            topic = body.get("topic")
+            if not isinstance(topic, str) or not topic.strip() or len(topic) > 80:
+                raise HTTPException(status_code=422, detail="A classroom topic must be 1 to 80 characters.")
+            # Quotes are removed so the topic cannot close the quoted string.
+            topic = " ".join(topic.replace('"', "").split())
+            if not topic:
+                raise HTTPException(status_code=422, detail="A classroom topic must be 1 to 80 characters.")
+            classroom_rules = CLASSROOM_RULES.format(topic=f'"{topic}"')
         # Optional workbook rows the app found for the learner's question. They
         # come from the bundled workbook and are not verified, so the model may
         # quote them only with that label and must not add other Subanen forms.
         context = body.get("context")
+        lines: list[str] = []
+        # What the reply may quote next to "Subanen" (guard_subanen_words).
+        subanen_forms: set[str] = set()
+        other_allowed: set[str] = set()
         if context is not None:
             if not isinstance(context, list) or len(context) > 12:
                 raise HTTPException(status_code=422, detail="Send at most 12 vocabulary context entries.")
-            lines = []
             for item in context:
                 if not isinstance(item, dict):
                     raise HTTPException(status_code=422, detail="Vocabulary context entries must be objects.")
                 fields = {}
-                for key in ("english", "subanen", "status"):
+                for key in ("english", "cebuano", "subanen", "status"):
                     value = item.get(key, "")
                     if not isinstance(value, str) or len(value) > 200:
                         raise HTTPException(status_code=422, detail="Vocabulary context fields must be short text.")
                     fields[key] = " ".join(value.split())
                 if fields["english"] and fields["subanen"]:
+                    subanen_forms.add(fields["subanen"])
+                    other_allowed.update((fields["english"], fields["cebuano"]))
+                    cebuano = f' / Cebuano "{fields["cebuano"]}"' if fields["cebuano"] else ""
                     lines.append(
-                        f'- "{fields["english"]}" -> "{fields["subanen"]}" '
-                        f'({fields["status"] or "Pending review"})'
+                        f'- English "{fields["english"]}"{cebuano} -> Subanen '
+                        f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
                     )
-            if lines:
-                system_message += (
-                    "\n\nWorkbook vocabulary from the learner's device that may be relevant. "
-                    "These entries are NOT verified; if you use one, quote it exactly and say "
-                    "it is pending review by a fluent speaker. Do not give any other Subanen "
-                    "forms:\n" + "\n".join(lines)
-                )
+        system_message = tutor_system_message(language, has_workbook_words=bool(lines))
+        system_message += classroom_rules
+        if lines:
+            system_message += (
+                "\n\nWorkbook vocabulary from the learner's device that may be relevant. "
+                "These entries are NOT verified; if you use one, quote it exactly and say "
+                "it is pending review by a fluent speaker. Do not give any other Subanen "
+                "forms:\n" + "\n".join(lines)
+            )
         payload = {
             "model": settings.ollama_model,
-            "messages": [{"role": "system", "content": system_message}, *safe_messages],
+            "messages": [
+                {"role": "system", "content": system_message},
+                *(
+                    [
+                        {"role": "user", "content": TUTOR_EXAMPLES[language][0]},
+                        {"role": "assistant", "content": TUTOR_EXAMPLES[language][1]},
+                    ]
+                    if language in TUTOR_EXAMPLES
+                    else []
+                ),
+                *safe_messages,
+            ],
             "stream": False,
+            "keep_alive": settings.ollama_keep_alive,
+            # Per-request settings only; the model itself is unchanged.
+            "options": {
+                "num_predict": settings.tutor_max_reply_tokens,
+                "num_ctx": settings.ollama_num_ctx,
+                "temperature": 0.3,
+            },
         }
+
+        async def ask_ollama() -> httpx.Response:
+            async with tutor_capacity.slot(), httpx.AsyncClient(
+                timeout=settings.ollama_timeout_seconds
+            ) as client:
+                return await client.post(f"{settings.ollama_base_url}/api/chat", json=payload)
+
         try:
-            async with httpx.AsyncClient(timeout=settings.ollama_timeout_seconds) as client:
-                response = await client.post(
-                    f"{settings.ollama_base_url}/api/chat",
-                    json=payload,
-                )
-                response.raise_for_status()
-                response_body = response.json()
-        except httpx.TimeoutException as error:
+            # One deadline for waiting in the queue and generating, kept under
+            # the app's own timeout so a learner never waits for a reply the
+            # app has already given up on.
+            response = await asyncio.wait_for(
+                ask_ollama(), timeout=settings.ollama_timeout_seconds
+            )
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
         except httpx.RequestError as error:
             raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
-        except httpx.HTTPStatusError as error:
-            raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.") from error
+        if response.status_code == 404:
+            raise HTTPException(
+                status_code=503,
+                detail=f"The Tutor model is not installed on the classroom computer. "
+                f"Run: ollama pull {settings.ollama_model}",
+            )
+        if response.is_error:
+            raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+        try:
+            response_body = response.json()
         except ValueError as error:
             raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
-        content = response_body.get("message", {}).get("content")
-        if not isinstance(content, str) or not content.strip():
+        message = response_body.get("message") if isinstance(response_body, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        content = clean_tutor_reply(content) if isinstance(content, str) else ""
+        if not content:
             raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
-        return {"response": content.strip(), "model": settings.ollama_model}
+        content = guard_subanen_words(
+            content, subanen_forms, other_allowed, safe_messages[-1]["content"], language
+        )
+        return {"response": content, "model": settings.ollama_model, "language": language}
 
-    @app.get("/admin/session")
-    def admin_session(uid: str = Depends(admin)) -> dict[str, bool]:
-        return {"is_admin": True}
+    # GET /admin/session (who am I) now lives in admin_security.py.
 
     @app.get("/admin/summary")
-    def admin_summary(uid: str = Depends(admin)) -> dict[str, Any]:
+    def admin_summary(ctx: admin_security.AdminContext = Depends(perm("dashboard.view"))) -> dict[str, Any]:
         with db() as connection:
             totals = {
                 "total_modules": connection.execute("SELECT COUNT(*) FROM modules").fetchone()[0],
@@ -1529,59 +2404,82 @@ def _make_app(settings: Settings) -> FastAPI:
             }
 
     @app.get("/admin/modules")
-    def admin_modules(uid: str = Depends(admin)) -> list[dict[str, Any]]:
+    def admin_modules(ctx: admin_security.AdminContext = Depends(perm("modules.view"))) -> list[dict[str, Any]]:
         with db() as connection:
             rows = connection.execute("SELECT * FROM modules ORDER BY id DESC").fetchall()
             return [_module_data(connection, row, None, admin=True) for row in rows]
 
     @app.post("/admin/modules", status_code=201)
-    def create_module(body: ModuleInput, uid: str = Depends(admin)) -> dict[str, Any]:
-        for lesson in body.lessons:
-            _ensure_local_resource_url(lesson.audio_url)
-            _ensure_local_resource_url(lesson.image_url)
-        serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
-        with db() as connection:
-            now = iso_utc()
-            cursor = connection.execute(
-                "INSERT INTO modules(title, description, lessons_json, is_published, created_at, updated_at) "
-                "VALUES (?, ?, ?, 0, ?, ?)",
-                (body.title, body.description, json.dumps(serialized, ensure_ascii=False), now, now),
-            )
-            return _module_data(connection, _module_row(connection, cursor.lastrowid), None, admin=True)
+    def create_module(
+        body: ModuleInput, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
+    ) -> dict[str, Any]:
+        with security.audited(ctx, request, "module.create", "module", detail={"title": body.title}) as audit:
+            for lesson in body.lessons:
+                _ensure_local_resource_url(lesson.audio_url)
+                _ensure_local_resource_url(lesson.image_url)
+            serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
+            with db() as connection:
+                now = iso_utc()
+                cursor = connection.execute(
+                    "INSERT INTO modules(title, description, lessons_json, is_published, created_at, updated_at) "
+                    "VALUES (?, ?, ?, 0, ?, ?)",
+                    (body.title, body.description, json.dumps(serialized, ensure_ascii=False), now, now),
+                )
+                audit["target_id"] = cursor.lastrowid
+                result = _module_data(connection, _module_row(connection, cursor.lastrowid), None, admin=True)
+        return result
 
     @app.put("/admin/modules/{module_id}")
-    def update_module(module_id: int, body: ModuleInput, uid: str = Depends(admin)) -> dict[str, Any]:
-        for lesson in body.lessons:
-            _ensure_local_resource_url(lesson.audio_url)
-            _ensure_local_resource_url(lesson.image_url)
-        serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
-        with db() as connection:
-            _module_row(connection, module_id)
-            connection.execute(
-                "UPDATE modules SET title = ?, description = ?, lessons_json = ?, updated_at = ? WHERE id = ?",
-                (body.title, body.description, json.dumps(serialized, ensure_ascii=False), iso_utc(), module_id),
-            )
-            return _module_data(connection, _module_row(connection, module_id), None, admin=True)
+    def update_module(
+        module_id: int, body: ModuleInput, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
+    ) -> dict[str, Any]:
+        with security.audited(ctx, request, "module.update", "module", module_id, {"title": body.title}):
+            for lesson in body.lessons:
+                _ensure_local_resource_url(lesson.audio_url)
+                _ensure_local_resource_url(lesson.image_url)
+            serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
+            with db() as connection:
+                _module_row(connection, module_id)
+                connection.execute(
+                    "UPDATE modules SET title = ?, description = ?, lessons_json = ?, updated_at = ? WHERE id = ?",
+                    (body.title, body.description, json.dumps(serialized, ensure_ascii=False), iso_utc(), module_id),
+                )
+                result = _module_data(connection, _module_row(connection, module_id), None, admin=True)
+        return result
 
     @app.patch("/admin/modules/{module_id}/publication")
-    def publish_module(module_id: int, body: PublicationUpdate, uid: str = Depends(admin)) -> dict[str, bool]:
-        with db() as connection:
-            module = _module_row(connection, module_id)
-            connection.execute(
-                "UPDATE modules SET is_published = ?, updated_at = ? WHERE id = ?",
-                (int(body.is_published), iso_utc(), module_id),
-            )
-            return {"is_published": body.is_published}
+    def publish_module(
+        module_id: int, body: PublicationUpdate, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("modules.publish")),
+    ) -> dict[str, bool]:
+        with security.audited(
+            ctx, request, "module.publication", "module", module_id, {"is_published": body.is_published}
+        ):
+            with db() as connection:
+                _module_row(connection, module_id)
+                connection.execute(
+                    "UPDATE modules SET is_published = ?, updated_at = ? WHERE id = ?",
+                    (int(body.is_published), iso_utc(), module_id),
+                )
+        return {"is_published": body.is_published}
 
     @app.delete("/admin/modules/{module_id}", status_code=204)
-    def delete_module(module_id: int, uid: str = Depends(admin)) -> Response:
-        with db() as connection:
-            _module_row(connection, module_id)
-            connection.execute("DELETE FROM modules WHERE id = ?", (module_id,))
+    def delete_module(
+        module_id: int, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("modules.delete")),
+    ) -> Response:
+        with security.audited(ctx, request, "module.delete", "module", module_id) as audit:
+            with db() as connection:
+                audit["detail"]["title"] = _module_row(connection, module_id)["title"]
+                connection.execute("DELETE FROM modules WHERE id = ?", (module_id,))
         return Response(status_code=204)
 
     @app.get("/admin/dictionary")
-    def admin_dictionary(q: str = "", uid: str = Depends(admin)) -> list[dict[str, Any]]:
+    def admin_dictionary(
+        q: str = "", ctx: admin_security.AdminContext = Depends(perm("dictionary.view"))
+    ) -> list[dict[str, Any]]:
         with db() as connection:
             rows = connection.execute(
                 "SELECT * FROM dictionary_entries WHERE lower(subanen_word) LIKE ? "
@@ -1591,7 +2489,20 @@ def _make_app(settings: Settings) -> FastAPI:
             return [_dictionary_record(row) for row in rows]
 
     @app.post("/admin/dictionary", status_code=201)
-    def create_dictionary_entry(body: DictionaryInput, uid: str = Depends(admin)) -> dict[str, Any]:
+    def create_dictionary_entry(
+        body: DictionaryInput, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("dictionary.edit")),
+    ) -> dict[str, Any]:
+        if body.is_verified:
+            security.demand(ctx, request, "dictionary.verify")
+        with security.audited(
+            ctx, request, "dictionary.create", "dictionary_entry", detail={"word": body.subanen_word}
+        ) as audit:
+            result = _create_dictionary_entry(body)
+            audit["target_id"] = result["id"]
+        return result
+
+    def _create_dictionary_entry(body: DictionaryInput) -> dict[str, Any]:
         _ensure_local_resource_url(body.audio_url)
         verified = body.is_verified and bool(body.source and body.source.strip())
         status = "verified" if verified else "pending_review"
@@ -1614,10 +2525,29 @@ def _make_app(settings: Settings) -> FastAPI:
             return _dictionary_record(row)
 
     @app.patch("/admin/dictionary/{entry_id}")
-    def update_dictionary_entry(entry_id: int, body: dict[str, Any], uid: str = Depends(admin)) -> dict[str, Any]:
+    def update_dictionary_entry(
+        entry_id: int, body: dict[str, Any], request: Request,
+        ctx: admin_security.AdminContext = Depends(admin_context),
+    ) -> dict[str, Any]:
         allowed = set(DictionaryInput.model_fields)
         if not body or set(body) - allowed:
             raise HTTPException(status_code=422, detail="Dictionary entry contains unsupported fields.")
+        # Each kind of change needs its own permission (deny by default).
+        needed = set()
+        if set(body) - {"is_verified", "is_active"}:
+            needed.add("dictionary.edit")
+        if "is_verified" in body:
+            needed.add("dictionary.verify")
+        if "is_active" in body:
+            needed.add("dictionary.hide")
+        security.demand(ctx, request, *sorted(needed))
+        with security.audited(
+            ctx, request, "dictionary.update", "dictionary_entry", entry_id, {"fields": sorted(body)}
+        ):
+            result = _update_dictionary_entry(entry_id, body, allowed)
+        return result
+
+    def _update_dictionary_entry(entry_id: int, body: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
         with db() as connection:
             current = connection.execute(
                 "SELECT * FROM dictionary_entries WHERE id = ?", (entry_id,)
@@ -1660,15 +2590,134 @@ def _make_app(settings: Settings) -> FastAPI:
             )
 
     @app.delete("/admin/dictionary/{entry_id}", status_code=204)
-    def deactivate_dictionary_entry(entry_id: int, uid: str = Depends(admin)) -> Response:
-        with db() as connection:
-            updated = connection.execute(
-                "UPDATE dictionary_entries SET is_active = 0, updated_at = ? WHERE id = ?",
-                (iso_utc(), entry_id),
-            ).rowcount
-            if not updated:
-                raise HTTPException(status_code=404, detail="Dictionary entry not found.")
+    def deactivate_dictionary_entry(
+        entry_id: int, request: Request,
+        ctx: admin_security.AdminContext = Depends(perm("dictionary.hide")),
+    ) -> Response:
+        with security.audited(ctx, request, "dictionary.hide", "dictionary_entry", entry_id):
+            with db() as connection:
+                updated = connection.execute(
+                    "UPDATE dictionary_entries SET is_active = 0, updated_at = ? WHERE id = ?",
+                    (iso_utc(), entry_id),
+                ).rowcount
+                if not updated:
+                    raise HTTPException(status_code=404, detail="Dictionary entry not found.")
         return Response(status_code=204)
+
+    def _learner_row(row: sqlite3.Row) -> dict[str, Any]:
+        report = json.loads(row["report_json"])
+        modules = report.get("modules") or []
+        return {
+            "uid": row["uid"],
+            "email": row["email"],
+            "display_name": row["display_name"],
+            "username": row["username"],
+            "reported_at": row["reported_at"],
+            "xp": report.get("xp", 0),
+            "streak_days": report.get("streak_days", 0),
+            "lessons_completed": report.get("lessons_completed", 0),
+            "quiz_attempts": report.get("quiz_attempts", 0),
+            "quiz_average_percent": report.get("quiz_average_percent"),
+            "last_active_at": report.get("last_active_at"),
+            "modules_finished": sum(
+                1 for m in modules
+                if m.get("lessons_total", 0) > 0 and m.get("lessons_completed", 0) >= m["lessons_total"]
+            ),
+            "modules_total": len(modules),
+        }
+
+    @app.get("/admin/learners")
+    def list_learners(
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> list[dict[str, Any]]:
+        with db() as connection:
+            rows = connection.execute(
+                "SELECT * FROM learner_reports ORDER BY reported_at DESC"
+            ).fetchall()
+        return [_learner_row(row) for row in rows]
+
+    @app.get("/admin/learners/{learner_uid}")
+    def learner_detail(
+        learner_uid: str,
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> dict[str, Any]:
+        with db() as connection:
+            row = connection.execute(
+                "SELECT * FROM learner_reports WHERE uid = ?", (learner_uid,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="This learner has not reported progress yet.")
+        report = json.loads(row["report_json"])
+        return {
+            **_learner_row(row),
+            "modules": report.get("modules") or [],
+            "missed_words": report.get("missed_words") or [],
+            "vocabulary_quizzes": report.get("vocabulary_quizzes", 0),
+        }
+
+    @app.get("/admin/reports/class")
+    def class_report(
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> dict[str, Any]:
+        """Totals across every learner's latest report."""
+        with db() as connection:
+            rows = connection.execute("SELECT report_json FROM learner_reports").fetchall()
+        reports = [json.loads(row["report_json"]) for row in rows]
+        week_ago = now_utc() - timedelta(days=7)
+
+        def active_this_week(report: dict[str, Any]) -> bool:
+            value = report.get("last_active_at")
+            try:
+                when = datetime.fromisoformat(value) if isinstance(value, str) else None
+            except ValueError:
+                return False
+            if when is None:
+                return False
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return when >= week_ago
+
+        averages = [r["quiz_average_percent"] for r in reports if isinstance(r.get("quiz_average_percent"), int)]
+        modules: dict[str, dict[str, Any]] = {}
+        missed: dict[tuple[str, str], int] = {}
+        for report in reports:
+            for m in report.get("modules") or []:
+                entry = modules.setdefault(
+                    m["title"], {"title": m["title"], "learners": 0, "started": 0, "finished": 0, "percent_sum": 0}
+                )
+                total = m.get("lessons_total", 0)
+                done = min(m.get("lessons_completed", 0), total) if total else 0
+                entry["learners"] += 1
+                if done > 0:
+                    entry["started"] += 1
+                if total and done >= total:
+                    entry["finished"] += 1
+                entry["percent_sum"] += round(100 * done / total) if total else 0
+            for w in report.get("missed_words") or []:
+                key = (w["word"], w.get("answer", ""))
+                missed[key] = missed.get(key, 0) + w["misses"]
+        module_rows = [
+            {
+                "title": m["title"],
+                "learners": m["learners"],
+                "started": m["started"],
+                "finished": m["finished"],
+                "average_completion_percent": round(m["percent_sum"] / m["learners"]) if m["learners"] else 0,
+            }
+            for m in modules.values()
+        ]
+        module_rows.sort(key=lambda m: m["title"].lower())
+        top_missed = sorted(missed.items(), key=lambda item: (-item[1], item[0][0].lower()))[:10]
+        return {
+            "learners": len(reports),
+            "active_last_7_days": sum(1 for r in reports if active_this_week(r)),
+            "lessons_completed": sum(r.get("lessons_completed", 0) for r in reports),
+            "quiz_average_percent": round(sum(averages) / len(averages)) if averages else None,
+            "modules": module_rows,
+            "missed_words": [
+                {"word": word, "answer": answer, "misses": count} for (word, answer), count in top_missed
+            ],
+        }
 
     @app.post("/admin/resources", status_code=201)
     async def upload_resource(
@@ -1677,7 +2726,20 @@ def _make_app(settings: Settings) -> FastAPI:
         module_id: int | None = None,
         lesson_index: int | None = None,
         vocabulary_id: int | None = None,
-        uid: str = Depends(admin),
+        ctx: admin_security.AdminContext = Depends(perm("resources.upload")),
+    ) -> dict[str, Any]:
+        with security.audited(
+            ctx, request, "resource.upload", "resource", detail={"name": Path(file.filename or "").name}
+        ) as audit:
+            result = await _store_resource(file, module_id, lesson_index, vocabulary_id)
+            audit["target_id"] = result["id"]
+        return result
+
+    async def _store_resource(
+        file: UploadFile,
+        module_id: int | None,
+        lesson_index: int | None,
+        vocabulary_id: int | None,
     ) -> dict[str, Any]:
         filename = Path(file.filename or "").name
         suffix = Path(filename).suffix.lower()
@@ -1722,7 +2784,46 @@ def _make_app(settings: Settings) -> FastAPI:
             "vocabulary_id": vocabulary_id,
         }
 
+    app.add_middleware(SecurityHeadersMiddleware)
+    if not settings.legacy_routes:
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if not _is_legacy_path(
+                getattr(route, "path", ""), admin_routes=settings.admin_routes
+            )
+        ]
     return app
+
+
+# Routes served in the default bridge-only mode (D1). FastAPI's own
+# /docs and /openapi.json pages describe whatever remains.
+BRIDGE_PATHS = frozenset(
+    {
+        "/health",
+        "/auth/role",
+        "/ai/chat",
+        "/content/sync",
+        "/content/progress",
+        "/content/resources/{resource_id}",
+    }
+)
+_FRAMEWORK_PATHS = frozenset(
+    {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+)
+
+
+def _is_admin_path(path: str) -> bool:
+    return path.startswith("/admin/")
+
+
+def _is_legacy_path(path: str, *, admin_routes: bool = False) -> bool:
+    if not path or path in BRIDGE_PATHS or path in _FRAMEWORK_PATHS:
+        return False
+    # Admin mode adds the admin console's routes (RBAC, sessions and audit in
+    # admin_security.py), but never the legacy learner and password routes
+    # (/auth/register, /auth/login, /modules, /rewards, ...).
+    return not (admin_routes and _is_admin_path(path))
 
 
 app = _make_app(Settings())

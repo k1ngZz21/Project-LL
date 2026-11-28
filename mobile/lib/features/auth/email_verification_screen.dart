@@ -118,9 +118,9 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                               const SizedBox(height: 16),
                               Text(
                                 'Verify your email',
-                                style: Theme.of(
-                                  context,
-                                ).textTheme.headlineSmall,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineSmall,
                               ),
                               const SizedBox(height: 10),
                               Text(

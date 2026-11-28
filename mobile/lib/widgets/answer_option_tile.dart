@@ -73,7 +73,8 @@ class AnswerOptionTile extends StatelessWidget {
     final radius = BorderRadius.circular(16);
     return Semantics(
       inMutuallyExclusiveGroup: true,
-      checked: state == AnswerOptionState.selected ||
+      checked:
+          state == AnswerOptionState.selected ||
           state == AnswerOptionState.correct && onTap == null,
       child: Pressable(
         enabled: onTap != null,
@@ -85,7 +86,8 @@ class AnswerOptionTile extends StatelessWidget {
             borderRadius: radius,
             border: Border.all(
               color: border,
-              width: state == AnswerOptionState.idle ||
+              width:
+                  state == AnswerOptionState.idle ||
                       state == AnswerOptionState.disabled
                   ? 1.2
                   : 2,
@@ -115,7 +117,9 @@ class AnswerOptionTile extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          index < _letters.length ? _letters[index] : '${index + 1}',
+                          index < _letters.length
+                              ? _letters[index]
+                              : '${index + 1}',
                           style: TextStyle(
                             color: badgeFg,
                             fontWeight: FontWeight.w800,

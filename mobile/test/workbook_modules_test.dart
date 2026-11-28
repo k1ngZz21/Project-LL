@@ -13,11 +13,13 @@ void main() {
   late List<LocalVocabularyEntry> workbook;
 
   setUpAll(() async {
-    workbook = (await LocalVocabularyRepository().load()).vocabulary;
+    final catalog = await LocalVocabularyRepository().load();
+    // The main workbook and the starter list, as the app seeds them.
+    workbook = [...catalog.vocabulary, ...catalog.starterList];
   });
 
   group('workbook module generation', () {
-    test('builds one module per workbook module and one lesson per topic', () {
+    test('builds the workbook modules plus the starter-list module', () {
       final seeds = buildWorkbookModules(workbook);
 
       expect(seeds.map((seed) => seed.module['title']), [
@@ -26,44 +28,103 @@ void main() {
         'Numbers & Counting',
         'Everyday Phrases',
         'Culture & Traditions',
+        starterModuleTitle,
       ]);
       expect(seeds.map((seed) => seed.key), [
         for (var n = 1; n <= 5; n++) 'workbook-module-$n',
+        starterModuleKey,
       ]);
-
       final lessonCount = seeds.fold<int>(
         0,
         (sum, seed) => sum + (seed.module['lessons'] as List).length,
       );
-      final topics = {
-        for (final entry in workbook)
-          if (workbookModuleNumber(entry.module) != null &&
-              entry.topic.trim().isNotEmpty)
-            '${entry.module}|${entry.topic}',
-      };
-      expect(lessonCount, topics.length);
-      expect(lessonCount, 19);
+      expect(lessonCount, 42, reason: '30 workbook + 12 starter lessons');
+    });
+
+    test('no lesson has more than the word limit, and none is lost', () {
+      final seeds = buildWorkbookModules(workbook);
+      var taught = 0;
+      for (final seed in seeds) {
+        final moduleTitle = seed.module['title'] as String;
+        for (final lesson in seed.module['lessons'] as List) {
+          final rows = workbookLessonEntries(
+            workbook,
+            moduleTitle: moduleTitle,
+            lessonTitle: lesson['title'] as String,
+          );
+          expect(rows, isNotEmpty, reason: lesson['title'] as String);
+          expect(rows.length, lessThanOrEqualTo(workbookLessonWordLimit));
+          taught += rows.length;
+        }
+      }
+      final teachable = workbook.where(
+        (e) =>
+            e.english.trim().isNotEmpty &&
+            e.subanen.trim().isNotEmpty &&
+            ((e.sourceFile == workbookSourceFile &&
+                    workbookModuleNumber(e.module) != null &&
+                    e.topic.trim().isNotEmpty) ||
+                e.sourceFile == starterSourceFile),
+      );
+      expect(taught, teachable.length, reason: 'every word is in a lesson');
+    });
+
+    test('a long topic is split into evenly sized, numbered parts', () {
+      final everyday = buildWorkbookModules(workbook)
+          .singleWhere((seed) => seed.module['title'] == 'Everyday Phrases')
+          .module;
+      final titles = [
+        for (final lesson in everyday['lessons'] as List)
+          lesson['title'] as String,
+      ];
+      expect(titles, containsAll([
+        'Common actions (part 1 of 4)',
+        'Common actions (part 4 of 4)',
+        'Colors',
+      ]));
+      final sizes = [
+        for (var part = 1; part <= 4; part++)
+          workbookLessonEntries(
+            workbook,
+            moduleTitle: 'Everyday Phrases',
+            lessonTitle: 'Common actions (part $part of 4)',
+          ).length,
+      ];
+      expect(sizes.reduce((a, b) => a + b), 29);
+      expect(sizes.reduce((a, b) => a > b ? a : b) -
+          sizes.reduce((a, b) => a < b ? a : b), lessThanOrEqualTo(1));
+    });
+
+    test('each lesson opens with what it is about', () {
+      final greetings = buildWorkbookModules(workbook).first.module;
+      final lesson = (greetings['lessons'] as List).first;
+      final content = lesson['content'] as String;
+      expect(content, startsWith('Topic: Part 1 of 2 of "Greetings by time of day"'));
+      expect(content, contains('In this lesson you will learn'));
+      expect(content, contains('Good morning'));
+      expect(content, contains('pending review'));
+      expect(lesson['keywords'], contains('Good morning'));
     });
 
     test('quiz answers and choices come only from workbook rows', () {
       for (final seed in buildWorkbookModules(workbook)) {
         final moduleTitle = seed.module['title'] as String;
         final moduleSubanen = {
-          for (final entry in workbook)
-            if (workbookModuleName(entry.module) == moduleTitle)
+          for (final lesson in seed.module['lessons'] as List)
+            for (final entry in workbookLessonEntries(
+              workbook,
+              moduleTitle: moduleTitle,
+              lessonTitle: lesson['title'] as String,
+            ))
               entry.subanen.trim().toLowerCase(),
         };
         for (final lesson in seed.module['lessons'] as List) {
           final lessonTitle = lesson['title'] as String;
-          final lessonRows = workbook
-              .where(
-                (entry) => isWorkbookLessonEntry(
-                  entry,
-                  moduleTitle: moduleTitle,
-                  lessonTitle: lessonTitle,
-                ),
-              )
-              .toList();
+          final lessonRows = workbookLessonEntries(
+            workbook,
+            moduleTitle: moduleTitle,
+            lessonTitle: lessonTitle,
+          );
           expect(lessonRows, isNotEmpty, reason: lessonTitle);
 
           final quiz = lesson['quiz'] as List;
@@ -92,7 +153,7 @@ void main() {
             );
             expect(
               question['explanation'] as String,
-              contains('Workbook row ${match.first.sourceRow}'),
+              contains(' row ${match.first.sourceRow}:'),
             );
           }
         }
@@ -149,14 +210,14 @@ void main() {
       final repository = LocalVocabularyRepository();
       expect(await database.seedWorkbookModulesIfChanged(repository), isTrue);
       final modules = await database.modules(uid: null);
-      expect(modules.length, 5);
+      expect(modules.length, 6);
       expect(
         modules.fold<int>(0, (sum, m) => sum + (m['lesson_count'] as int)),
-        19,
+        42,
       );
 
       expect(await database.seedWorkbookModulesIfChanged(repository), isFalse);
-      expect((await database.modules(uid: null)).length, 5);
+      expect((await database.modules(uid: null)).length, 6);
     });
 
     test('an updated workbook keeps module IDs and learner progress', () async {
@@ -188,10 +249,73 @@ void main() {
       await database.seedWorkbookModules(changed, fingerprint: 'second');
 
       final after = await database.modules(uid: 'learner-a');
-      expect(after.length, 5);
+      expect(after.length, 6);
       expect(after.map((m) => m['id']), before.map((m) => m['id']));
       expect(after.first['description'], endsWith('(updated)'));
       expect(after.first['completed_lessons'], 1);
+    });
+
+    test('progress follows its lesson when topics are split into parts',
+        () async {
+      // The old layout: one lesson per topic.
+      Map<String, dynamic> lesson(int index, String title) => {
+        'index': index,
+        'title': title,
+        'content': title,
+        'quiz': [
+          {
+            'question': 'Q?',
+            'choices': ['a', 'b'],
+            'correct_answer_index': 0,
+          },
+        ],
+      };
+      final old = WorkbookModuleSeed(
+        key: 'workbook-module-9',
+        module: {
+          'title': 'Test module',
+          'description': '',
+          'is_published': true,
+          'lessons': [lesson(0, 'Alpha'), lesson(1, 'Beta'), lesson(2, 'Gamma')],
+        },
+      );
+      await database.seedWorkbookModules([old], fingerprint: 'v2');
+      final moduleId = (await database.modules(uid: null)).single['id'] as int;
+      await database.createLearner(
+        uid: 'learner-b',
+        email: 'b@example.test',
+        username: 'learner_b',
+        fullName: 'Learner B',
+        learningPreference: 'both',
+      );
+      // B finished "Beta" (with a quiz) and stopped in "Gamma".
+      await database.submitQuiz('learner-b', moduleId, 1, [0]);
+      await database.startLesson('learner-b', moduleId, 2);
+
+      // The new layout: "Alpha" split in two, so "Beta" and "Gamma" move.
+      await database.seedWorkbookModules([
+        WorkbookModuleSeed(
+          key: 'workbook-module-9',
+          module: {
+            ...old.module,
+            'lessons': [
+              lesson(0, 'Alpha (part 1 of 2)'),
+              lesson(1, 'Alpha (part 2 of 2)'),
+              lesson(2, 'Beta'),
+              lesson(3, 'Gamma'),
+            ],
+          },
+        ),
+      ], fingerprint: 'v3');
+
+      final module = (await database.modules(uid: 'learner-b')).single;
+      final lessons = (module['lessons'] as List).cast<Map>();
+      expect(module['id'], moduleId);
+      expect([for (final l in lessons) l['completed']], [false, false, true, false],
+          reason: 'the completion moved with "Beta"');
+      expect(module['last_lesson_index'], 3, reason: 'resume stays on "Gamma"');
+      expect(await database.quizAttempts('learner-b', moduleId, 2), hasLength(1));
+      expect(await database.quizAttempts('learner-b', moduleId, 1), isEmpty);
     });
   });
 }

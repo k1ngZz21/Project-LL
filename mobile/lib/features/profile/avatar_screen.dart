@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
+import '../../core/avatar_design.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learner_avatar.dart';
@@ -21,6 +22,7 @@ class AvatarScreen extends StatefulWidget {
     required this.profile,
     required this.gateway,
     this.onEditNickname,
+    this.onEditCharacter,
     this.onOpenRewards,
     this.onSignOut,
     super.key,
@@ -29,6 +31,9 @@ class AvatarScreen extends StatefulWidget {
   final LearnerProfile profile;
   final AuthGateway gateway;
   final VoidCallback? onEditNickname;
+
+  /// Opens the character editor directly in edit mode.
+  final VoidCallback? onEditCharacter;
   final VoidCallback? onOpenRewards;
   final Future<void> Function()? onSignOut;
 
@@ -38,7 +43,6 @@ class AvatarScreen extends StatefulWidget {
 
 class _AvatarScreenState extends State<AvatarScreen> {
   late Future<RewardsOverview> _rewardsFuture;
-  int _selectedTab = 0;
 
   @override
   void initState() {
@@ -84,6 +88,7 @@ class _AvatarScreenState extends State<AvatarScreen> {
                       child: _ProfileHero(
                         profile: widget.profile,
                         levelProgress: levelProgress,
+                        onEditCharacter: widget.onEditCharacter,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -106,37 +111,6 @@ class _AvatarScreenState extends State<AvatarScreen> {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 26),
-                    const SectionHeader(title: 'Customization'),
-                    const SizedBox(height: 12),
-                    DefaultTabController(
-                      length: 3,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: AppColors.white,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: AppColors.borderSoft),
-                            ),
-                            child: TabBar(
-                              onTap: (index) {
-                                setState(() => _selectedTab = index);
-                              },
-                              tabs: const [
-                                Tab(text: 'Outfit', height: 40),
-                                Tab(text: 'Accessories', height: 40),
-                                Tab(text: 'Background', height: 40),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          _LockedItems(tabIndex: _selectedTab),
-                        ],
-                      ),
-                    ),
                     const SizedBox(height: 26),
                     const SectionHeader(title: 'Account'),
                     const SizedBox(height: 12),
@@ -215,9 +189,8 @@ class _AvatarScreenState extends State<AvatarScreen> {
                   : () async {
                       await widget.onSignOut!();
                       if (settingsContext.mounted) {
-                        Navigator.of(
-                          settingsContext,
-                        ).popUntil((route) => route.isFirst);
+                        Navigator.of(settingsContext)
+                            .popUntil((route) => route.isFirst);
                       }
                     },
               onManageDownloads: dictionaryGateway == null
@@ -246,14 +219,20 @@ class _AvatarScreenState extends State<AvatarScreen> {
 }
 
 class _ProfileHero extends StatelessWidget {
-  const _ProfileHero({required this.profile, required this.levelProgress});
+  const _ProfileHero({
+    required this.profile,
+    required this.levelProgress,
+    this.onEditCharacter,
+  });
 
   final LearnerProfile profile;
   final double levelProgress;
+  final VoidCallback? onEditCharacter;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final hasDesign = AvatarDesign.tryParse(profile.avatarId) != null;
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
       padding: EdgeInsets.zero,
@@ -266,8 +245,9 @@ class _ProfileHero extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
             child: Column(
               children: [
-                const LearnerAvatar(
-                  size: 92,
+                LearnerAvatar(
+                  avatarId: profile.avatarId,
+                  size: 104,
                   backgroundColor: AppColors.lightPink,
                   borderColor: AppColors.gold,
                 ),
@@ -281,11 +261,28 @@ class _ProfileHero extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Avatar art is not available yet.',
+                  hasDesign
+                      ? 'Your LearnLite character'
+                      : 'Create your character',
                   style: textTheme.bodySmall?.copyWith(
                     color: AppColors.white.withValues(alpha: 0.6),
                   ),
                 ),
+                if (onEditCharacter != null) ...[
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    key: const ValueKey('customize-avatar'),
+                    onPressed: onEditCharacter,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.gold,
+                      foregroundColor: AppColors.ink,
+                    ),
+                    icon: const Icon(Icons.brush_rounded, size: 18),
+                    label: Text(
+                      hasDesign ? 'Edit Character' : 'Create Character',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 Row(
                   children: [
@@ -471,41 +468,6 @@ class _StatCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _LockedItems extends StatelessWidget {
-  const _LockedItems({required this.tabIndex});
-
-  final int tabIndex;
-
-  @override
-  Widget build(BuildContext context) {
-    final title = switch (tabIndex) {
-      0 => 'Outfits are locked',
-      1 => 'Accessories are locked',
-      _ => 'Backgrounds are locked',
-    };
-    return LearnLiteCard(
-      child: Column(
-        children: [
-          const IconBadge(
-            icon: Icons.lock_outline_rounded,
-            tone: IconBadgeTone.cream,
-            size: 48,
-          ),
-          const SizedBox(height: 10),
-          Text(title, style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 4),
-          Text(
-            'Customization items will appear here when approved assets are available.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColors.gray),
-          ),
-        ],
       ),
     );
   }

@@ -15,14 +15,32 @@ abstract final class FirebaseOptionsConfig {
   static const _authDomain = String.fromEnvironment('FIREBASE_AUTH_DOMAIN');
   static const _iosBundleId = String.fromEnvironment('FIREBASE_IOS_BUNDLE_ID');
 
+  /// The "LearnLite Admin" Web app registered in learnlite-f1dd5. These are
+  /// public client identifiers (like google-services.json on Android), not
+  /// secrets; access is enforced by Firebase Auth and the LearnLite server.
+  /// `--dart-define` values above override them.
+  static const webApiKey = 'AIzaSyCKk9-3R9oCsDSGnFSQOyPJJPLPMrZWBZk';
+  static const webAppId = '1:593696228310:web:05b9de42c02417eef8da77';
+  static const webMessagingSenderId = '593696228310';
+  static const webAuthDomain = 'learnlite-f1dd5.firebaseapp.com';
+
+  static String _or(String value, String webDefault) =>
+      value.isNotEmpty ? value : (kIsWeb ? webDefault : '');
+
+  static String get apiKey => _or(_apiKey, webApiKey);
+  static String get appId => _or(_appId, webAppId);
+  static String get messagingSenderId =>
+      _or(_messagingSenderId, webMessagingSenderId);
+  static String get authDomain => _or(_authDomain, webAuthDomain);
+
   static String? get configurationError {
     if (_projectId != expectedProjectId) {
       return 'Firebase project ID must be $expectedProjectId. Check the LearnLite build configuration.';
     }
-    if (_apiKey.isEmpty || _appId.isEmpty || _messagingSenderId.isEmpty) {
-      return 'Firebase Android client options are missing. Obtain the API key, Android app ID, and project number from Firebase Console for com.example.learnlite.';
+    if (apiKey.isEmpty || appId.isEmpty || messagingSenderId.isEmpty) {
+      return 'Firebase Android client options are missing. Obtain the API key, Android app ID, and project number from Firebase Console for com.innobytes.learnlite.';
     }
-    if (kIsWeb && _authDomain.isEmpty) {
+    if (kIsWeb && authDomain.isEmpty) {
       return 'Firebase web auth domain is missing from the LearnLite configuration.';
     }
     return null;
@@ -33,19 +51,19 @@ abstract final class FirebaseOptionsConfig {
   static bool matches(FirebaseOptions options) =>
       _projectId == expectedProjectId &&
       options.projectId == expectedProjectId &&
-      (_apiKey.isEmpty || options.apiKey == _apiKey) &&
-      (_appId.isEmpty || options.appId == _appId) &&
-      (_messagingSenderId.isEmpty ||
-          options.messagingSenderId == _messagingSenderId) &&
-      (_authDomain.isEmpty || options.authDomain == _authDomain) &&
+      (apiKey.isEmpty || options.apiKey == apiKey) &&
+      (appId.isEmpty || options.appId == appId) &&
+      (messagingSenderId.isEmpty ||
+          options.messagingSenderId == messagingSenderId) &&
+      (authDomain.isEmpty || options.authDomain == authDomain) &&
       (_iosBundleId.isEmpty || options.iosBundleId == _iosBundleId);
 
   static FirebaseOptions get current => FirebaseOptions(
-    apiKey: _apiKey,
-    appId: _appId,
-    messagingSenderId: _messagingSenderId,
+    apiKey: apiKey,
+    appId: appId,
+    messagingSenderId: messagingSenderId,
     projectId: expectedProjectId,
-    authDomain: _authDomain.isEmpty ? null : _authDomain,
+    authDomain: authDomain.isEmpty ? null : authDomain,
     iosBundleId: _iosBundleId.isEmpty ? null : _iosBundleId,
   );
 }

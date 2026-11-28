@@ -6,15 +6,21 @@ A phase is COMPLETED only after its verification has passed. The plan is in [MAS
 | Phase | Title | Status | Last updated |
 |---|---|---|---|
 | 0 | Baseline and decisions | COMPLETED | 2026-11-19 |
-| 1 | Fix existing defects | PARTIALLY COMPLETED | 2026-11-19 |
-| 2 | Live Firebase authentication verification | IN PROGRESS (owner checks pending) | 2026-11-19 |
+| 1 | Fix existing defects | COMPLETED (1.2 verified on device 2026-11-20) | 2026-11-20 |
+| 2 | Live Firebase authentication verification | PARTIALLY COMPLETED (all flows verified against the Auth emulator; inbox checks on the live project are the owner's) | 2026-11-20 |
 | 3 | SQLite hardening | COMPLETED (commit `4e7454f`) | 2026-11-20 |
-| 4 | Complete the offline learning modules | PARTIALLY COMPLETED (audio/PDF need source files) | 2026-11-20 |
-| 5 | AI Tutor integration | COMPLETED (release build verified over LAN HTTP on the emulator; physical-phone run still to do) | 2026-11-20 |
+| 4 | Complete the offline learning modules | PARTIALLY COMPLETED (word-list PDF done; audio needs recordings) | 2026-11-20 |
+| 5 | AI Tutor integration | COMPLETED (release build verified over LAN HTTP on the emulator; 2026-11-21 bridge hardening verified by automated tests; physical-phone run still to do) | 2026-11-21 |
 | 6 | Firebase cloud sync | DEFERRED (D2) | 2026-11-19 |
-| 7 | Security and error handling | PARTIALLY COMPLETED (only the API-key restriction, an owner Console task, is open) | 2026-11-20 |
-| 8 | UI/UX polish and physical device testing | PARTIALLY COMPLETED (physical-phone pass) | 2026-11-20 |
-| 9 | Release build and documentation | PARTIALLY COMPLETED (owner keystore, app ID, screenshots) | 2026-11-20 |
+| 7 | Security and error handling | PARTIALLY COMPLETED (bridge hardening and rate limiting done 2026-11-21; API-key restriction and optional revoked-token check are owner actions) | 2026-11-21 |
+| 8 | UI/UX polish and physical device testing | PARTIALLY COMPLETED (2026-11-21 UI and first-time-user fixes verified by automated tests and partly on the emulator; physical-phone pass not started) | 2026-11-21 |
+| 9 | Release build and documentation | PARTIALLY COMPLETED (application ID done 2026-11-28; phone sign-in check and Play signing fingerprints remain) | 2026-11-28 |
+
+**Mapping to the seven-phase plan** (`mobile/.cursor/rules/Phase.md.txt`): its Phase 1 (auth) = Phase 2 here; 2 (SQLite) = 3; 3 (auth ↔ SQLite) = 2 and 3; 4 (offline modules) = 4; 5 (Tutor) = 5; 6 (UI/testing) = 1, 7 and 8; 7 (build/docs) = 9. "Firebase synchronization" in later briefs is read as the account ↔ local-profile link (verified in Phase 2); a cloud database stays out of scope by D2 and `learnlite.mdc` §9.
+
+**Session 2026-11-20 (afternoon):** see [docs/EMULATOR_TEST_REPORT.md](docs/EMULATOR_TEST_REPORT.md) for the device results and [OWNER_ACTIONS.md](OWNER_ACTIONS.md) for the steps only the owner can do.
+
+**Session 2026-11-21:** see the section at the end of this file. The work is **uncommitted** on `learnlite-roadmap`. The Phase 8 phone checklist is [docs/PHASE8_DEVICE_CHECKLIST.md](docs/PHASE8_DEVICE_CHECKLIST.md).
 
 The earlier plan (`mobile/.cursor/rules/Phase.md.txt`) had a Phase 4, "Offline Learning Modules". It is
 **PARTIALLY COMPLETED** (D7): offline lessons, quizzes and persistence were verified for the guest profile,
@@ -43,7 +49,7 @@ Status: **PARTIALLY COMPLETED.** One device check is still open (see the table b
 | Task | Status | Evidence |
 |---|---|---|
 | 1.1 Vocabulary search freeze (C3) | COMPLETED | Lazy `ListView.builder` and cached search text. Tests: `local_vocabulary_screen_test.dart`. **Emulator:** typed "g" then "gempya" on the 315-entry list; results filtered with no ANR in logcat. |
-| 1.2 Quiz score "100 / 1" (F1) | PARTIALLY COMPLETED | The headline now shows correct/total plus a percentage. Widget test updated to the real local value (`score: 100`) and asserts "1 / 1" and "100%". **Not yet checked on the emulator** (it would alter a real account's progress); this moves to Phase 2 with a test account. |
+| 1.2 Quiz score "100 / 1" (F1) | COMPLETED | The headline shows correct/total plus a percentage. Widget test asserts "1 / 1" and "100%". **Device (2026-11-20, `LL_Phone_API36`, release build, offline guest):** a 5-question workbook quiz showed "2 / 5 correct answers · 40%". Authenticated quiz verified by the account integration test. |
 | 1.3 Dictionary shows pending entries (D5) | COMPLETED | Searches all active entries, verified first, with a "Pending review"/"Verified" badge. Tests: DB ranking test, `dictionary_screen_test.dart`. **Emulator:** "gempya" returned 3 entries, each badged "Pending review". |
 | 1.4 Local-day streaks, quests and chests (F3) | COMPLETED | `lib/core/local_day.dart` and an injectable clock. Tests: daily bonus across local midnight, streak/quest on local days. **Emulator:** the dashboard calendar shows Thursday 19 as today (UTC+8). |
 | Added (approved): setState returning a Future | COMPLETED | Found by a new test. Fixed in 7 places (vocabulary screen, admin reports, dashboard ×2, progress ×2, rewards, settings). **Emulator:** the learned toggle worked on and off with no Flutter errors. |
@@ -55,7 +61,9 @@ Status: **PARTIALLY COMPLETED.** One device check is still open (see the table b
 
 ## Phase 2: Live Firebase authentication verification
 
-Status: **IN PROGRESS.** The remaining checks need the owner at the emulator.
+Status: **PARTIALLY COMPLETED.** Every flow is verified on an Android emulator against the Firebase Auth emulator (no production accounts touched). What remains needs the owner's inbox and the live project (OWNER_ACTIONS.md §4).
+
+**Automated device test (2026-11-20):** `mobile/integration_test/auth_flow_test.dart` on `LL_Phone_API36`, 7/7 passed: register A (held at email verification, local profile created), duplicate email / invalid email / weak password / taken username refused, wrong password / unknown account / username-instead-of-email refused, verified A signs in and takes a lesson quiz (XP and attempt saved), sign-out keeps A's data, B starts empty and isolated and A is unchanged afterwards, a deleted account loses its session, sign-in with no reachable server shows the offline message (after fix F15).
 
 | Check | Status | Evidence |
 |---|---|---|
@@ -96,7 +104,7 @@ Status: **PARTIALLY COMPLETED.** Tasks 4.1–4.3 and 4.5 are implemented and ver
 | 4.1 Lessons from the workbook | COMPLETED | `lib/core/workbook_modules.dart` turns `LearnLite-Subanen-Vocabulary.xlsx` into **5 modules and 19 lessons** (one per workbook topic). Each lesson shows its rows as word cards: Subanen form, English, Cebuano/Bisaya, dialect, other forms and notes as recorded, review status, source row. The only added text is fixed factual wording; no Subanen content is invented. The starter list (82) and still-needed list (68) stay in the dictionary and practice. |
 | 4.2 Quizzes from the same data | COMPLETED | Up to 5 questions per lesson, spread over the lesson's rows. The answer is the row's Subanen form; distractors are Subanen forms from the same module; each explanation cites the workbook row. Deterministic. Test: every answer and choice exists in the workbook module, no duplicate choices. |
 | 4.3 Identification mode and module filter | COMPLETED | Quiz tab: "English → Subanen" / "Subanen → English" and a Module filter (category list follows the module). Widget test for identification mode. |
-| 4.4 Audio and PDF | NOT STARTED | No source audio or PDF files exist. Every word card states "No recorded audio in the workbook"; nothing is presented as available. |
+| 4.4 Audio and PDF | PARTIALLY COMPLETED | **PDF:** "Subanen word list (PDF)" in Offline downloads is generated on the device from the workbooks (`lib/core/vocabulary_pdf.dart`): every entry with its review status, still-needed meanings left blank, sources cited. Download, open (print preview / save as PDF), share and remove; verified offline on `LL_Phone_API36` (13 pages, 251 entries). 2 tests. **Audio:** no licensed recordings exist; word cards say "No recorded audio in the workbook". Admins can attach audio per entry, which plays offline. |
 | 4.5 Data safety | COMPLETED | No schema change. Modules install once and are rewritten **in place** (same module ID) only when the workbook or generator version changes, so completions, quiz results and resume positions are kept. Test: an updated workbook keeps module IDs and a learner's completed lesson. **Emulator:** after the generator update (v1 → v2), still 6 modules (no duplicates), new descriptions shown, and the guest's "Numbers 1–10" still showed **Resume**. Seeding errors are caught so the app always opens. |
 | 4.6 Verify | COMPLETED | `verify.ps1 -Build`: analyze clean, **85/85 tests** (78 + 6 module tests + 1 practice test), debug APK built, installed with `adb install -r` (data kept). **Airplane mode on emulator-5554** (airplane on, Wi-Fi and data off, ping unreachable): workbook modules listed, the "Numbers 1–10" lesson showed its word cards, its 5-question quiz opened, Back returned to the lesson, and the Quiz tab's module filter and identification mode worked. Network restored afterwards. |
 
@@ -129,7 +137,9 @@ Status: **PARTIALLY COMPLETED.** Every item is done or justified except the API-
 
 | Check | Result |
 |---|---|
-| Restrict the Firebase API key (S3) | **OPEN (owner).** Console → APIs & Services → Credentials → restrict the Android key to package `com.example.learnlite` + the signing SHA-1, and to the Identity Toolkit / Token Service APIs. |
+| Restrict the Firebase API key (S3) | **OPEN (owner).** Exact steps in OWNER_ACTIONS.md §3. Read-only check 2026-11-20: one Android app registered, **no SHA fingerprints** yet. Release SHA-1 `16:98:E5:…:71:70` is ready to add. |
+| Release signing secrets | PASSED. Keystore and `key.properties` live in `%USERPROFILE%\.learnlite-signing` (outside OneDrive and git, current user only); password generated randomly and never printed; `git diff --cached` checked before each commit. |
+| Debug-only test hooks | PASSED. `LEARNLITE_AUTH_EMULATOR` is ignored in release builds (unit test). |
 | No cleartext HTTP in release | PASSED. Release builds require HTTPS; plain HTTP only with the explicit LAN opt-in and only to private IPv4 addresses (F13). |
 | Admin claim | PASSED. `verifyAdministrator()` checks the Firebase custom claim (`admin`, `role`, or `roles`) and is called by every admin read and write (11 methods). Claims can only be set with the Admin SDK. Edits stay local to the device (F5). |
 | Committed UI dumps (S2) | PASSED. Untracked and git-ignored. They remain in older commits (partial username, no passwords); rewriting history was not done. |
@@ -143,14 +153,14 @@ Status: **PARTIALLY COMPLETED.** Every item is done or justified except the API-
 
 | Task | Status | Evidence |
 |---|---|---|
-| 9.1 Real application ID | BLOCKED (owner) | Needs a new Firebase Android app registration and `google-services.json`. |
-| 9.2 Release signing | PARTIALLY COMPLETED | Gradle reads `android/key.properties`; without it the debug key is used. The owner must create and keep the keystore. |
+| 9.1 Real application ID | COMPLETED (2026-11-28); phone check open | Owner-approved `com.innobytes.learnlite`, registered in Firebase as `1:593696228310:android:d2de97fc53f294eff8da77` with the release SHA-1/SHA-256 and debug SHA-1. Namespace kept `com.example.learnlite` on purpose (OWNER_ACTIONS.md §2). Release APK and AAB checked: package `com.innobytes.learnlite`, that Firebase App ID, release certificate SHA-1 `16:98:E5:…:71:70`. Analyze clean, Flutter 332/332, backend 97/97, web build OK. Sign-in on a phone with the new ID not yet tested. |
+| 9.2 Release signing | COMPLETED | `tool/create_release_keystore.ps1` created an RSA-4096 upload key (2026-11-20); Gradle finds it automatically. Release APKs verified with `apksigner`: SHA-256 `9b32465d…0e2cc4dc`. The owner must back it up (OWNER_ACTIONS.md §1). |
 | 9.3 Release APK smoke test | COMPLETED (emulator) | `flutter build apk --release` (57 MB). Installed with `adb install -r` over the debug build (same certificate `2fab0f91…264a`): opened signed in as account A; Home, Lessons (modules listed), Quiz and Progress correct; Tutor answered over LAN HTTP. Reinstalling the debug build afterwards: on-device database **identical** to the snapshot taken before (integrity ok, 2 learners, XP 27/27, 315 vocabulary rows, 0 duplicate keys, same counts in every table). |
 | 9.4 README and docs | COMPLETED | README rewritten; this file, SYSTEM_AUDIT and IMPLEMENTATION_NOTES updated. |
-| 9.5 Screenshots | NOT STARTED | Emulator screenshots were taken for testing only (temp folder); curated screenshots need a stable device. |
-| 9.6 Stale build folders | NOT STARTED | Left for the owner's approval (deletion). |
+| 9.5 Screenshots | COMPLETED | 13 real screenshots from the release build on `LL_Phone_API36` and `LL_Tablet_API36` in [docs/screenshots](docs/screenshots/) (guest profile only; no personal account data). |
+| 9.6 Stale build folders | COMPLETED (2026-11-20, owner request) | Deleted untracked/ignored items only: `mobile/build`, `build_new`, `build_phase1`, `build_phase4`, the two old APKs in `mobile/phase4-output` (the report was kept), `mobile/.dart_tool` (regenerated by `flutter pub get`), `mobile/android/.gradle`, empty `.idea` and `SYSTEM NOTES`, `.firebase` cache, the root `window_dump*.xml`, `.github/modernize` (VS Code Java-upgrade extension logs) and `__pycache__`. About 5 GB freed. `verify.ps1` passed afterwards; git status unchanged. |
 
-**APK for the owner:** `release/LearnLite-1.0.0-release-tutor-10.0.10.5.apk` (git-ignored, SHA-256 `5070f473…03aa36`). Release mode, **signed with the debug key (testing only)**, Tutor address `http://10.0.10.5:8000` (this PC's Wi-Fi address on 2026-11-20, assigned by DHCP so it may change) with the LAN opt-in. The phone needs inbound TCP 8000 allowed in Windows Firewall and the bridge running.
+**APKs for the owner** (in `release/`, git-ignored; rebuilt 2026-11-20 from commit `f131e9d`, includes the avatar builder; file SHA-256 prefixes: arm64 `D0D7393DEE14`, armeabi-v7a `1C40859CE6C2`, universal `80B29E2BFA95`): `LearnLite-1.0.0-arm64-v8a.apk` (20.9 MB, for most current phones incl. the TECNO Spark Go 2), `LearnLite-1.0.0-armeabi-v7a.apk` (18.6 MB, older 32-bit phones) and `LearnLite-1.0.0-universal.apk` (57.4 MB, any device). Per-CPU APKs are 64% smaller than the universal one. All release mode, **signed with the release key** (`apksigner`: `9b32465d…`), Tutor address `http://10.0.10.5:8000` (this PC's Wi-Fi address on 2026-11-20, assigned by DHCP so it may change) with the LAN opt-in. It replaces the earlier debug-key APK. Android will not install it over a debug-signed LearnLite; uninstalling first deletes that phone's local progress.
 
 ---
 
@@ -162,7 +172,74 @@ Status: **PARTIALLY COMPLETED.** Done early as the demo sprint and redesign (com
 |---|---|---|
 | Screen states and navigation review | COMPLETED | Redesign of every learner screen; Back fixes (tabs, quiz results); Settings sign-out fix. Emulator walkthroughs recorded in the session reports. |
 | App label and icon | COMPLETED | "LearnLite" with the LearnLite logo, including an adaptive icon. Verified in the emulator app drawer. |
-| Physical phone | PARTIALLY COMPLETED | Debug APK installed and opened on a TECNO Spark Go 2 (Android 15). The full online/offline pass on the phone is still to do. |
+| Emulator profiles | PARTIALLY COMPLETED | Phone (Pixel 5, Android 16) and tablet (2560×1600) profiles tested with the release build: clean install, guest learning in airplane mode, PDF, restart and upgrade persistence, tablet layout. Five defects found and fixed (F15–F19). The Android 7.0 / low-end profile is blocked by failed system-image downloads. Report: [docs/EMULATOR_TEST_REPORT.md](docs/EMULATOR_TEST_REPORT.md). |
+| Physical phone | PARTIALLY COMPLETED | Debug APK installed and opened on a TECNO Spark Go 2 (Android 15). The full online/offline pass on the phone is still to do (OWNER_ACTIONS.md §5). |
+
+---
+
+## Session 2026-11-21: UX, learner activity, and bridge hardening
+
+All changes are **uncommitted** on `learnlite-roadmap`. They belong to the existing phases (5, 7, 8); no new phase was added. "Automated" means unit, widget, or backend tests on the PC. "Emulator" means `Flutter_Emulator` (debug build). **Nothing in this session was verified on a physical phone.**
+
+### Work done
+
+| Item | Phase | Status | Evidence |
+|---|---|---|---|
+| Home greeting chosen from the learner's own activity (new user, milestone, low recent quiz, lesson completed since the last visit, away 7+ days, streak of 3+, returning). It never praises unfinished work, varies its wording across sessions, keeps the same wording within a session, and shows a neutral "WELCOME" fallback while loading. | 8 | COMPLETED (automated + emulator) | `lib/core/dashboard_message.dart`; `dashboard_message_test.dart` (15 tests). **Emulator:** a new account showed the new-user greeting. |
+| Learner activity tracking. Each learner's previous visit is read once per app session before `last_login` is refreshed (it used to be overwritten on every profile load). Guests now get a last-active time. The last greeting shown is stored in `app_metadata`. No schema change. | 8 | COMPLETED (automated) | `FirebaseAuthGateway.fetchLearnerActivity()`; `learner_activity_test.dart` (5 tests, real SQLite). |
+| Character editor redesign. Opens in preview mode with an "Edit Character" button. Edit mode keeps a live preview pinned at the top, with Cancel and Save Character. Edits are a draft: Cancel or system Back restores the saved look, and Save Character saves through `updateAvatarProfile`. The Profile tab shows one avatar with "Edit Character" (the duplicate Customization card was removed). | 8 | COMPLETED (automated); emulator partial | `avatar_editor_test.dart` (6 tests); 3 updated tests in `widget_test.dart`. **Emulator:** preview, pinned live preview, gender and skin changes, and "Unsaved changes" were seen. The run ended in an ANR on a host with about 2.5 GB RAM and heavy swap; the stored avatar was unchanged. Recheck on a phone. |
+| Dictionary redesign. Offline is stated once (a "Works offline" chip). The Offline content card and repeated notes were removed (packs stay in Settings and Lessons). Browse vocabulary is one card. Clear initial, loading, results (with a count), no-results, and error-with-Try-again states. The Pending-review note appears only when results include pending entries. | 8 | COMPLETED (automated) | 4 new tests in `dictionary_screen_test.dart`; 1 updated test in `widget_test.dart`. Not yet seen on a device. |
+| Backend/API architecture verification. All learning data is in on-device SQLite. Firebase is used for Auth only. The only network API is the bridge (`GET /health`, `POST /ai/chat`) to Ollama `qwen2.5:3b`. No mocked feature data was found. | 5, 7 | COMPLETED | Audit and API contract recorded in IMPLEMENTATION_NOTES.md ("Tutor bridge"). |
+| Bridge auth fix: a token without an `email_verified` claim is refused (it was accepted before). | 7 | COMPLETED (automated) | `test_bridge_mode.py`. |
+| Bridge-only mode: by default only `GET /health` and `POST /ai/chat` are served. About 30 legacy routes (`/auth/*`, `/modules`, `/rewards`, `/admin/*`, …) are served only with `LEARNLITE_LEGACY_ROUTES=true`. No route code was deleted. | 7 | COMPLETED (automated) | `test_bridge_mode.py` (4 tests, including the OpenAPI path list). |
+| 1 MB request-body limit on every route, HTTP 413. A declared Content-Length is checked before reading; chunked bodies are counted while streaming, and reading stops at the first chunk over the limit. Applies before authentication. | 7 | COMPLETED (automated) | `test_request_limits.py` (8 limit tests). |
+| Standard API errors: every bridge error is `{"detail": "<text>"}`. Malformed JSON and validation errors give one safe sentence and never echo the input. | 7 | COMPLETED (automated) | `test_request_limits.py` (3 error-format tests). |
+| Tutor network errors (app): TLS, DNS, refused, unreachable, connect timeout, receive timeout, unexpected HTTP (including 429), and invalid JSON become learner-friendly `TutorFailure`s with a `kind`. No token, exception text, OS code, or address is shown. Debug builds log the error type only. The 100 s timeout, request format, and Try again are unchanged. | 5, 7 | COMPLETED (automated) | `tutor_gateway_errors_test.dart` (20 tests; refused, DNS, and TLS use real sockets on the PC). |
+| First-time-user fixes: system Back on Create Account returns to login (`PopScope`; the screen replaces login, so Back used to close the app); the login heading is "Log in to your account" instead of "Welcome back"; "Try the lessons without an account" replaces "Continue with downloaded lessons" (the lessons are bundled); the footer is accurate; "Step 1 of 1" is removed; the username hint says it is shown on the profile and login uses email; the learning preference defaults to **Both**; Terms and Conditions can be opened ("Read"). | 8 | COMPLETED (automated) | `widget_test.dart`: Back test via `handlePopRoute`, terms dialog test, updated login and registration tests. The Terms dialog states only facts verified in code and says the full terms are not published yet (owner content, OWNER_ACTIONS.md §8). |
+| Bridge rate limiting: 12 Tutor questions per minute per learner, 60 requests per minute per device IP (checked before the token), at most 2 concurrent Ollama replies with 8 waiting. Over a limit gives 429 with `Retry-After`; a full queue gives 503 "busy". All limits are environment-configurable (0 = off). `/health` is not limited. | 7 | COMPLETED (automated) | `test_rate_limits.py` (8 tests, including concurrent requests through the ASGI app). |
+| Character editor ANR, root cause. Trace `/data/anr/trace_28` (2026-11-21 02:26): the raster thread was blocked in the emulator GPU pipe (`qemu_pipe_write`, state D) and the main thread was runnable in engine code. App side: `SubanenAvatar` (many vector paths) had no `RepaintBoundary`, so every swatch, chip, or card animation repainted all three avatars each frame. Fix: the avatar now has its own layer and repaints only when the design changes (`shouldRepaint`). | 8 | FIX APPLIED (automated); device recheck open | `subanen_avatar.dart`. The host (2.5 GB emulator RAM, heavy swap, emulated GPU) remains a contributing factor. Recheck on the phone (checklist §7). |
+| Launch screen: the white launch window and Android 12+ splash now use the app's dark `#111111`. | 8 | COMPLETED (build) | `android/app/src/main/res` (`values/colors.xml`, `values-v31/styles.xml`, launch drawables, `NormalTheme`). The launcher icon (orange "L" bubble) still differs from the in-app red diamond mark; changing it is an owner decision (OWNER_ACTIONS.md §9). |
+| Retired the "Offline Study Guide" and made "Continue learning" resume where the learner stopped (2026-11-22). The guide's 3 lessons quizzed the app's own tools (SQLite, Firebase), not Subanen, and it always won "Continue learning" because that picked the lowest module ID. It is no longer installed; on devices that have it, it is unpublished, and its completions and quiz results are kept. "Continue learning" now opens the unfinished module the learner worked in most recently (`learning_progress.updated_at`), resuming its unfinished lesson and quiz. No schema change. | 4, 8 | COMPLETED (automated) | `continue_learning_test.dart` (7 tests). Flutter 164/164. Not yet seen on a device. |
+| Shorter lessons, starter-list module, and lesson introductions (2026-11-22, generator v3). Topics with more than 8 words are split into evenly sized parts, for example "Common actions (part 1 of 4)"; the starter list (82 words, 8 topics) is a new module, "Starter Vocabulary". There are now **6 modules and 42 lessons** (was 5 and 19). Each lesson opens with "About this lesson": the topic and part, how many words it teaches, the English meanings listed, a short study tip, and the source and review status. The "You will learn" chips list the same meanings. Existing progress moves with its lesson (to part 1 when a topic was split). No words were invented; every lesson and quiz uses workbook or starter-list rows. No schema change. | 4, 8 | COMPLETED (automated) | `workbook_modules_test.dart` (10 tests: structure, 8-word limit, no word lost, even split, introduction, quiz sources, progress move). A narrow-screen overflow on the new heading was caught by the widget tests and fixed. Flutter 186/186. Not yet seen on a device. |
+| Audio inventory | 4 | COMPLETED (inventory) | [docs/AUDIO_RECORDING_INVENTORY.csv](docs/AUDIO_RECORDING_INVENTORY.csv), generated with the app's own loader: **251 entries need recordings** (169 vocabulary + 82 starter list; the 64 still-needed rows have no Subanen form yet). **0 recordings exist.** Each row gives the `source_key`, a suggested file name, and the workbook row. Missing audio is handled: there is no play button without audio, lesson cards say "No recorded audio in the workbook", and a failed play shows "Audio is not available right now." |
+
+### Verification (2026-11-21, automated)
+
+| Check | Result |
+|---|---|
+| `flutter analyze` | No issues |
+| `flutter test` | **157/157** (was 105 at the start of the session) |
+| Backend `python -m unittest discover -s tests` | **32/32**, including a live `qwen2.5:3b` reply |
+| Bridge security probes (signed test tokens: forged, expired, wrong issuer or audience, `alg=none`, unverified email; limits; rate limits; Ollama failures; log leakage) | **49/49** (ad-hoc script, not in the repo) |
+| `flutter build apk --release --split-per-abi` | See "Release build (latest)" below. The build has **no Tutor address** (owner decision: wait for a private Wi-Fi network), so its Tutor shows "not configured". |
+
+**Release build (latest, 2026-11-21):** `flutter build apk --release --split-per-abi`, with no Tutor address. Signed with the release key (`apksigner`: certificate SHA-256 `9b32465d…0e2cc4dc`). Files are in `mobile/build/app/outputs/flutter-apk/`:
+
+| File | Size | SHA-256 prefix |
+|---|---|---|
+| `app-arm64-v8a-release.apk` (most phones, including the TECNO) | 21.0 MB | `7964c2df39ab` |
+| `app-armeabi-v7a-release.apk` (older 32-bit phones) | 18.7 MB | `7dc7509ea24a` |
+| `app-x86_64-release.apk` (emulators) | 22.4 MB | `7e64ac1c6bdc` |
+
+The first attempt failed because the new launch colour had replaced `values/colors.xml`, which removed `ic_launcher_background`. That file was restored from git, with the one new colour added, before the successful build. These APKs have not been installed on any device.
+
+**Tutor network (2026-11-21):** the PC's Wi-Fi is `10.0.10.5` on "GALVEZ PESOWIFI", which Windows classifies as **Public**. A public hotspot usually blocks phone-to-PC traffic, a Private-profile firewall rule would not apply there, and plain HTTP would expose sign-in tokens. The owner chose to wait for a private network (OWNER_ACTIONS.md §5).
+
+The APKs in `release/` were built from commit `f131e9d` and **do not include this session's work**. Rebuild them before the phone pass.
+
+### Outstanding
+
+| Item | Phase | Status |
+|---|---|---|
+| Physical-device verification (the full checklist) | 8 | NOT STARTED: [docs/PHASE8_DEVICE_CHECKLIST.md](docs/PHASE8_DEVICE_CHECKLIST.md). No phone was connected to the PC on 2026-11-21. |
+| AI Tutor on a physical phone over Wi-Fi | 5, 8 | BLOCKED: needs a private Wi-Fi network, the firewall rule, and an APK built with the confirmed IP (owner, §5) |
+| First-time-user walkthrough issues | 8 | FIXED (automated) except two owner items: approved Terms and Conditions text (§8) and the launcher-icon decision (§9) |
+| Character editor responsiveness on a real phone | 8 | OPEN: repaint fix applied; recheck on the device |
+| Audio recordings | 4 | OWNER ACTION (§6); inventory ready |
+| Firebase API key restriction | 7 | OWNER ACTION (§3) |
+| Permanent Android application ID | 9 | DONE (2026-11-28, `com.innobytes.learnlite`); phone sign-in check and Play app-signing fingerprints open (§2) |
+| Revoked-token checking on the bridge (optional; needs a service-account file) | 7 | OWNER ACTION (§7); **not active** today |
+| Bridge rate limiting | 7 | DONE (automated), see above |
 
 ---
 
@@ -171,3 +248,48 @@ Status: **PARTIALLY COMPLETED.** Done early as the demo sprint and redesign (com
 **Phase 2 evidence collected early:** after reinstalling the APK, the emulator reopened already signed in to an existing Firebase account. This shows the session persists, but it does not replace the planned Phase 2 checks.
 
 **Not covered by Phase 0:** no app behavior was changed, so no device testing applies.
+
+---
+
+## Phase 10: Phone install and real-device baseline
+
+Status: **BLOCKED (owner).** Waiting for the phone to be connected by USB with USB debugging on (2026-11-28: `adb devices` empty).
+
+## Phase 11: Admin content tools
+
+Status: **COMPLETED** (2026-11-28). Analyze clean; 295 tests pass (229 student, 66 admin).
+
+| Task | Status | Evidence |
+|---|---|---|
+| 11.1 Audio and picture upload for lessons and dictionary entries | COMPLETED | `MediaField` (`lib/admin/screens/media_field.dart`) uploads through `POST /admin/resources` and saves the URL as `audio_url` / `image_url`. Browser file dialog via `lib/admin/platform/file_chooser*.dart` (web only, conditional import; the APK is unchanged). Type and 25 MB checks before upload. Tests: upload linked to module and lesson, remove, wrong type refused, new entry with recording, role without `resources.upload` sees no buttons. The server side (upload, linking, phone sync) was already covered by `test_content_sync.py`. |
+| 11.2 Dictionary review queue | COMPLETED | "Review N pending" on the Dictionary page (`review_queue.dart`): one word at a time, source entered once per batch, Verify / Skip / Edit / Stop, summary at the end. Sends the source and the verification as two requests, because the server resets verification when text changes. Tests: source then verify, no verify without a source, skip, hidden for roles without `dictionary.verify`. |
+| 11.3 Lesson preview | COMPLETED | "Preview" on every module (`lesson_preview.dart`), for every role that can see modules: text, picture, recording note, quiz with the correct answer marked. Test included. |
+
+## Phase 12: Learner progress reporting (D8)
+
+Status: **COMPLETED** (2026-11-28). Analyze clean; 302 app tests (233 student, 69 admin) and 82 backend tests pass.
+
+| Task | Status | Evidence |
+|---|---|---|
+| 12.1 Server storage and routes | COMPLETED | `learner_reports` table (one row per learner, replaced by each report). `POST /content/progress` (bridge route: works without legacy routes; UID from the token only; strict schema, lists capped). `GET /admin/learners`, `/admin/learners/{uid}`, `/admin/reports/class` need the new `learners.view` permission (ADMIN, ANALYST, Super Admin). Servers seeded earlier receive the permission once; a Super Admin's later removal sticks. `tests/test_learner_reports.py` (8 tests). |
+| 12.2 Phone sends a summary | COMPLETED | `LearningDatabase.progressReport()` and `ServerContentSync` send it after each successful sync, best effort (never fails the sync). Signed-in, verified accounts only. A notice on Downloads > Classroom server tells learners what is shared. Tests in `server_content_sync_test.dart` (4), including that individual answers are not included. A report generated by the app was validated against the server model. |
+| 12.3 Admin Learners page | COMPLETED | `learners_page.dart`: class summary, module completion, most-missed words, searchable and sortable learner list, learner detail. Hidden for roles without `learners.view`. 3 admin tests. |
+
+Open: learners cannot yet delete their report from the server (privacy request). Planned with Phase 13's settings work.
+
+
+## Release audit (2026-11-28)
+
+Status: **PARTIALLY COMPLETED.** Code, tests and builds done; owner items open.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Firestore `(default)` database open to unauthenticated reads | FIXED, verified | Before: `GET .../documents/probe/x` without credentials returned 404 (read allowed). Deny-all `firestore.rules` deployed; same request now 403 PERMISSION_DENIED. The app never used Firestore (D2). |
+| Admin mode required legacy routes (server-side password sign-in `/auth/login`, `/auth/register`) | FIXED | `LEARNLITE_ADMIN_ROUTES`; live check on a test instance: `/auth/login` and `/auth/register` 404, `/admin/*` 401 without a token, forged token 401, CORS refuses other origins. |
+| `start_admin_server.ps1`: UID in the script, `CORS_ORIGINS=*` | FIXED | UID from parameter, environment or a local file; exact origins only. |
+| Shared sign-in with role routing | DONE (automated) | `GET /auth/role`; `RoleRouter`; 13 app tests (`test/admin/shared_login_test.dart`), 11 server tests (`test_shared_login.py`). Not yet run on a phone with a real admin account. |
+| Admin provisioning (two Admin accounts) | BLOCKED (owner) | `provision_admin.py` + 4 tests. Needs the two email addresses, owner verification, and a service-account file or a Super Admin in the console (OWNER_ACTIONS.md §12). |
+| Tests | PASSED | `verify.ps1`: analyze clean, 316 app tests pass; backend 97 tests pass (includes a live Ollama `qwen2.5:3b` reply). |
+| Release APKs (arm64-v8a, armeabi-v7a, x86_64) | BUILT, not installed | Signed with the upload key (SHA-1 `16:98:E5:…:71:70`), package `com.example.learnlite`, versionCode 2001. Copied to `release/2026-11-28/`. Built without a classroom address (offline build). |
+| Admin web release build | BUILT, served locally (HTTP 200) | Not signed in through a browser in this audit. Not deployed. |
+| Running server on port 8000 | OWNER ACTION | Old code with legacy routes; restart with the new script (OWNER_ACTIONS.md §11). |

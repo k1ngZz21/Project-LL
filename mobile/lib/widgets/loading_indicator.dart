@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import 'skeleton.dart';
 
 class LearnLiteLoadingIndicator extends StatelessWidget {
   const LearnLiteLoadingIndicator({this.label = 'Loading', super.key});
@@ -26,21 +27,17 @@ class LearnLiteLoadingIndicator extends StatelessWidget {
   }
 }
 
-/// A calm placeholder card shown while a section loads, sized like content
-/// so the layout does not jump when data arrives.
+/// A section placeholder, sized like the content so the layout does not
+/// jump when data arrives. It is a skeleton card (see `skeleton.dart`): it
+/// stays invisible for fast local reads and shimmers only for slower ones.
 class LoadingCard extends StatelessWidget {
-  const LoadingCard({this.height = 120, super.key});
+  const LoadingCard({this.height = 120, this.leading = false, super.key});
 
   final double height;
+  final bool leading;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: height,
-    decoration: BoxDecoration(
-      color: AppColors.white,
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: AppColors.borderSoft),
-    ),
-    child: const LearnLiteLoadingIndicator(),
+  Widget build(BuildContext context) => Skeleton(
+    child: SkeletonCard(height: height, leading: leading),
   );
 }

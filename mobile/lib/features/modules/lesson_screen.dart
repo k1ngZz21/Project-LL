@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../core/display_format.dart';
 import '../../core/workbook_modules.dart';
+import '../../widgets/async_states.dart';
+import '../../widgets/skeleton.dart';
 import '../../widgets/answer_option_tile.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
@@ -86,15 +88,11 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
     if (gateway is! DictionaryGateway) return const [];
     try {
       final catalog = await (gateway as DictionaryGateway).localVocabulary();
-      return catalog.vocabulary
-          .where(
-            (entry) => isWorkbookLessonEntry(
-              entry,
-              moduleTitle: _module.title,
-              lessonTitle: _lesson.title,
-            ),
-          )
-          .toList();
+      return workbookLessonEntries(
+        [...catalog.vocabulary, ...catalog.starterList],
+        moduleTitle: _module.title,
+        lessonTitle: _lesson.title,
+      );
     } on Exception {
       return const [];
     }
@@ -297,6 +295,9 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         bottom: weaveAppBarBottom,
       ),
       body: ListView(
+        // A new scroll position per view, so the quiz opens at question 1
+        // and results open at the score, not at the lesson's scroll offset.
+        key: ValueKey('lesson-scroll-$_view'),
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
         children: [
           AnimatedSwitcher(
@@ -391,7 +392,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 children: [
                   const IconBadge(icon: Icons.notes_rounded, size: 34),
                   const SizedBox(width: 10),
-                  Text('Lesson', style: textTheme.titleMedium),
+                  Expanded(
+                    child: Text(
+                      'About this lesson',
+                      style: textTheme.titleMedium,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -489,7 +495,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         ],
         if (_lesson.keywords.isNotEmpty) ...[
           const SizedBox(height: 22),
-          const SectionHeader(title: 'Keywords'),
+          const SectionHeader(title: 'You will learn'),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -537,7 +543,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                       ),
                     ),
                     StatusPill(
-                      label: '${_lesson.quiz.length} '
+                      label:
+                          '${_lesson.quiz.length} '
                           '${_lesson.quiz.length == 1 ? 'question' : 'questions'}',
                       tone: IconBadgeTone.gold,
                     ),
@@ -594,13 +601,32 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         } else if (isApiResource && snapshot.hasError) {
           image = const Center(child: Icon(Icons.image_not_supported_outlined));
         } else if (isApiResource) {
-          image = const Center(
-            child: CircularProgressIndicator(color: AppColors.primary),
+          // Read from the device: a skeleton (invisible if it is quick).
+          image = const Skeleton(
+            label: 'Loading picture',
+            child: SkeletonBlock(height: double.infinity, radius: 0),
           );
         } else {
           image = Image.network(
             imageUrl,
             fit: BoxFit.cover,
+            // A real download: show measured progress when the server sends
+            // a size, otherwise an indeterminate bar.
+            loadingBuilder: (context, child, progress) {
+              if (progress == null) return child;
+              final total = progress.expectedTotalBytes;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: TaskProgress(
+                    label: 'Downloading picture',
+                    value: total == null || total <= 0
+                        ? null
+                        : progress.cumulativeBytesLoaded / total,
+                  ),
+                ),
+              );
+            },
             errorBuilder: (_, _, _) =>
                 const Center(child: Icon(Icons.image_not_supported_outlined)),
           );
@@ -698,11 +724,9 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
       future: _quizHistory,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: Padding(
-              padding: EdgeInsets.all(12),
-              child: CircularProgressIndicator(color: AppColors.primary),
-            ),
+          return const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: SkeletonList(count: 2, itemHeight: 64),
           );
         }
         if (snapshot.hasError) {
@@ -769,9 +793,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           children: [
             const IconBadge(icon: Icons.quiz_rounded, size: 42),
             const SizedBox(width: 12),
-            Expanded(
-              child: Text(_lesson.title, style: textTheme.titleMedium),
-            ),
+            Expanded(child: Text(_lesson.title, style: textTheme.titleMedium)),
           ],
         ),
         const SizedBox(height: 14),
@@ -833,9 +855,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           const SizedBox(height: 8),
           Text(
             question.question,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontSize: 17,
-            ),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontSize: 17),
           ),
           const SizedBox(height: 14),
           for (
@@ -907,9 +928,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                           ? 'correct answers'
                           : 'correct answers · '
                                 '${(100 * result.correctAnswers / result.totalQuestions).round()}%',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: AppColors.inkSoft,
-                      ),
+                      style: Theme.of(context).textTheme.labelLarge
+                          ?.copyWith(color: AppColors.inkSoft),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -1281,15 +1301,13 @@ class _ResultCount extends StatelessWidget {
         children: [
           Text(
             '$count',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(color: color),
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(color: color),
           ),
           Text(
             label,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: AppColors.inkSoft,
-            ),
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: AppColors.inkSoft),
           ),
         ],
       ),

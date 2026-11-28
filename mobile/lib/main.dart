@@ -1,27 +1,15 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-import 'app/app_theme.dart';
-import 'features/auth/auth_gate.dart';
-import 'features/auth/auth_gateway.dart';
+import 'entry/native_entry.dart'
+    if (dart.library.js_interop) 'entry/web_entry.dart';
 
+/// One LearnLite app, two interfaces on one Firebase Authentication:
+/// - Android (and other native builds): the student interface
+///   (`app/learnlite_app.dart`).
+/// - Web: the admin interface (`admin/admin_app.dart`). Who is an
+///   administrator is decided by the LearnLite server (FIREBASE_ADMIN_UIDS
+///   and its admin registry), never by this app.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final authGateway = await FirebaseAuthGateway.initialize();
-  runApp(LearnLiteApp(authGateway: authGateway));
-}
-
-class LearnLiteApp extends StatelessWidget {
-  const LearnLiteApp({required this.authGateway, super.key});
-
-  final AuthGateway authGateway;
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'LearnLite',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      home: AuthGate(gateway: authGateway),
-    );
-  }
+  runApp(await buildEntryApp());
 }

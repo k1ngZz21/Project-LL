@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -274,7 +275,8 @@ class LearningDatabase {
   }
 
   static const vocabularySeedFingerprintKey = 'vocabulary_seed_fingerprint_v1';
-  static const workbookModulesFingerprintKey = 'workbook_modules_fingerprint_v1';
+  static const workbookModulesFingerprintKey =
+      'workbook_modules_fingerprint_v1';
 
   /// Imports the bundled vocabulary only when its fingerprint differs from
   /// the one stored at the last import. Returns whether an import ran.
@@ -396,7 +398,9 @@ class LearningDatabase {
       final kind = sourceKey.split(':').first;
       // Admin-created entries have no workbook row (F11); they are listed
       // with the workbook vocabulary using row 0 ("not from a workbook row").
-      final sourceRow = row['source_row'] ?? (kind == 'admin' ? 0 : null);
+      // Entries synced from the LearnLite server are treated the same way.
+      final sourceRow =
+          row['source_row'] ?? (kind == 'admin' || kind == 'server' ? 0 : null);
       if (sourceRow is! int) continue;
       final entryProgress = progressById[row['id']];
       final entry = LocalVocabularyEntry(
@@ -419,6 +423,7 @@ class LearningDatabase {
       switch (kind) {
         case 'vocabulary':
         case 'admin':
+        case 'server':
           vocabulary.add(entry);
         case 'still-needed':
           stillNeeded.add(entry);
@@ -801,7 +806,7 @@ class LearningDatabase {
         ? const <Map<String, Object?>>[]
         : await db.query(
             'learning_progress',
-            columns: ['last_lesson_index'],
+            columns: ['last_lesson_index', 'updated_at'],
             where: 'uid = ? AND module_id = ?',
             whereArgs: [uid, moduleId],
             limit: 1,
@@ -852,6 +857,11 @@ class LearningDatabase {
       'last_lesson_index': progress.isEmpty
           ? null
           : progress.single['last_lesson_index'],
+      // Rows created for a new learner have no lesson yet: no activity.
+      'last_activity_at':
+          progress.isEmpty || progress.single['last_lesson_index'] == null
+          ? null
+          : progress.single['updated_at'],
       'lessons': lessons,
     };
   }
@@ -908,6 +918,33 @@ class LearningDatabase {
     });
   }
 
+  /// Hides a bundled module that is no longer offered, if this device
+  /// installed it. Nothing is deleted: its lessons, completions and quiz
+  /// results stay in the database. Returns `true` when a module was hidden.
+  Future<bool> retireBundledModule(String key) async {
+    final db = await database;
+    final markers = await db.query(
+      'app_metadata',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: ['bundled_module:${key.trim()}'],
+      limit: 1,
+    );
+    if (markers.isEmpty) return false;
+    final moduleId = int.tryParse(markers.single['value']! as String);
+    if (moduleId == null) return false;
+    final updated = await db.update(
+      'learning_modules',
+      {
+        'is_published': 0,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'id = ? AND is_published = 1',
+      whereArgs: [moduleId],
+    );
+    return updated > 0;
+  }
+
   /// Installs the language modules generated from the bundled workbook, and
   /// regenerates them only when the workbook (or the generator) changes.
   ///
@@ -931,9 +968,75 @@ class LearningDatabase {
     if (stored.isNotEmpty && stored.single['value'] == fingerprint) {
       return false;
     }
-    final seeds = buildWorkbookModules((await repository.load()).vocabulary);
+    final catalog = await repository.load();
+    final seeds = buildWorkbookModules([
+      ...catalog.vocabulary,
+      ...catalog.starterList,
+    ]);
     await seedWorkbookModules(seeds, fingerprint: fingerprint);
     return true;
+  }
+
+  /// After a module's lessons are regenerated, moves each learner's progress
+  /// (completions, quiz results, resume position) from an old lesson to the
+  /// new lesson with the same title, or to part 1 when that topic was split
+  /// into parts ("Topic" → "Topic (part 1 of 3)"). Lessons that keep their
+  /// position are untouched. Nothing is deleted.
+  Future<void> _moveLessonProgress(
+    DatabaseExecutor txn,
+    int moduleId,
+    Map<int, String> oldTitles,
+    List<Map<String, dynamic>> newLessons,
+  ) async {
+    if (oldTitles.isEmpty) return;
+    final newIndexByTitle = {
+      for (final lesson in newLessons)
+        lesson['title'] as String: lesson['index'] as int,
+    };
+    final moves = <int, int>{};
+    oldTitles.forEach((oldIndex, title) {
+      var target = newIndexByTitle[title];
+      if (target == null) {
+        for (final entry in newIndexByTitle.entries) {
+          if (entry.key.startsWith('$title (part 1 of ')) {
+            target = entry.value;
+            break;
+          }
+        }
+      }
+      if (target != null && target != oldIndex) moves[oldIndex] = target;
+    });
+    if (moves.isEmpty) return;
+
+    // Two steps through a parking range, so lessons that swap positions
+    // never collide on lesson_completions' primary key.
+    const parked = 1000000;
+    for (final move in moves.entries) {
+      for (final table in const ['lesson_completions', 'quiz_results']) {
+        await txn.rawUpdate(
+          'UPDATE $table SET lesson_index = ? '
+          'WHERE module_id = ? AND lesson_index = ?',
+          [parked + move.value, moduleId, move.key],
+        );
+      }
+      await txn.rawUpdate(
+        'UPDATE learning_progress SET last_lesson_index = ? '
+        'WHERE module_id = ? AND last_lesson_index = ?',
+        [parked + move.value, moduleId, move.key],
+      );
+    }
+    for (final table in const ['lesson_completions', 'quiz_results']) {
+      await txn.rawUpdate(
+        'UPDATE OR IGNORE $table SET lesson_index = lesson_index - ? '
+        'WHERE module_id = ? AND lesson_index >= ?',
+        [parked, moduleId, parked],
+      );
+    }
+    await txn.rawUpdate(
+      'UPDATE learning_progress SET last_lesson_index = last_lesson_index - ? '
+      'WHERE module_id = ? AND last_lesson_index >= ?',
+      [parked, moduleId, parked],
+    );
   }
 
   /// Writes [seeds]: new modules are inserted, previously installed ones are
@@ -956,12 +1059,31 @@ class LearningDatabase {
         final existingId = markers.isEmpty
             ? null
             : int.tryParse(markers.single['value']! as String);
+        // Lesson titles before the rewrite, so progress can follow a lesson
+        // whose position changes (for example a topic split into parts).
+        final oldTitles = existingId == null
+            ? const <int, String>{}
+            : {
+                for (final row in await txn.query(
+                  'lessons',
+                  columns: ['lesson_index', 'title'],
+                  where: 'module_id = ?',
+                  whereArgs: [existingId],
+                ))
+                  row['lesson_index']! as int: row['title']! as String,
+              };
         final moduleId = await _writeModule(
           txn,
           seed.module,
           moduleId: existingId,
           // Re-creates the module (same ID) if it was deleted by an admin.
           importIfMissing: existingId != null,
+        );
+        await _moveLessonProgress(
+          txn,
+          moduleId,
+          oldTitles,
+          (seed.module['lessons'] as List).cast<Map<String, dynamic>>(),
         );
         if (existingId == null) {
           await txn.insert('app_metadata', {
@@ -977,6 +1099,357 @@ class LearningDatabase {
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });
+  }
+
+  static const serverModuleKeyPrefix = 'server_module:';
+  static const serverVocabularyKeyPrefix = 'server:';
+  static const serverSyncTimeKey = 'server_content_last_sync_v1';
+
+  /// Stores content downloaded from the LearnLite server (`GET
+  /// /content/sync`) in one transaction: if any part is invalid, nothing
+  /// changes.
+  ///
+  /// Each server module keeps one local module ID (recorded as
+  /// `server_module:<server id>` in `app_metadata`), so lesson completions,
+  /// quiz results and resume positions survive updates. A module the server
+  /// no longer lists is unpublished on the device, not deleted, so learner
+  /// progress is kept and it returns if it is published again. Dictionary
+  /// entries are stored with `source_key` `server:<server id>`; entries the
+  /// server no longer lists are hidden.
+  ///
+  /// [media] holds the lesson and dictionary files, keyed by server
+  /// resource ID. Files with bytes are stored in `local_resources` as
+  /// `server-<id>`; files without bytes are already on the device. Server
+  /// URLs (`/resources/<id>`) are rewritten to `local://resource/server-<id>`
+  /// so lessons play offline. A URL whose file is not in [media] is dropped,
+  /// and stored server files no longer used are deleted.
+  Future<ServerSyncCounts> applyServerContent({
+    required List<Map<String, dynamic>> modules,
+    required List<Map<String, dynamic>> dictionary,
+    Map<String, ServerMedia> media = const {},
+    DateTime? syncedAt,
+  }) async {
+    String? localUrl(Object? url) {
+      if (url is! String || !url.startsWith('/resources/')) return null;
+      final id = url.substring('/resources/'.length);
+      return media.containsKey(id)
+          ? 'local://resource/$serverMediaPrefix$id'
+          : null;
+    }
+
+    Map<String, dynamic> withLocalMedia(Map<String, dynamic> module) {
+      final lessons = module['lessons'];
+      if (lessons is! List) return module;
+      return {
+        ...module,
+        'lessons': [
+          for (final lesson in lessons)
+            if (lesson is Map)
+              {
+                ...Map<String, dynamic>.from(lesson),
+                'audio_url': localUrl(lesson['audio_url']),
+                'image_url': localUrl(lesson['image_url']),
+              }
+            else
+              lesson,
+        ],
+      };
+    }
+
+    final db = await database;
+    return db.transaction((txn) async {
+      var downloaded = 0;
+      for (final item in media.entries) {
+        final bytes = item.value.bytes;
+        if (bytes == null) continue;
+        downloaded++;
+        await txn.insert('local_resources', {
+          'id': '$serverMediaPrefix${item.key}',
+          'name': 'Classroom server file',
+          'media_type': item.value.mediaType,
+          'size_bytes': bytes.length,
+          'bytes': bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      final keepMedia = [for (final id in media.keys) '$serverMediaPrefix$id'];
+      final removedMedia = await txn.rawDelete(
+        "DELETE FROM local_resources WHERE id LIKE '$serverMediaPrefix%'"
+        '${keepMedia.isEmpty ? '' : ' AND id NOT IN (${List.filled(keepMedia.length, '?').join(', ')})'}',
+        keepMedia,
+      );
+
+      final markers = await txn.query(
+        'app_metadata',
+        where: 'key LIKE ?',
+        whereArgs: ['$serverModuleKeyPrefix%'],
+      );
+      final localIdByServerId = <int, int>{};
+      for (final row in markers) {
+        final serverId = int.tryParse(
+          (row['key']! as String).substring(serverModuleKeyPrefix.length),
+        );
+        final localId = int.tryParse(row['value']! as String);
+        if (serverId != null && localId != null) {
+          localIdByServerId[serverId] = localId;
+        }
+      }
+
+      final seenModules = <int>{};
+      for (final module in modules) {
+        final serverId = module['id'];
+        if (serverId is! int) {
+          throw const FormatException('A server module has no ID.');
+        }
+        seenModules.add(serverId);
+        final existingId = localIdByServerId[serverId];
+        final localId = await _writeModule(
+          txn,
+          {...withLocalMedia(module), 'is_published': true},
+          moduleId: existingId,
+          // Re-creates the module (same ID) if it was deleted on the device.
+          importIfMissing: existingId != null,
+        );
+        await txn.update(
+          'learning_modules',
+          {'is_published': 1},
+          where: 'id = ?',
+          whereArgs: [localId],
+        );
+        if (existingId == null) {
+          await txn.insert('app_metadata', {
+            'key': '$serverModuleKeyPrefix$serverId',
+            'value': '$localId',
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      }
+      var unpublished = 0;
+      for (final entry in localIdByServerId.entries) {
+        if (seenModules.contains(entry.key)) continue;
+        unpublished += await txn.update(
+          'learning_modules',
+          {
+            'is_published': 0,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          where: 'id = ? AND is_published = 1',
+          whereArgs: [entry.value],
+        );
+      }
+
+      final seenKeys = <String>[];
+      for (final entry in dictionary) {
+        final serverId = entry['id'];
+        final word = entry['subanen_word'];
+        final english = entry['english_translation'];
+        if (serverId is! int || word is! String || english is! String) {
+          throw const FormatException(
+            'A server dictionary entry is incomplete.',
+          );
+        }
+        final key = '$serverVocabularyKeyPrefix$serverId';
+        seenKeys.add(key);
+        final verified = entry['is_verified'] == true;
+        String text(String field) => (entry[field] as String?)?.trim() ?? '';
+        final notes = [
+          text('definition'),
+          if (text('example_sentence').isNotEmpty)
+            'Example: ${text('example_sentence')}',
+        ].where((part) => part.isNotEmpty).join('\n');
+        final row = <String, Object?>{
+          'source_file': 'LearnLite server',
+          'english': english.trim(),
+          'bisaya': text('bisaya_translation'),
+          'subanen': word.trim(),
+          'module': text('module'),
+          'topic': text('topic'),
+          'source': text('source'),
+          'review_status': verified ? 'Verified' : 'Pending review',
+          'notes': notes,
+          'pronunciation': text('pronunciation').isEmpty
+              ? null
+              : text('pronunciation'),
+          'audio_url': localUrl(entry['audio_url']),
+          'is_verified': verified ? 1 : 0,
+          'is_active': 1,
+        };
+        final updated = await txn.update(
+          'vocabulary',
+          row,
+          where: 'source_key = ?',
+          whereArgs: [key],
+        );
+        if (updated == 0) {
+          await txn.insert('vocabulary', {...row, 'source_key': key});
+        }
+      }
+      final hidden = await txn.rawUpdate(
+        'UPDATE vocabulary SET is_active = 0 '
+        "WHERE source_key LIKE '$serverVocabularyKeyPrefix%' AND is_active = 1"
+        '${seenKeys.isEmpty ? '' : ' AND source_key NOT IN (${List.filled(seenKeys.length, '?').join(', ')})'}',
+        seenKeys,
+      );
+
+      await txn.insert('app_metadata', {
+        'key': serverSyncTimeKey,
+        'value': (syncedAt ?? DateTime.now()).toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return ServerSyncCounts(
+        modules: modules.length,
+        entries: dictionary.length,
+        unpublishedModules: unpublished,
+        hiddenEntries: hidden,
+        mediaDownloaded: downloaded,
+        mediaRemoved: removedMedia,
+      );
+    });
+  }
+
+  static const serverMediaPrefix = 'server-';
+
+  /// Sizes of server media already stored, keyed by server resource ID.
+  Future<Map<String, int>> serverMediaSizes() async {
+    final rows = await (await database).query(
+      'local_resources',
+      columns: ['id', 'size_bytes'],
+      where: 'id LIKE ?',
+      whereArgs: ['$serverMediaPrefix%'],
+    );
+    return {
+      for (final row in rows)
+        (row['id']! as String).substring(serverMediaPrefix.length):
+            row['size_bytes']! as int,
+    };
+  }
+
+  /// The progress summary a signed-in learner's phone sends to the classroom
+  /// server (decision D8): totals per published module, quiz averages and the
+  /// most-missed vocabulary words. No quiz answers, searches or Tutor text.
+  /// The shape matches `ProgressReport` in the backend. [streakDays] comes
+  /// from the caller, which already computes it for the dashboard.
+  Future<Map<String, Object?>> progressReport(
+    String uid, {
+    required int streakDays,
+  }) async {
+    final db = await database;
+    final learner = (await db.query(
+      'learners',
+      where: 'uid = ?',
+      whereArgs: [uid],
+    )).firstOrNull;
+
+    int count(List<Map<String, Object?>> rows) => (rows.first['n'] as int?) ?? 0;
+    final lessonsCompleted = count(await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
+      [uid],
+    ));
+    final quizAttempts = count(await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
+      [uid],
+    ));
+    // Average of each lesson's best score: what the learner can do now.
+    final average = (await db.rawQuery(
+      'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
+      'WHERE uid = ? GROUP BY module_id, lesson_index)',
+      [uid],
+    )).first['avg'] as num?;
+
+    final serverIdByLocal = <int, int>{};
+    for (final row in await db.query(
+      'app_metadata',
+      where: 'key LIKE ?',
+      whereArgs: ['$serverModuleKeyPrefix%'],
+    )) {
+      final serverId = int.tryParse(
+        (row['key']! as String).substring(serverModuleKeyPrefix.length),
+      );
+      final localId = int.tryParse(row['value']! as String);
+      if (serverId != null && localId != null) serverIdByLocal[localId] = serverId;
+    }
+    final modules = await db.rawQuery(
+      'SELECT m.id, m.title, '
+      '(SELECT COUNT(*) FROM lessons l WHERE l.module_id = m.id) AS total, '
+      '(SELECT COUNT(*) FROM lesson_completions c WHERE c.module_id = m.id AND c.uid = ?) AS done, '
+      '(SELECT MAX(score) FROM quiz_results q WHERE q.module_id = m.id AND q.uid = ?) AS best '
+      'FROM learning_modules m WHERE m.is_published = 1 ORDER BY m.id',
+      [uid, uid],
+    );
+
+    final vocabularyQuizzes = await db.query(
+      'learning_history',
+      columns: ['event_data_json'],
+      where: 'uid = ? AND event_type = ?',
+      whereArgs: [uid, 'vocabulary_quiz_completed'],
+    );
+    final misses = <(String, String), int>{};
+    for (final row in vocabularyQuizzes) {
+      Object? data;
+      try {
+        data = jsonDecode(row['event_data_json']! as String);
+      } on FormatException {
+        continue;
+      }
+      final responses = data is Map ? data['responses'] : null;
+      if (responses is! List) continue;
+      for (final r in responses) {
+        if (r is! Map) continue;
+        final word = r['english'], selected = r['selected_answer'], correct = r['correct_answer'];
+        if (word is! String || word.trim().isEmpty || correct is! String) continue;
+        if (selected == correct) continue;
+        final key = (_clip(word, 120), _clip(correct, 120));
+        misses[key] = (misses[key] ?? 0) + 1;
+      }
+    }
+    final topMissed = misses.entries.toList()
+      ..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.$1.compareTo(b.key.$1));
+
+    final lastActive = (await db.rawQuery(
+      'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
+      [uid],
+    )).first['at'] as String? ?? learner?['last_login'] as String?;
+
+    return {
+      'display_name': _clip((learner?['full_name'] as String?) ?? '', 120),
+      'username': _clip((learner?['username'] as String?) ?? '', 60),
+      'xp': (learner?['xp'] as int?) ?? 0,
+      'streak_days': streakDays,
+      'lessons_completed': lessonsCompleted,
+      'quiz_attempts': quizAttempts,
+      'quiz_average_percent': average?.round(),
+      'vocabulary_quizzes': vocabularyQuizzes.length,
+      'last_active_at': lastActive,
+      'modules': [
+        for (final m in modules.where((m) => (m['title']! as String).trim().isNotEmpty).take(200))
+          {
+            'title': _clip(m['title']! as String, 160),
+            'server_module_id': serverIdByLocal[m['id']! as int],
+            'lessons_total': ((m['total'] as int?) ?? 0).clamp(0, 500),
+            'lessons_completed': ((m['done'] as int?) ?? 0).clamp(0, 500),
+            'best_quiz_percent': m['best'] as int?,
+          },
+      ],
+      'missed_words': [
+        for (final e in topMissed.take(10))
+          {'word': e.key.$1, 'answer': e.key.$2, 'misses': e.value},
+      ],
+    };
+  }
+
+  static String _clip(String value, int max) =>
+      value.length <= max ? value : value.substring(0, max);
+
+  /// When content was last downloaded from the server, or null if never.
+  Future<DateTime?> lastServerSync() async {
+    final rows = await (await database).query(
+      'app_metadata',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [serverSyncTimeKey],
+      limit: 1,
+    );
+    return rows.isEmpty
+        ? null
+        : DateTime.tryParse(rows.single['value']! as String)?.toLocal();
   }
 
   Future<int> _writeModule(
@@ -1710,8 +2183,11 @@ class LearningDatabase {
   }
 
   Future<int> storedBytes() async {
+    // Downloaded packs plus lesson media synced from the classroom server.
     final rows = await (await database).rawQuery(
-      'SELECT COALESCE(SUM(size_bytes), 0) AS size FROM content_packs',
+      'SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM content_packs) + '
+      "(SELECT COALESCE(SUM(size_bytes), 0) FROM local_resources WHERE id LIKE '$serverMediaPrefix%') "
+      'AS size',
     );
     return rows.single['size']! as int;
   }
@@ -1724,4 +2200,35 @@ class LearningDatabase {
     }
     return decoded;
   }
+}
+
+/// What one server sync stored on the device.
+class ServerSyncCounts {
+  const ServerSyncCounts({
+    required this.modules,
+    required this.entries,
+    required this.unpublishedModules,
+    required this.hiddenEntries,
+    this.mediaDownloaded = 0,
+    this.mediaRemoved = 0,
+  });
+
+  final int modules;
+  final int entries;
+  final int unpublishedModules;
+  final int hiddenEntries;
+
+  /// Audio and image files downloaded in this sync.
+  final int mediaDownloaded;
+
+  /// Stored server files deleted because no content uses them any more.
+  final int mediaRemoved;
+}
+
+/// One lesson or dictionary file from the server. [bytes] is null when the
+/// same file is already stored on the device.
+class ServerMedia {
+  const ServerMedia({required this.mediaType, this.bytes});
+  final String mediaType;
+  final List<int>? bytes;
 }

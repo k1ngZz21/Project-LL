@@ -327,52 +327,50 @@ class _BadgeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LearnLiteCard(
-          onTap: onTap,
-          padding: const EdgeInsets.all(14),
-          elevated: true,
-          backgroundColor: AppColors.white,
-          borderColor: badge.earned
-              ? AppColors.gold.withValues(alpha: 0.55)
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              _BadgeMedal(earned: badge.earned),
-              const SizedBox(height: 10),
-              Text(
-                badge.title,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 5),
-              Text(
-                badge.description,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: AppColors.gray),
-              ),
-              const SizedBox(height: 10),
-              if (!badge.earned) ...[
-                LearnLiteProgressIndicator(
-                  progress: badge.target == 0
-                      ? 0
-                      : (badge.progress / badge.target).clamp(0.0, 1.0),
-                  minHeight: 6,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Locked · ${badge.progress} of ${badge.target}',
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: AppColors.gray),
-                ),
-              ] else
-                const StatusPill(
-                  label: 'Earned',
-                  icon: Icons.check_rounded,
-                  tone: IconBadgeTone.gold,
-                ),
-            ],
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
+      elevated: true,
+      backgroundColor: AppColors.white,
+      borderColor: badge.earned ? AppColors.gold.withValues(alpha: 0.55) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _BadgeMedal(earned: badge.earned),
+          const SizedBox(height: 10),
+          Text(
+            badge.title,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
+          const SizedBox(height: 5),
+          Text(
+            badge.description,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.gray),
+          ),
+          const SizedBox(height: 10),
+          if (!badge.earned) ...[
+            LearnLiteProgressIndicator(
+              progress: badge.target == 0
+                  ? 0
+                  : (badge.progress / badge.target).clamp(0.0, 1.0),
+              minHeight: 6,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Locked · ${badge.progress} of ${badge.target}',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: AppColors.gray),
+            ),
+          ] else
+            const StatusPill(
+              label: 'Earned',
+              icon: Icons.check_rounded,
+              tone: IconBadgeTone.gold,
+            ),
+        ],
+      ),
     );
   }
 }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_log.dart';
 import '../core/learning_snapshot.dart';
+import '../core/server_content_sync.dart';
 import '../core/vocabulary_context.dart';
 import '../features/auth/auth_gateway.dart';
 import '../features/auth/avatar_creation_screen.dart';
@@ -14,6 +16,7 @@ import '../features/modules/lesson_screen.dart';
 import '../features/modules/modules_screen.dart';
 import '../features/profile/avatar_screen.dart';
 import '../features/rewards/rewards_screen.dart';
+import '../features/tutor/classroom_screen.dart';
 import '../features/tutor/tutor_gateway.dart';
 import '../features/tutor/tutor_screen.dart';
 import '../features/content/vocabulary_practice_screen.dart';
@@ -56,6 +59,41 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     _destination = widget.isGuest ? AppDestination.learn : AppDestination.home;
     _profile = widget.profile;
+    // Guests start from an empty placeholder; load their saved progress.
+    if (widget.isGuest) _refreshProfileQuietly();
+    if (!widget.isGuest) _syncServerContentQuietly();
+  }
+
+  /// Bumped after a server sync changed content, so the open tab reloads.
+  int _contentVersion = 0;
+
+  /// Downloads new lessons and dictionary entries from the classroom server
+  /// in the background (at most every 30 minutes). Offline or unconfigured
+  /// devices are left as they are, without an error.
+  Future<void> _syncServerContentQuietly() async {
+    final gateway = widget.authGateway;
+    if (gateway is! ContentSyncProvider) return;
+    final result = await (gateway as ContentSyncProvider).contentSync
+        .syncIfDue();
+    if (result == null || !mounted) return;
+    final c = result.counts;
+    if (c.modules + c.entries + c.unpublishedModules + c.hiddenEntries == 0) {
+      return;
+    }
+    setState(() => _contentVersion++);
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(result.summary)));
+  }
+
+  /// Reloads XP, level, streak and lessons from the device database without
+  /// interrupting the learner if it fails (the last values stay on screen).
+  Future<void> _refreshProfileQuietly() async {
+    try {
+      final updated = await widget.authGateway.fetchProfile();
+      if (mounted) setState(() => _profile = updated);
+    } on Object catch (error) {
+      appLog('LearnLite: profile refresh skipped: $error');
+    }
   }
 
   @override
@@ -66,6 +104,13 @@ class _AppShellState extends State<AppShell> {
 
   void _selectDestination(AppDestination destination) {
     setState(() => _destination = destination);
+    // Lessons and quizzes taken from any tab change XP and streaks, so the
+    // tabs that show them read the latest saved values.
+    if (destination == AppDestination.home ||
+        destination == AppDestination.progress ||
+        destination == AppDestination.profile) {
+      _refreshProfileQuietly();
+    }
   }
 
   /// The tab a learner starts on: Home, or Lessons for offline guests.
@@ -134,7 +179,7 @@ class _AppShellState extends State<AppShell> {
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
           child: KeyedSubtree(
-            key: ValueKey(_destination),
+            key: ValueKey((_destination, _contentVersion)),
             child: _buildDestination(context),
           ),
         ),
@@ -166,6 +211,7 @@ class _AppShellState extends State<AppShell> {
           username: _profile.username,
           nickname: _profile.nickname,
           avatarUrl: null,
+          avatarId: _profile.avatarId,
           userLevel: _profile.userLevel,
           xp: _profile.xp,
           streak: _profile.streak,
@@ -200,6 +246,7 @@ class _AppShellState extends State<AppShell> {
     username: _profile.username,
     nickname: _profile.nickname,
     avatarUrl: null,
+    avatarId: _profile.avatarId,
     userLevel: _profile.userLevel,
     xp: _profile.xp,
     streak: _profile.streak,
@@ -244,6 +291,7 @@ class _AppShellState extends State<AppShell> {
       profile: _profile,
       gateway: widget.authGateway,
       onEditNickname: _editAvatar,
+      onEditCharacter: () => _editAvatar(startEditing: true),
       onOpenRewards: _openRewards,
       onSignOut: widget.onSignOut,
     );
@@ -285,10 +333,7 @@ class _AppShellState extends State<AppShell> {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(
-            title: Text(title),
-            bottom: weaveAppBarBottom,
-          ),
+          appBar: AppBar(title: Text(title), bottom: weaveAppBarBottom),
           body: SafeArea(child: child),
         ),
       ),
@@ -339,8 +384,12 @@ class _AppShellState extends State<AppShell> {
           ),
         ),
       );
-      if (updatedModule != null && mounted && !widget.isGuest) {
-        await _reloadProfile();
+      if (updatedModule != null && mounted) {
+        if (widget.isGuest) {
+          await _refreshProfileQuietly();
+        } else {
+          await _reloadProfile();
+        }
       }
     } on AuthFailure catch (error) {
       if (mounted) {
@@ -399,21 +448,50 @@ class _AppShellState extends State<AppShell> {
                   ]);
                 }
               : null,
+          onOpenClassroom: gateway is DictionaryGateway
+              ? () => _openClassroom(tokenProvider)
+              : null,
         ),
       ),
     );
   }
 
-  Future<void> _editAvatar() async {
+  void _openClassroom(Future<String?> Function()? tokenProvider) {
+    final gateway = widget.authGateway;
+    if (gateway is! DictionaryGateway) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ClassroomScreen(
+          isGuest: widget.isGuest,
+          idTokenProvider: tokenProvider,
+          onSignIn: widget.onSignIn,
+          loadVocabulary: () async {
+            final catalog = await (gateway as DictionaryGateway)
+                .localVocabulary();
+            return [...catalog.vocabulary, ...catalog.starterList];
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editAvatar({bool startEditing = false}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => AvatarCreationScreen(
           profile: _profile,
           authGateway: widget.authGateway,
+          startEditing: startEditing,
           onSaved: (updated) {
             setState(() => _profile = updated);
             widget.onProfileUpdated?.call(updated);
             Navigator.of(context).pop();
+          },
+          // Save Character keeps the editor open; the profile behind it
+          // shows the new look straight away.
+          onCharacterSaved: (updated) {
+            setState(() => _profile = updated);
+            widget.onProfileUpdated?.call(updated);
           },
         ),
       ),
