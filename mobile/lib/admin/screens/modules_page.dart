@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
+import 'lesson_preview.dart';
+import 'media_field.dart';
 
 enum _Filter { all, published, drafts }
 
@@ -86,6 +88,16 @@ class _ModulesPageState extends State<ModulesPage> {
     );
     if (ok) await _run(m, () => widget.store.deleteModule(m), '"${m.title}" deleted');
   }
+
+  Future<void> _openPreview(LearnModule module) => showGlassDialog<void>(
+        context: context,
+        title: module.title,
+        maxWidth: 640,
+        content: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.7,
+          child: LessonPreview(store: widget.store, module: module),
+        ),
+      );
 
   Future<void> _openEditor([LearnModule? module]) async {
     final saved = await showGlassDialog<bool>(
@@ -207,6 +219,7 @@ class _ModulesPageState extends State<ModulesPage> {
           onPublish: s.can('modules.publish') ? (v) => _togglePublished(m, v) : null,
           onEdit: s.can('modules.edit') ? () => _openEditor(m) : null,
           onDelete: s.can('modules.delete') ? () => _delete(m) : null,
+          onPreview: () => _openPreview(m),
         );
       },
     );
@@ -220,6 +233,7 @@ class _ModuleRow extends StatelessWidget {
     required this.onPublish,
     required this.onEdit,
     required this.onDelete,
+    required this.onPreview,
   });
 
   final LearnModule module;
@@ -229,6 +243,7 @@ class _ModuleRow extends StatelessWidget {
   final ValueChanged<bool>? onPublish;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback onPreview;
 
   @override
   Widget build(BuildContext context) {
@@ -252,6 +267,8 @@ class _ModuleRow extends StatelessWidget {
                         : 'Publish',
                 child: GlassSwitch(value: m.isPublished, onChanged: onPublish),
               ),
+              const SizedBox(width: 6),
+              GlassIconButton(icon: Icons.visibility_outlined, tooltip: 'Preview', onPressed: onPreview),
               if (onEdit != null) ...[
                 const SizedBox(width: 6),
                 GlassIconButton(icon: Icons.edit_outlined, tooltip: 'Edit', onPressed: onEdit),
@@ -532,6 +549,21 @@ class _ModuleEditorState extends State<_ModuleEditor> {
                       maxLines: 5,
                       validator: (v) => _required(v, 'Lesson content'),
                     ),
+                    const SizedBox(height: 10),
+                    for (final kind in MediaKind.values) ...[
+                      MediaField(
+                        key: ValueKey(('media', _lessons[i], kind)),
+                        store: widget.store,
+                        kind: kind,
+                        url: _lessons[i].draft.extra[kind.lessonKey] as String?,
+                        moduleId: widget.module?.id,
+                        // Only lessons the server already has can be linked.
+                        lessonIndex:
+                            widget.module != null && i < widget.module!.lessons.length ? i : null,
+                        onChanged: (url) => setState(() => _lessons[i].draft.extra[kind.lessonKey] = url),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
                 ),
               ),

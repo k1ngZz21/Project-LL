@@ -506,6 +506,7 @@ class DictionaryEntry {
     this.module,
     this.topic,
     this.source,
+    this.audioUrl,
     required this.isVerified,
     required this.isActive,
   });
@@ -521,6 +522,7 @@ class DictionaryEntry {
         module: _str(json['module']),
         topic: _str(json['topic']),
         source: _str(json['source']),
+        audioUrl: _str(json['audio_url']),
         isVerified: json['is_verified'] == true,
         isActive: json['is_active'] != false,
       );
@@ -535,6 +537,9 @@ class DictionaryEntry {
   final String? module;
   final String? topic;
   final String? source;
+
+  /// Pronunciation recording on the server (`/resources/{id}`), or null.
+  final String? audioUrl;
   final bool isVerified;
   final bool isActive;
 
@@ -551,3 +556,47 @@ class DictionaryEntry {
         'source': source,
       };
 }
+
+/// A file uploaded to the LearnLite server (POST /admin/resources). Lessons
+/// and dictionary entries point to it with [url]; phones download it during
+/// content sync.
+class AdminResource {
+  const AdminResource({
+    required this.id,
+    required this.name,
+    required this.mediaType,
+    required this.sizeBytes,
+    required this.url,
+  });
+
+  factory AdminResource.fromJson(Map<String, dynamic> json) => AdminResource(
+        id: '${json['id'] ?? ''}',
+        name: '${json['name'] ?? ''}',
+        mediaType: '${json['media_type'] ?? ''}',
+        sizeBytes: _int(json['size_bytes']),
+        url: '${json['url'] ?? ''}',
+      );
+
+  final String id;
+  final String name;
+  final String mediaType;
+  final int sizeBytes;
+  final String url;
+}
+
+/// What kind of file a media field takes, with the extensions the server
+/// accepts for it (ALLOWED_RESOURCE_TYPES in the backend).
+enum MediaKind {
+  audio(['mp3', 'm4a', 'wav', 'ogg'], 'Audio'),
+  image(['png', 'jpg', 'jpeg', 'webp'], 'Picture');
+
+  const MediaKind(this.extensions, this.label);
+  final List<String> extensions;
+  final String label;
+
+  /// The lesson field that holds this kind of file.
+  String get lessonKey => this == audio ? 'audio_url' : 'image_url';
+}
+
+/// Largest file the server accepts (MAX_UPLOAD_BYTES).
+const maxUploadBytes = 25 * 1024 * 1024;

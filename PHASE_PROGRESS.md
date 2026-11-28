@@ -248,3 +248,20 @@ The APKs in `release/` were built from commit `f131e9d` and **do not include thi
 **Phase 2 evidence collected early:** after reinstalling the APK, the emulator reopened already signed in to an existing Firebase account. This shows the session persists, but it does not replace the planned Phase 2 checks.
 
 **Not covered by Phase 0:** no app behavior was changed, so no device testing applies.
+
+---
+
+## Phase 10: Phone install and real-device baseline
+
+Status: **BLOCKED (owner).** Waiting for the phone to be connected by USB with USB debugging on (2026-11-28: `adb devices` empty).
+
+## Phase 11: Admin content tools
+
+Status: **COMPLETED** (2026-11-28). Analyze clean; 295 tests pass (229 student, 66 admin).
+
+| Task | Status | Evidence |
+|---|---|---|
+| 11.1 Audio and picture upload for lessons and dictionary entries | COMPLETED | `MediaField` (`lib/admin/screens/media_field.dart`) uploads through `POST /admin/resources` and saves the URL as `audio_url` / `image_url`. Browser file dialog via `lib/admin/platform/file_chooser*.dart` (web only, conditional import; the APK is unchanged). Type and 25 MB checks before upload. Tests: upload linked to module and lesson, remove, wrong type refused, new entry with recording, role without `resources.upload` sees no buttons. The server side (upload, linking, phone sync) was already covered by `test_content_sync.py`. |
+| 11.2 Dictionary review queue | COMPLETED | "Review N pending" on the Dictionary page (`review_queue.dart`): one word at a time, source entered once per batch, Verify / Skip / Edit / Stop, summary at the end. Sends the source and the verification as two requests, because the server resets verification when text changes. Tests: source then verify, no verify without a source, skip, hidden for roles without `dictionary.verify`. |
+| 11.3 Lesson preview | COMPLETED | "Preview" on every module (`lesson_preview.dart`), for every role that can see modules: text, picture, recording note, quiz with the correct answer marked. Test included. |
+

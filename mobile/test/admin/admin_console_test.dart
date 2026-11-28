@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
@@ -7,6 +8,7 @@ import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/learnlite/learnlite_api.dart';
 import 'package:learnlite/admin/learnlite/models.dart';
+import 'package:learnlite/admin/platform/file_chooser.dart';
 import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/firebase_auth_core.dart';
 import 'package:learnlite/features/auth/auth_models.dart';
@@ -148,6 +150,18 @@ class FakeServer {
   /// When set, POST /admin/sessions waits for it (to observe the UI meanwhile).
   Completer<void>? holdSessionStart;
   final requests = <http.Request>[];
+  final uploads = <http.Request>[];
+
+  /// The one dictionary entry the fake server has (pending review).
+  Map<String, dynamic> word9 = {
+    'id': 9,
+    'subanen_word': 'Kumusta',
+    'english_translation': 'Hello',
+    'bisaya_translation': null,
+    'source': null,
+    'is_verified': false,
+    'is_active': true,
+  };
   final oobRequests = <Map>[];
 
   Iterable<http.Request> to(String method, String path) =>
@@ -311,18 +325,30 @@ class FakeServer {
         return _json(modules);
       case ('PATCH', '/admin/modules/2/publication'):
         return _json({'is_published': (jsonDecode(req.body) as Map)['is_published']});
+      case ('POST', '/admin/resources'):
+        uploads.add(req);
+        final name = RegExp(r'filename="([^"]+)"').firstMatch(req.body)?.group(1) ?? 'file';
+        return _json({
+          'id': 'res-${uploads.length}',
+          'name': name,
+          'media_type': name.endsWith('.png') ? 'image/png' : 'audio/mpeg',
+          'size_bytes': 3,
+          'url': '/resources/res-${uploads.length}',
+          'created_at': '2026-11-28T08:00:00+00:00',
+        }, 201);
+      case ('PUT', '/admin/modules/1'):
+        return _json({...modules.first, ...(jsonDecode(req.body) as Map<String, dynamic>)});
+      case ('PATCH', '/admin/dictionary/9'):
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        word9 = {...word9, ...body};
+        // Server rule: any text change (the source too) means pending review.
+        final textChanged = body.keys.any((k) => k != 'is_verified' && k != 'is_active');
+        if (textChanged) word9['is_verified'] = false;
+        return _json(word9);
+      case ('POST', '/admin/dictionary'):
+        return _json({'id': 10, ...(jsonDecode(req.body) as Map<String, dynamic>)}, 201);
       case ('GET', '/admin/dictionary'):
-        return _json([
-          {
-            'id': 9,
-            'subanen_word': 'Kumusta',
-            'english_translation': 'Hello',
-            'bisaya_translation': null,
-            'source': null,
-            'is_verified': false,
-            'is_active': true,
-          },
-        ]);
+        return _json([word9]);
     }
     return _json({'detail': 'Not Found'}, 404);
   });
@@ -1135,5 +1161,197 @@ void main() {
     await tester.tap(find.byTooltip('Refresh'));
     await tester.pumpAndSettle();
     expect(_dashboard, findsOneWidget);
+  });
+
+  // ---- Media for lessons and dictionary entries (Phase 11) ----
+
+  group('media uploads', () {
+    tearDown(() => chooseFile = (_) async => null);
+
+    Future<void> openLessonEditor(WidgetTester tester, FakeServer server) async {
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Modules').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit').first);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapTooltip(WidgetTester tester, String tooltip) async {
+      await tester.ensureVisible(find.byTooltip(tooltip).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(tooltip).first);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a lesson recording is uploaded, linked to its lesson and saved', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      chooseFile = (ext) async {
+        expect(ext, contains('mp3'));
+        return ChosenFile(name: 'kumusta.mp3', bytes: Uint8List.fromList([1, 2, 3]));
+      };
+      await openLessonEditor(tester, server);
+      await tapTooltip(tester, 'Upload audio');
+
+      final upload = server.uploads.single;
+      expect(upload.url.queryParameters, {'module_id': '1', 'lesson_index': '0'});
+      expect(upload.headers[LearnLiteApi.sessionHeader], _sessionSecret);
+      expect(upload.body, contains('filename="kumusta.mp3"'));
+      expect(find.text('kumusta.mp3'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Save module'));
+      await tester.tap(find.text('Save module'));
+      await tester.pumpAndSettle();
+      final put = server.to('PUT', '/admin/modules/1').single;
+      final lesson = ((jsonDecode(put.body) as Map)['lessons'] as List).first as Map;
+      expect(lesson['audio_url'], '/resources/res-1');
+      expect(lesson['quiz'], isNotEmpty, reason: 'the quiz is kept');
+    });
+
+    testWidgets('removing a lesson picture drops it on save', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      (server.modules.first['lessons'] as List).first['image_url'] = '/resources/old-pic';
+      await openLessonEditor(tester, server);
+      await tapTooltip(tester, 'Remove picture');
+      expect(find.text('No picture'), findsWidgets);
+      await tester.ensureVisible(find.text('Save module'));
+      await tester.tap(find.text('Save module'));
+      await tester.pumpAndSettle();
+      final lesson = ((jsonDecode(server.to('PUT', '/admin/modules/1').single.body) as Map)['lessons'] as List).first as Map;
+      expect(lesson.containsKey('image_url'), isFalse);
+    });
+
+    testWidgets('a file of the wrong type is refused before uploading', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      chooseFile = (_) async => ChosenFile(name: 'notes.pdf', bytes: Uint8List.fromList([1]));
+      await openLessonEditor(tester, server);
+      await tapTooltip(tester, 'Upload picture');
+      expect(server.uploads, isEmpty);
+      expect(find.textContaining('Choose a png, jpg, jpeg, webp file'), findsOneWidget);
+    });
+
+    testWidgets('a new dictionary entry is saved with its recording', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      chooseFile = (_) async => ChosenFile(name: 'salamat.m4a', bytes: Uint8List.fromList([9, 9]));
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Dictionary').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add entry'));
+      await tester.pumpAndSettle();
+      Finder field(String label) =>
+          find.ancestor(of: find.text(label), matching: find.byType(TextFormField)).first;
+      await tester.enterText(field('Subanen word *'), 'Salamat');
+      await tester.enterText(field('English translation *'), 'Thank you');
+      await tapTooltip(tester, 'Upload audio');
+      expect(server.uploads.single.url.queryParameters, isEmpty, reason: 'a new entry has no id yet');
+      await tester.ensureVisible(find.text('Save entry'));
+      await tester.tap(find.text('Save entry'));
+      await tester.pumpAndSettle();
+      final post = server.to('POST', '/admin/dictionary').single;
+      expect((jsonDecode(post.body) as Map)['audio_url'], '/resources/res-1');
+    });
+
+    testWidgets('a role without upload permission sees no upload buttons', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer(
+        roles: const ['MODERATOR'],
+        permissions: const ['dashboard.view', 'modules.view', 'modules.edit', 'dictionary.view'],
+      );
+      await openLessonEditor(tester, server);
+      expect(find.byTooltip('Upload audio'), findsNothing);
+      expect(find.text('No audio'), findsWidgets);
+    });
+  });
+
+  // ---- Dictionary review queue (Phase 11) ----
+
+  group('review queue', () {
+    Future<FakeServer> openDictionary(WidgetTester tester, {List<String>? permissions}) async {
+      _bigScreen(tester);
+      final server = permissions == null
+          ? FakeServer()
+          : FakeServer(roles: const ['MODERATOR'], permissions: permissions);
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Dictionary').first);
+      await tester.pumpAndSettle();
+      return server;
+    }
+
+    Finder sourceField() => find
+        .ancestor(of: find.text('Source (speaker or document that confirms it)'), matching: find.byType(TextFormField))
+        .first;
+
+    testWidgets('records the source, then verifies the word', (tester) async {
+      final server = await openDictionary(tester);
+      await tester.tap(find.text('Review 1 pending'));
+      await tester.pumpAndSettle();
+      expect(find.text('Word 1 of 1'), findsOneWidget);
+      await tester.enterText(sourceField(), 'Elder Maria, Dumingag');
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+
+      final patches = server.to('PATCH', '/admin/dictionary/9').map((r) => jsonDecode(r.body)).toList();
+      expect(patches, [
+        {'source': 'Elder Maria, Dumingag'},
+        {'is_verified': true},
+      ]);
+      expect(server.word9['is_verified'], isTrue);
+      expect(find.text('Review finished'), findsOneWidget);
+      expect(find.textContaining('1 verified · 0 skipped'), findsOneWidget);
+    });
+
+    testWidgets('does not verify without a source', (tester) async {
+      final server = await openDictionary(tester);
+      await tester.tap(find.text('Review 1 pending'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+      expect(server.to('PATCH', '/admin/dictionary/9'), isEmpty);
+      expect(find.textContaining('Enter who or what confirms this word'), findsOneWidget);
+    });
+
+    testWidgets('skipping changes nothing on the server', (tester) async {
+      final server = await openDictionary(tester);
+      await tester.tap(find.text('Review 1 pending'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+      expect(server.to('PATCH', '/admin/dictionary/9'), isEmpty);
+      expect(find.textContaining('0 verified · 1 skipped'), findsOneWidget);
+    });
+
+    testWidgets('a role that cannot verify gets no review queue', (tester) async {
+      await openDictionary(tester, permissions: _contentManager);
+      expect(find.textContaining('Pending review'), findsWidgets); // the filter chip
+      expect(find.text('Review 1 pending'), findsNothing);
+    });
+  });
+
+  testWidgets('lesson preview shows the lesson and marks the correct quiz answer', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer(
+      roles: const ['ANALYST'],
+      permissions: const ['dashboard.view', 'modules.view', 'dictionary.view', 'audit.view'],
+    );
+    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _signIn(tester);
+    await tester.tap(find.text('Modules').first);
+    await tester.pumpAndSettle();
+    // Read-only roles can preview too.
+    await tester.tap(find.byTooltip('Preview').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Lesson 1 of 1'), findsOneWidget);
+    expect(find.text('Hello'), findsOneWidget);
+    expect(find.text('1. Q?'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Correct answer: b')), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. Q?'), findsNothing);
   });
 }

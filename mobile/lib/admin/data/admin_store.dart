@@ -8,6 +8,7 @@ import '../../features/auth/auth_models.dart';
 import '../learnlite/config.dart';
 import '../learnlite/learnlite_api.dart';
 import '../learnlite/models.dart';
+import '../platform/file_chooser.dart';
 import 'session_vault.dart';
 
 /// Data that loads from the server: value, error and loading flag.
@@ -639,11 +640,55 @@ class AdminStore extends ChangeNotifier {
     return entry;
   }
 
+  /// Records [source] (when it changed) and then marks the entry verified.
+  /// Two requests, because the server sets an entry back to pending review
+  /// whenever its text, including the source, changes.
+  Future<DictionaryEntry> verifyWithSource(DictionaryEntry entry, String source) async {
+    var current = entry;
+    if (source.trim() != (entry.source ?? '').trim()) {
+      current = await updateEntry(entry, {'source': source.trim()});
+    }
+    return updateEntry(current, {'is_verified': true});
+  }
+
   Future<DictionaryEntry> updateEntry(DictionaryEntry entry, Map<String, Object?> changes) async {
     final updated = await _guard(() => api.updateEntry(entry.id, changes));
     _replaceEntry(updated);
     return updated;
   }
+
+  // ---- Media ----
+
+  /// Uploads a lesson or dictionary file; the caller stores the returned
+  /// URL on the lesson or entry when it saves.
+  Future<AdminResource> uploadResource(
+    ChosenFile file, {
+    int? moduleId,
+    int? lessonIndex,
+    int? vocabularyId,
+  }) async {
+    if (file.bytes.isEmpty) {
+      throw const ApiException('The chosen file is empty.');
+    }
+    if (file.bytes.length > maxUploadBytes) {
+      throw const ApiException('Files must be 25 MB or smaller.');
+    }
+    return await _guard(() => api.uploadResource(
+          filename: file.name,
+          bytes: file.bytes,
+          moduleId: moduleId,
+          lessonIndex: lessonIndex,
+          vocabularyId: vocabularyId,
+        ));
+  }
+
+  /// Bytes of an uploaded file, for previews. Cached for this session.
+  Future<List<int>> resourceBytes(String url) =>
+      _resourceCache[url] ??= api.resourceBytes(url).catchError((Object e) {
+        _resourceCache.remove(url);
+        throw e;
+      });
+  final _resourceCache = <String, Future<List<int>>>{};
 
   Future<void> deactivateEntry(DictionaryEntry entry) async {
     await _guard(() => api.deactivateEntry(entry.id));

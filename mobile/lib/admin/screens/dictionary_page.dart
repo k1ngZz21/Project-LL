@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
+import 'media_field.dart';
+import 'review_queue.dart';
 
 enum _Filter { all, verified, pending, hidden }
 
@@ -122,6 +124,34 @@ class _DictionaryPageState extends State<DictionaryPage> {
         '"${e.subanenWord}" restored',
       );
 
+  /// Active entries still waiting for a fluent speaker, oldest first.
+  List<DictionaryEntry> get _pending => [
+        for (final e in (widget.store.dictionary.data ?? const <DictionaryEntry>[]).reversed)
+          if (e.isActive && !e.isVerified) e,
+      ];
+
+  Future<void> _openReview() async {
+    DictionaryEntry? toEdit;
+    await showGlassDialog<void>(
+      context: context,
+      title: 'Review pending words',
+      maxWidth: 560,
+      dismissible: false,
+      content: Builder(
+        builder: (dialogContext) => ReviewQueue(
+          store: widget.store,
+          entries: _pending,
+          onEdit: (e) {
+            toEdit = e;
+            Navigator.of(dialogContext).pop();
+          },
+        ),
+      ),
+    );
+    final entry = toEdit;
+    if (entry != null && mounted) await _openEditor(entry);
+  }
+
   Future<void> _openEditor([DictionaryEntry? entry]) async {
     final saved = await showGlassDialog<bool>(
       context: context,
@@ -189,6 +219,13 @@ class _DictionaryPageState extends State<DictionaryPage> {
                     ],
                     onChanged: (v) => setState(() => _sort = v),
                   ),
+                  if (widget.store.can('dictionary.verify') && _pending.isNotEmpty)
+                    GlassButton(
+                      label: 'Review ${_pending.length} pending',
+                      icon: Icons.fact_check_outlined,
+                      variant: GlassButtonVariant.ghost,
+                      onPressed: _openReview,
+                    ),
                   if (widget.store.can('dictionary.edit'))
                     GlassButton(
                       label: 'Add entry',
@@ -419,6 +456,7 @@ class _EntryEditorState extends State<_EntryEditor> {
   bool _verified = false;
   bool _saving = false;
   String? _error;
+  late String? _audioUrl = widget.entry?.audioUrl;
 
   @override
   void dispose() {
@@ -444,6 +482,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       if (entry == null) {
         await widget.store.createEntry({
           for (final (key, _, _) in _fields) key: _value(key),
+          'audio_url': _audioUrl,
           'is_verified': _verified,
           'is_active': true,
         });
@@ -451,6 +490,7 @@ class _EntryEditorState extends State<_EntryEditor> {
         final changes = <String, Object?>{
           for (final (key, _, _) in _fields)
             if (_value(key) != entry.textFields[key]) key: _value(key),
+          if (_audioUrl != entry.audioUrl) 'audio_url': _audioUrl,
         };
         if (changes.isNotEmpty) await widget.store.updateEntry(entry, changes);
       }
@@ -482,6 +522,14 @@ class _EntryEditorState extends State<_EntryEditor> {
             ),
             const SizedBox(height: 10),
           ],
+          MediaField(
+            store: widget.store,
+            kind: MediaKind.audio,
+            url: _audioUrl,
+            vocabularyId: widget.entry?.id,
+            onChanged: (url) => setState(() => _audioUrl = url),
+          ),
+          const SizedBox(height: 10),
           if (editing && widget.entry!.isVerified)
             const Padding(
               padding: EdgeInsets.only(bottom: 10),

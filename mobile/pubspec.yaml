@@ -44,6 +44,7 @@ dependencies:
   sqflite: ^2.4.6
   path: ^1.9.1
   pdf: ^3.13.1
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

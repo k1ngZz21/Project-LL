@@ -169,6 +169,41 @@ class LearnLiteApi {
   /// The backend deactivates (hides) the entry; it is not erased.
   Future<void> deactivateEntry(int id) => _send('DELETE', '/admin/dictionary/$id');
 
+  // ---- Resources (lesson and dictionary media) ----
+
+  /// Uploads a file. Link it to a lesson or entry by saving its
+  /// [AdminResource.url] as `audio_url` / `image_url`.
+  Future<AdminResource> uploadResource({
+    required String filename,
+    required List<int> bytes,
+    int? moduleId,
+    int? lessonIndex,
+    int? vocabularyId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/resources').replace(queryParameters: {
+      if (moduleId != null) 'module_id': '$moduleId',
+      if (lessonIndex != null) 'lesson_index': '$lessonIndex',
+      if (vocabularyId != null) 'vocabulary_id': '$vocabularyId',
+    });
+    final request = http.MultipartRequest('POST', uri)
+      ..headers['Accept'] = 'application/json'
+      ..headers['Authorization'] = 'Bearer ${await tokenProvider()}'
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    final secret = sessionProvider?.call();
+    if (secret != null && secret.isNotEmpty) request.headers[sessionHeader] = secret;
+    final res = await _exchange(request, '/admin/resources', timeout: const Duration(minutes: 2));
+    return AdminResource.fromJson(_decode(res, '/admin/resources') as Map<String, dynamic>);
+  }
+
+  /// The bytes of an uploaded file (`/resources/{id}`), for previews.
+  Future<List<int>> resourceBytes(String url) async {
+    final request = http.Request('GET', Uri.parse('$baseUrl$url'))
+      ..headers['Authorization'] = 'Bearer ${await tokenProvider()}';
+    final res = await _exchange(request, url);
+    _decode(res, url); // throws for an error status
+    return res.bodyBytes;
+  }
+
   // ---- Transport ----
 
   Future<Object?> _send(
@@ -192,9 +227,16 @@ class LearnLiteApi {
       request.body = jsonEncode(body);
     }
 
-    final http.Response res;
+    return _decode(await _exchange(request, path), path);
+  }
+
+  Future<http.Response> _exchange(
+    http.BaseRequest request,
+    String path, {
+    Duration timeout = _timeout,
+  }) async {
     try {
-      res = await http.Response.fromStream(await _client.send(request).timeout(_timeout));
+      return await http.Response.fromStream(await _client.send(request).timeout(timeout));
     } on TimeoutException {
       throw ApiException('The LearnLite server at $baseUrl did not answer in time.');
     } on Exception {
@@ -202,9 +244,17 @@ class LearnLiteApi {
         'Cannot reach the LearnLite server at $baseUrl. Make sure the backend is running.',
       );
     }
+  }
 
+  /// JSON body of [res], or an [ApiException] for an error status.
+  Object? _decode(http.Response res, String path) {
     Object? decoded;
-    if (res.bodyBytes.isNotEmpty) {
+    final type = res.headers['content-type'] ?? '';
+    final binary = type.startsWith('image/') ||
+        type.startsWith('audio/') ||
+        type.contains('pdf') ||
+        type.contains('octet-stream');
+    if (res.bodyBytes.isNotEmpty && (!binary || res.statusCode >= 400)) {
       try {
         decoded = jsonDecode(utf8.decode(res.bodyBytes));
       } on FormatException {
