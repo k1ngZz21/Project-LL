@@ -76,6 +76,7 @@ PERMISSIONS: dict[str, tuple[str, bool]] = {
     "audit.view": ("Read the audit log and check its integrity", True),
     "security.view": ("Open the Security Center", True),
     "security.configure": ("Change security settings", False),
+    "learners.view": ("See learners' progress reports and class reports", True),
 }
 ALL_PERMISSIONS = frozenset(PERMISSIONS)
 READ_ONLY_PERMISSIONS = frozenset(p for p, (_, ro) in PERMISSIONS.items() if ro)
@@ -105,9 +106,16 @@ ROLES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "ANALYST": (
         "Read-only access to content, numbers and the audit log",
-        frozenset({"dashboard.view", "modules.view", "dictionary.view", "audit.view"}),
+        frozenset({
+            "dashboard.view", "modules.view", "dictionary.view", "audit.view", "learners.view",
+        }),
     ),
 }
+# Permissions added after the first release. A role's defaults are written
+# only once, so these are granted once more to roles that list them by
+# default, on servers seeded before they existed. Each is granted at most
+# once per role, so a Super Admin can still remove it for good.
+ADDED_PERMISSIONS = frozenset({"learners.view"})
 CRITICAL_ROLES = frozenset({"SUPER_ADMIN", "ADMIN"})
 READ_ONLY_ROLES = frozenset({"ANALYST"})
 
@@ -253,9 +261,24 @@ def initialize(path: Path) -> None:
                 # Defaults are written once. After that the stored set is
                 # authoritative, so a Super Admin's edits survive restarts.
                 seeded_key = f"seeded_role:{name}"
-                if connection.execute(
+                newly_seeded = connection.execute(
                     "SELECT 1 FROM admin_settings WHERE key = ?", (seeded_key,)
-                ).fetchone() is None:
+                ).fetchone() is None
+                for permission in sorted(ADDED_PERMISSIONS & defaults):
+                    added_key = f"seeded_permission:{name}:{permission}"
+                    if connection.execute(
+                        "SELECT 1 FROM admin_settings WHERE key = ?", (added_key,)
+                    ).fetchone() is None:
+                        connection.execute(
+                            "INSERT OR IGNORE INTO admin_role_permissions(role, permission) VALUES (?, ?)",
+                            (name, permission),
+                        )
+                        connection.execute(
+                            "INSERT INTO admin_settings(key, value, updated_at, updated_by) "
+                            "VALUES (?, '1', ?, 'system')",
+                            (added_key, _iso()),
+                        )
+                if newly_seeded:
                     connection.executemany(
                         "INSERT OR IGNORE INTO admin_role_permissions(role, permission) VALUES (?, ?)",
                         [(name, p) for p in sorted(defaults)],

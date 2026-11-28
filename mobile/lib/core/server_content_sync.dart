@@ -19,9 +19,16 @@ class ContentSyncFailure implements Exception {
 
 /// Result of a successful sync.
 class ContentSyncResult {
-  const ContentSyncResult({required this.counts, required this.syncedAt});
+  const ContentSyncResult({
+    required this.counts,
+    required this.syncedAt,
+    this.progressReported = false,
+  });
   final ServerSyncCounts counts;
   final DateTime syncedAt;
+
+  /// Whether the learner's progress summary reached the classroom server.
+  final bool progressReported;
 
   String get summary {
     final parts = [
@@ -55,6 +62,7 @@ class ServerContentSync {
     bool? releaseMode,
     bool? allowLanHttp,
     this.timeout = const Duration(seconds: 30),
+    this.progressReport,
   }) : _apiBaseUrl =
            (apiBaseUrl ??
                    const String.fromEnvironment('LEARNLITE_API_BASE_URL'))
@@ -68,6 +76,10 @@ class ServerContentSync {
   final LearningDatabase database;
   final Future<String?> Function() idTokenProvider;
   final Duration timeout;
+
+  /// The signed-in learner's progress summary (decision D8), sent to the
+  /// classroom server after each successful sync. Null: nothing is sent.
+  final Future<Map<String, Object?>?> Function()? progressReport;
   final String _apiBaseUrl;
   final bool _releaseMode;
   final bool _allowLanHttp;
@@ -121,6 +133,41 @@ class ServerContentSync {
         'LearnLite: automatic content sync skipped (${error.runtimeType})',
       );
       return null;
+    }
+  }
+
+  /// Sends the progress summary. Best effort: a failure never fails the
+  /// sync, and nothing is retried until the next sync.
+  Future<bool> _reportProgress(Uri base, String token) async {
+    final build = progressReport;
+    if (build == null) return false;
+    try {
+      final report = await build();
+      if (report == null) return false;
+      final endpoint = base.replace(
+        path: base.path.endsWith('/')
+            ? '${base.path}content/progress'
+            : '${base.path}/content/progress',
+      );
+      final response = await _client
+          .post(
+            endpoint,
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(report),
+          )
+          .timeout(timeout);
+      if (response.statusCode != 200) {
+        appLog('LearnLite: progress report refused (HTTP ${response.statusCode})');
+        return false;
+      }
+      return true;
+    } on Object catch (error) {
+      appLog('LearnLite: progress report not sent (${error.runtimeType})');
+      return false;
     }
   }
 
@@ -226,7 +273,11 @@ class ServerContentSync {
         media: media,
         syncedAt: syncedAt,
       );
-      return ContentSyncResult(counts: counts, syncedAt: syncedAt);
+      return ContentSyncResult(
+        counts: counts,
+        syncedAt: syncedAt,
+        progressReported: await _reportProgress(base, token),
+      );
     } on FormatException catch (error) {
       appLog('LearnLite: server content rejected: ${error.message}');
       throw const ContentSyncFailure(

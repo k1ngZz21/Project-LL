@@ -160,6 +160,9 @@ class AdminStore extends ChangeNotifier {
   Loadable<List<DictionaryEntry>> dictionary = const Loadable();
   String dictionaryQuery = '';
 
+  Loadable<List<LearnerSummary>> learners = const Loadable();
+  Loadable<ClassReport> classReport = const Loadable();
+
   Loadable<SecurityOverview> security = const Loadable();
   Loadable<List<AdminSessionInfo>> sessions = const Loadable();
   bool sessionsShowAll = false;
@@ -463,6 +466,8 @@ class AdminStore extends ChangeNotifier {
     modules = const Loadable();
     dictionary = const Loadable();
     dictionaryQuery = '';
+    learners = const Loadable();
+    classReport = const Loadable();
     security = const Loadable();
     sessions = const Loadable();
     sessionsShowAll = false;
@@ -656,6 +661,28 @@ class AdminStore extends ChangeNotifier {
     _replaceEntry(updated);
     return updated;
   }
+
+  // ---- Learners (D8) ----
+
+  /// The learner list and the class report, loaded together.
+  Future<void> loadLearners() async {
+    if (!can('learners.view')) return;
+    learners = learners.start();
+    classReport = classReport.start();
+    notifyListeners();
+    try {
+      final results = await Future.wait([api.learners(), api.classReport()]);
+      learners = Loadable(data: results[0] as List<LearnerSummary>);
+      classReport = Loadable(data: results[1] as ClassReport);
+    } catch (e) {
+      learners = Loadable(data: learners.data, error: '$e');
+      classReport = Loadable(data: classReport.data, error: '$e');
+      _handleError(e);
+    }
+    notifyListeners();
+  }
+
+  Future<LearnerDetail> learnerDetail(String uid) => _guard(() => api.learner(uid));
 
   // ---- Media ----
 

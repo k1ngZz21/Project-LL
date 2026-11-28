@@ -67,7 +67,13 @@ class BridgeModeTest(unittest.TestCase):
             paths = set(client.get("/openapi.json").json()["paths"])
         self.assertEqual(
             paths,
-            {"/health", "/ai/chat", "/content/sync", "/content/resources/{resource_id}"},
+            {
+                "/health",
+                "/ai/chat",
+                "/content/sync",
+                "/content/progress",
+                "/content/resources/{resource_id}",
+            },
         )
 
     def test_legacy_routes_return_when_enabled(self) -> None:

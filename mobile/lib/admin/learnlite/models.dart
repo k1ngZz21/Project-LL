@@ -600,3 +600,163 @@ enum MediaKind {
 
 /// Largest file the server accepts (MAX_UPLOAD_BYTES).
 const maxUploadBytes = 25 * 1024 * 1024;
+
+// ---- Learner progress reports (decision D8) ----
+
+
+/// One learner's latest progress report, as listed on the Learners page.
+class LearnerSummary {
+  const LearnerSummary({
+    required this.uid,
+    required this.email,
+    required this.displayName,
+    required this.username,
+    required this.reportedAt,
+    required this.xp,
+    required this.streakDays,
+    required this.lessonsCompleted,
+    required this.quizAttempts,
+    required this.quizAveragePercent,
+    required this.lastActiveAt,
+    required this.modulesFinished,
+    required this.modulesTotal,
+  });
+
+  factory LearnerSummary.fromJson(Map<String, dynamic> j) => LearnerSummary(
+        uid: '${j['uid'] ?? ''}',
+        email: _str(j['email']),
+        displayName: '${j['display_name'] ?? ''}',
+        username: '${j['username'] ?? ''}',
+        reportedAt: _date(j['reported_at']),
+        xp: _int(j['xp']),
+        streakDays: _int(j['streak_days']),
+        lessonsCompleted: _int(j['lessons_completed']),
+        quizAttempts: _int(j['quiz_attempts']),
+        quizAveragePercent: j['quiz_average_percent'] is num ? _int(j['quiz_average_percent']) : null,
+        lastActiveAt: _date(j['last_active_at']),
+        modulesFinished: _int(j['modules_finished']),
+        modulesTotal: _int(j['modules_total']),
+      );
+
+  final String uid;
+  final String? email;
+  final String displayName;
+  final String username;
+  final DateTime? reportedAt;
+  final int xp;
+  final int streakDays;
+  final int lessonsCompleted;
+  final int quizAttempts;
+  final int? quizAveragePercent;
+  final DateTime? lastActiveAt;
+  final int modulesFinished;
+  final int modulesTotal;
+
+  /// Best name to show: full name, then username, then email, then UID.
+  String get name => displayName.trim().isNotEmpty
+      ? displayName.trim()
+      : username.trim().isNotEmpty
+          ? username.trim()
+          : email ?? uid;
+}
+
+class ModuleProgress {
+  const ModuleProgress({
+    required this.title,
+    required this.lessonsTotal,
+    required this.lessonsCompleted,
+    required this.bestQuizPercent,
+  });
+
+  factory ModuleProgress.fromJson(Map<String, dynamic> j) => ModuleProgress(
+        title: '${j['title'] ?? ''}',
+        lessonsTotal: _int(j['lessons_total']),
+        lessonsCompleted: _int(j['lessons_completed']),
+        bestQuizPercent: j['best_quiz_percent'] is num ? _int(j['best_quiz_percent']) : null,
+      );
+
+  final String title;
+  final int lessonsTotal;
+  final int lessonsCompleted;
+  final int? bestQuizPercent;
+
+  double get fraction => lessonsTotal == 0 ? 0 : (lessonsCompleted / lessonsTotal).clamp(0, 1).toDouble();
+}
+
+class MissedWord {
+  const MissedWord({required this.word, required this.answer, required this.misses});
+
+  factory MissedWord.fromJson(Map<String, dynamic> j) =>
+      MissedWord(word: '${j['word'] ?? ''}', answer: '${j['answer'] ?? ''}', misses: _int(j['misses']));
+
+  final String word;
+  final String answer;
+  final int misses;
+}
+
+class LearnerDetail {
+  const LearnerDetail({required this.summary, required this.modules, required this.missedWords, required this.vocabularyQuizzes});
+
+  factory LearnerDetail.fromJson(Map<String, dynamic> j) => LearnerDetail(
+        summary: LearnerSummary.fromJson(j),
+        modules: [for (final m in j['modules'] as List? ?? const []) ModuleProgress.fromJson(m as Map<String, dynamic>)],
+        missedWords: [for (final w in j['missed_words'] as List? ?? const []) MissedWord.fromJson(w as Map<String, dynamic>)],
+        vocabularyQuizzes: _int(j['vocabulary_quizzes']),
+      );
+
+  final LearnerSummary summary;
+  final List<ModuleProgress> modules;
+  final List<MissedWord> missedWords;
+  final int vocabularyQuizzes;
+}
+
+class ModuleClassProgress {
+  const ModuleClassProgress({
+    required this.title,
+    required this.learners,
+    required this.started,
+    required this.finished,
+    required this.averageCompletionPercent,
+  });
+
+  factory ModuleClassProgress.fromJson(Map<String, dynamic> j) => ModuleClassProgress(
+        title: '${j['title'] ?? ''}',
+        learners: _int(j['learners']),
+        started: _int(j['started']),
+        finished: _int(j['finished']),
+        averageCompletionPercent: _int(j['average_completion_percent']),
+      );
+
+  final String title;
+  final int learners;
+  final int started;
+  final int finished;
+  final int averageCompletionPercent;
+}
+
+class ClassReport {
+  const ClassReport({
+    required this.learners,
+    required this.activeLast7Days,
+    required this.lessonsCompleted,
+    required this.quizAveragePercent,
+    required this.modules,
+    required this.missedWords,
+  });
+
+  factory ClassReport.fromJson(Map<String, dynamic> j) => ClassReport(
+        learners: _int(j['learners']),
+        activeLast7Days: _int(j['active_last_7_days']),
+        lessonsCompleted: _int(j['lessons_completed']),
+        quizAveragePercent: j['quiz_average_percent'] is num ? _int(j['quiz_average_percent']) : null,
+        modules: [for (final m in j['modules'] as List? ?? const []) ModuleClassProgress.fromJson(m as Map<String, dynamic>)],
+        missedWords: [for (final w in j['missed_words'] as List? ?? const []) MissedWord.fromJson(w as Map<String, dynamic>)],
+      );
+
+  final int learners;
+  final int activeLast7Days;
+  final int lessonsCompleted;
+  final int? quizAveragePercent;
+  final List<ModuleClassProgress> modules;
+  final List<MissedWord> missedWords;
+}

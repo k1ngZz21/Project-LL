@@ -203,6 +203,12 @@ as the Tutor.
   fails to download, nothing on the phone changes.
 - Guests do not sync, but they see content that a signed-in account on the
   same phone already synced.
+- **Progress reports (D8):** after each successful sync, a signed-in
+  learner's phone sends a progress summary to `POST /content/progress`:
+  lessons finished per module, best quiz scores and the most-missed
+  vocabulary words. Individual quiz answers and dictionary searches are not
+  sent. Guests never report. Administrators with `learners.view` see the
+  Learners page and class report in the admin interface.
 
 ## Admin interface (web)
 

@@ -80,7 +80,19 @@ class FirebaseAuthGateway
   late final ServerContentSync contentSync = ServerContentSync(
     database: _database,
     idTokenProvider: tutorIdToken,
+    progressReport: _progressReport,
   );
+
+  /// The signed-in learner's summary for the classroom server (D8). Guests
+  /// never reach this: sync needs a verified sign-in.
+  Future<Map<String, Object?>?> _progressReport() async {
+    final user = firebaseAuth?.currentUser;
+    if (user == null || !user.emailVerified) return null;
+    return _database.progressReport(
+      user.uid,
+      streakDays: await _currentStreak(user.uid),
+    );
+  }
 
   @override
   Future<String?> tutorIdToken() async {

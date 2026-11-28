@@ -250,6 +250,43 @@ class QuizSubmission(BaseModel):
     answers: list[int] = Field(max_length=100)
 
 
+class ModuleProgressReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=160)
+    server_module_id: int | None = Field(default=None, ge=1)
+    lessons_total: int = Field(ge=0, le=500)
+    lessons_completed: int = Field(ge=0, le=500)
+    best_quiz_percent: int | None = Field(default=None, ge=0, le=100)
+
+
+class MissedWordReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    word: str = Field(min_length=1, max_length=120)
+    answer: str = Field(default="", max_length=120)
+    misses: int = Field(ge=1, le=100_000)
+
+
+class ProgressReport(BaseModel):
+    """What a signed-in learner's phone reports to the classroom server
+    (decision D8). Summaries only: no quiz answers, searches or Tutor text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(default="", max_length=120)
+    username: str = Field(default="", max_length=60)
+    xp: int = Field(default=0, ge=0, le=100_000_000)
+    streak_days: int = Field(default=0, ge=0, le=100_000)
+    lessons_completed: int = Field(default=0, ge=0, le=100_000)
+    quiz_attempts: int = Field(default=0, ge=0, le=1_000_000)
+    quiz_average_percent: int | None = Field(default=None, ge=0, le=100)
+    vocabulary_quizzes: int = Field(default=0, ge=0, le=1_000_000)
+    last_active_at: datetime | None = None
+    modules: list[ModuleProgressReport] = Field(default_factory=list, max_length=200)
+    missed_words: list[MissedWordReport] = Field(default_factory=list, max_length=20)
+
+
 class DictionaryInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -360,6 +397,14 @@ CREATE TABLE IF NOT EXISTS offline_events (
     lesson_index INTEGER NOT NULL,
     completed_at TEXT NOT NULL,
     accepted_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learner_reports (
+    uid TEXT PRIMARY KEY,
+    email TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    report_json TEXT NOT NULL,
+    reported_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_progress_user_date
     ON lesson_progress(uid, completed_at);
@@ -1988,6 +2033,34 @@ def _make_app(settings: Settings) -> FastAPI:
                 headers={"Content-Disposition": f'attachment; filename="learnlite-certificate-{certificate_id}.pdf"'},
             )
 
+    @app.post("/content/progress")
+    def report_progress(
+        body: ProgressReport,
+        request: Request,
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Stores the latest progress summary of a signed-in learner (D8).
+
+        One row per learner, replaced by each report. Any verified Firebase
+        user may report only their own progress: the UID comes from the
+        token, never from the body. Read by administrators with
+        ``learners.view``.
+        """
+        claims = getattr(request.state, "firebase_claims", None) or {}
+        email = claims.get("email") if isinstance(claims.get("email"), str) else None
+        received = iso_utc()
+        report = body.model_dump(mode="json")
+        with db() as connection:
+            connection.execute(
+                "INSERT INTO learner_reports(uid, email, display_name, username, report_json, reported_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET email = excluded.email, "
+                "display_name = excluded.display_name, username = excluded.username, "
+                "report_json = excluded.report_json, reported_at = excluded.reported_at",
+                (uid, email, body.display_name.strip(), body.username.strip(), json.dumps(report), received),
+            )
+        return {"received_at": received}
+
     @app.get("/content/sync")
     def content_sync(
         _address: None = Depends(address_limit),
@@ -2471,6 +2544,121 @@ def _make_app(settings: Settings) -> FastAPI:
                     raise HTTPException(status_code=404, detail="Dictionary entry not found.")
         return Response(status_code=204)
 
+    def _learner_row(row: sqlite3.Row) -> dict[str, Any]:
+        report = json.loads(row["report_json"])
+        modules = report.get("modules") or []
+        return {
+            "uid": row["uid"],
+            "email": row["email"],
+            "display_name": row["display_name"],
+            "username": row["username"],
+            "reported_at": row["reported_at"],
+            "xp": report.get("xp", 0),
+            "streak_days": report.get("streak_days", 0),
+            "lessons_completed": report.get("lessons_completed", 0),
+            "quiz_attempts": report.get("quiz_attempts", 0),
+            "quiz_average_percent": report.get("quiz_average_percent"),
+            "last_active_at": report.get("last_active_at"),
+            "modules_finished": sum(
+                1 for m in modules
+                if m.get("lessons_total", 0) > 0 and m.get("lessons_completed", 0) >= m["lessons_total"]
+            ),
+            "modules_total": len(modules),
+        }
+
+    @app.get("/admin/learners")
+    def list_learners(
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> list[dict[str, Any]]:
+        with db() as connection:
+            rows = connection.execute(
+                "SELECT * FROM learner_reports ORDER BY reported_at DESC"
+            ).fetchall()
+        return [_learner_row(row) for row in rows]
+
+    @app.get("/admin/learners/{learner_uid}")
+    def learner_detail(
+        learner_uid: str,
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> dict[str, Any]:
+        with db() as connection:
+            row = connection.execute(
+                "SELECT * FROM learner_reports WHERE uid = ?", (learner_uid,)
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="This learner has not reported progress yet.")
+        report = json.loads(row["report_json"])
+        return {
+            **_learner_row(row),
+            "modules": report.get("modules") or [],
+            "missed_words": report.get("missed_words") or [],
+            "vocabulary_quizzes": report.get("vocabulary_quizzes", 0),
+        }
+
+    @app.get("/admin/reports/class")
+    def class_report(
+        _ctx: admin_security.AdminContext = Depends(perm("learners.view")),
+    ) -> dict[str, Any]:
+        """Totals across every learner's latest report."""
+        with db() as connection:
+            rows = connection.execute("SELECT report_json FROM learner_reports").fetchall()
+        reports = [json.loads(row["report_json"]) for row in rows]
+        week_ago = now_utc() - timedelta(days=7)
+
+        def active_this_week(report: dict[str, Any]) -> bool:
+            value = report.get("last_active_at")
+            try:
+                when = datetime.fromisoformat(value) if isinstance(value, str) else None
+            except ValueError:
+                return False
+            if when is None:
+                return False
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return when >= week_ago
+
+        averages = [r["quiz_average_percent"] for r in reports if isinstance(r.get("quiz_average_percent"), int)]
+        modules: dict[str, dict[str, Any]] = {}
+        missed: dict[tuple[str, str], int] = {}
+        for report in reports:
+            for m in report.get("modules") or []:
+                entry = modules.setdefault(
+                    m["title"], {"title": m["title"], "learners": 0, "started": 0, "finished": 0, "percent_sum": 0}
+                )
+                total = m.get("lessons_total", 0)
+                done = min(m.get("lessons_completed", 0), total) if total else 0
+                entry["learners"] += 1
+                if done > 0:
+                    entry["started"] += 1
+                if total and done >= total:
+                    entry["finished"] += 1
+                entry["percent_sum"] += round(100 * done / total) if total else 0
+            for w in report.get("missed_words") or []:
+                key = (w["word"], w.get("answer", ""))
+                missed[key] = missed.get(key, 0) + w["misses"]
+        module_rows = [
+            {
+                "title": m["title"],
+                "learners": m["learners"],
+                "started": m["started"],
+                "finished": m["finished"],
+                "average_completion_percent": round(m["percent_sum"] / m["learners"]) if m["learners"] else 0,
+            }
+            for m in modules.values()
+        ]
+        module_rows.sort(key=lambda m: m["title"].lower())
+        top_missed = sorted(missed.items(), key=lambda item: (-item[1], item[0][0].lower()))[:10]
+        return {
+            "learners": len(reports),
+            "active_last_7_days": sum(1 for r in reports if active_this_week(r)),
+            "lessons_completed": sum(r.get("lessons_completed", 0) for r in reports),
+            "quiz_average_percent": round(sum(averages) / len(averages)) if averages else None,
+            "modules": module_rows,
+            "missed_words": [
+                {"word": word, "answer": answer, "misses": count} for (word, answer), count in top_missed
+            ],
+        }
+
     @app.post("/admin/resources", status_code=201)
     async def upload_resource(
         request: Request,
@@ -2549,7 +2737,13 @@ def _make_app(settings: Settings) -> FastAPI:
 # Routes served in the default bridge-only mode (D1). FastAPI's own
 # /docs and /openapi.json pages describe whatever remains.
 BRIDGE_PATHS = frozenset(
-    {"/health", "/ai/chat", "/content/sync", "/content/resources/{resource_id}"}
+    {
+        "/health",
+        "/ai/chat",
+        "/content/sync",
+        "/content/progress",
+        "/content/resources/{resource_id}",
+    }
 )
 _FRAMEWORK_PATHS = frozenset(
     {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}

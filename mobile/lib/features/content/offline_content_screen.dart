@@ -516,6 +516,16 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
               ),
             ],
           ),
+          if (configProblem == null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Syncing also shares a progress summary with your teacher: '
+              'lessons finished, quiz scores and words you often miss. '
+              'Your individual quiz answers and dictionary searches are not shared.',
+              key: const ValueKey('progress-sharing-note'),
+              style: theme.textTheme.bodySmall?.copyWith(color: AppColors.gray),
+            ),
+          ],
           if (_syncing) ...[
             const SizedBox(height: 12),
             TaskProgress(

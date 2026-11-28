@@ -169,6 +169,20 @@ class LearnLiteApi {
   /// The backend deactivates (hides) the entry; it is not erased.
   Future<void> deactivateEntry(int id) => _send('DELETE', '/admin/dictionary/$id');
 
+  // ---- Learners (progress reports, D8) ----
+
+  Future<List<LearnerSummary>> learners() async {
+    final list = await _send('GET', '/admin/learners') as List;
+    return [for (final l in list) LearnerSummary.fromJson(l as Map<String, dynamic>)];
+  }
+
+  Future<LearnerDetail> learner(String uid) async => LearnerDetail.fromJson(
+        await _send('GET', '/admin/learners/${Uri.encodeComponent(uid)}') as Map<String, dynamic>,
+      );
+
+  Future<ClassReport> classReport() async =>
+      ClassReport.fromJson(await _send('GET', '/admin/reports/class') as Map<String, dynamic>);
+
   // ---- Resources (lesson and dictionary media) ----
 
   /// Uploads a file. Link it to a lesson or entry by saving its

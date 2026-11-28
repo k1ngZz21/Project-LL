@@ -422,4 +422,112 @@ void main() {
       expect(await database.lastServerSync(), isNull);
     });
   });
+
+  // ---- Progress reports to the classroom server (decision D8) ----
+
+  group('progress report', () {
+    final content = jsonEncode({
+      'modules': [_module(7, 'Greetings', lessons: 2)],
+      'dictionary': [_entry(3, 'Kumusta')],
+    });
+
+    ServerContentSync reporting(
+      List<http.Request> sent, {
+      int reportStatus = 200,
+      int syncStatus = 200,
+      Future<Map<String, Object?>?> Function()? report,
+    }) => ServerContentSync(
+      database: database,
+      idTokenProvider: () async => 'id-token',
+      apiBaseUrl: 'http://192.168.1.20:8000',
+      releaseMode: false,
+      progressReport: report ?? () async => {'xp': 5},
+      client: MockClient((request) async {
+        sent.add(request);
+        if (request.url.path == '/content/progress') {
+          return http.Response('{"received_at": "x"}', reportStatus);
+        }
+        return http.Response(syncStatus == 200 ? content : '{"detail": "down"}', syncStatus);
+      }),
+    );
+
+    test('is sent with the Firebase token after a successful sync', () async {
+      final sent = <http.Request>[];
+      final result = await reporting(sent).sync();
+      final post = sent.singleWhere((r) => r.url.path == '/content/progress');
+      expect(post.method, 'POST');
+      expect(post.headers['Authorization'], 'Bearer id-token');
+      expect(jsonDecode(post.body), {'xp': 5});
+      expect(result.progressReported, isTrue);
+    });
+
+    test('a refused or failed report never fails the sync', () async {
+      final sent = <http.Request>[];
+      final result = await reporting(sent, reportStatus: 500).sync();
+      expect(result.counts.modules, 1);
+      expect(result.progressReported, isFalse);
+
+      final throwing = await reporting(<http.Request>[], report: () async => throw StateError('db')).sync();
+      expect(throwing.progressReported, isFalse);
+    });
+
+    test('nothing is sent without a report or when the sync fails', () async {
+      final sent = <http.Request>[];
+      await reporting(sent, report: () async => null).sync();
+      expect(sent.where((r) => r.url.path == '/content/progress'), isEmpty);
+
+      final failed = <http.Request>[];
+      await expectLater(reporting(failed, syncStatus: 503).sync(), throwsA(isA<ContentSyncFailure>()));
+      expect(failed.where((r) => r.url.path == '/content/progress'), isEmpty);
+    });
+
+    test('summarises lessons, quizzes and missed words without answers', () async {
+      await database.createLearner(
+        uid: 'ana',
+        email: 'ana@example.test',
+        username: 'ana',
+        fullName: 'Ana Reyes',
+        learningPreference: 'both',
+      );
+      await database.applyServerContent(
+        modules: [_module(7, 'Greetings', lessons: 2)],
+        dictionary: const [],
+      );
+      final local = (await published()).singleWhere((m) => m['title'] == 'Greetings')['id']! as int;
+      await database.submitQuiz('ana', local, 0, [1]); // correct
+      await database.submitQuiz('ana', local, 0, [0]); // retry, wrong
+      await database.addHistory(
+        id: 'ana_vq_1',
+        uid: 'ana',
+        eventType: 'vocabulary_quiz_completed',
+        eventData: {
+          'category': 'all',
+          'responses': [
+            {'english': 'water', 'selected_answer': 'apuy', 'correct_answer': 'sawa'},
+            {'english': 'water', 'selected_answer': 'tubig', 'correct_answer': 'sawa'},
+            {'english': 'fire', 'selected_answer': 'apuy', 'correct_answer': 'apuy'},
+          ],
+        },
+      );
+
+      final report = await database.progressReport('ana', streakDays: 2);
+      expect(report['display_name'], 'Ana Reyes');
+      expect(report['streak_days'], 2);
+      expect(report['lessons_completed'], 1);
+      expect(report['quiz_attempts'], 2);
+      expect(report['quiz_average_percent'], 100, reason: 'best score per lesson');
+      expect(report['vocabulary_quizzes'], 1);
+      final greetings = (report['modules']! as List).cast<Map>().singleWhere((m) => m['title'] == 'Greetings');
+      expect(greetings['server_module_id'], 7);
+      expect(greetings['lessons_total'], 2);
+      expect(greetings['lessons_completed'], 1);
+      expect(greetings['best_quiz_percent'], 100);
+      expect(report['missed_words'], [
+        {'word': 'water', 'answer': 'sawa', 'misses': 2},
+      ]);
+      // Only summaries: no individual answers leave the phone.
+      expect(jsonEncode(report), isNot(contains('apuy')));
+      expect(jsonEncode(report), isNot(contains('tubig')));
+    });
+  });
 }

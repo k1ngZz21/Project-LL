@@ -1322,6 +1322,122 @@ class LearningDatabase {
     };
   }
 
+  /// The progress summary a signed-in learner's phone sends to the classroom
+  /// server (decision D8): totals per published module, quiz averages and the
+  /// most-missed vocabulary words. No quiz answers, searches or Tutor text.
+  /// The shape matches `ProgressReport` in the backend. [streakDays] comes
+  /// from the caller, which already computes it for the dashboard.
+  Future<Map<String, Object?>> progressReport(
+    String uid, {
+    required int streakDays,
+  }) async {
+    final db = await database;
+    final learner = (await db.query(
+      'learners',
+      where: 'uid = ?',
+      whereArgs: [uid],
+    )).firstOrNull;
+
+    int count(List<Map<String, Object?>> rows) => (rows.first['n'] as int?) ?? 0;
+    final lessonsCompleted = count(await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
+      [uid],
+    ));
+    final quizAttempts = count(await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
+      [uid],
+    ));
+    // Average of each lesson's best score: what the learner can do now.
+    final average = (await db.rawQuery(
+      'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
+      'WHERE uid = ? GROUP BY module_id, lesson_index)',
+      [uid],
+    )).first['avg'] as num?;
+
+    final serverIdByLocal = <int, int>{};
+    for (final row in await db.query(
+      'app_metadata',
+      where: 'key LIKE ?',
+      whereArgs: ['$serverModuleKeyPrefix%'],
+    )) {
+      final serverId = int.tryParse(
+        (row['key']! as String).substring(serverModuleKeyPrefix.length),
+      );
+      final localId = int.tryParse(row['value']! as String);
+      if (serverId != null && localId != null) serverIdByLocal[localId] = serverId;
+    }
+    final modules = await db.rawQuery(
+      'SELECT m.id, m.title, '
+      '(SELECT COUNT(*) FROM lessons l WHERE l.module_id = m.id) AS total, '
+      '(SELECT COUNT(*) FROM lesson_completions c WHERE c.module_id = m.id AND c.uid = ?) AS done, '
+      '(SELECT MAX(score) FROM quiz_results q WHERE q.module_id = m.id AND q.uid = ?) AS best '
+      'FROM learning_modules m WHERE m.is_published = 1 ORDER BY m.id',
+      [uid, uid],
+    );
+
+    final vocabularyQuizzes = await db.query(
+      'learning_history',
+      columns: ['event_data_json'],
+      where: 'uid = ? AND event_type = ?',
+      whereArgs: [uid, 'vocabulary_quiz_completed'],
+    );
+    final misses = <(String, String), int>{};
+    for (final row in vocabularyQuizzes) {
+      Object? data;
+      try {
+        data = jsonDecode(row['event_data_json']! as String);
+      } on FormatException {
+        continue;
+      }
+      final responses = data is Map ? data['responses'] : null;
+      if (responses is! List) continue;
+      for (final r in responses) {
+        if (r is! Map) continue;
+        final word = r['english'], selected = r['selected_answer'], correct = r['correct_answer'];
+        if (word is! String || word.trim().isEmpty || correct is! String) continue;
+        if (selected == correct) continue;
+        final key = (_clip(word, 120), _clip(correct, 120));
+        misses[key] = (misses[key] ?? 0) + 1;
+      }
+    }
+    final topMissed = misses.entries.toList()
+      ..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.$1.compareTo(b.key.$1));
+
+    final lastActive = (await db.rawQuery(
+      'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
+      [uid],
+    )).first['at'] as String? ?? learner?['last_login'] as String?;
+
+    return {
+      'display_name': _clip((learner?['full_name'] as String?) ?? '', 120),
+      'username': _clip((learner?['username'] as String?) ?? '', 60),
+      'xp': (learner?['xp'] as int?) ?? 0,
+      'streak_days': streakDays,
+      'lessons_completed': lessonsCompleted,
+      'quiz_attempts': quizAttempts,
+      'quiz_average_percent': average?.round(),
+      'vocabulary_quizzes': vocabularyQuizzes.length,
+      'last_active_at': lastActive,
+      'modules': [
+        for (final m in modules.where((m) => (m['title']! as String).trim().isNotEmpty).take(200))
+          {
+            'title': _clip(m['title']! as String, 160),
+            'server_module_id': serverIdByLocal[m['id']! as int],
+            'lessons_total': ((m['total'] as int?) ?? 0).clamp(0, 500),
+            'lessons_completed': ((m['done'] as int?) ?? 0).clamp(0, 500),
+            'best_quiz_percent': m['best'] as int?,
+          },
+      ],
+      'missed_words': [
+        for (final e in topMissed.take(10))
+          {'word': e.key.$1, 'answer': e.key.$2, 'misses': e.value},
+      ],
+    };
+  }
+
+  static String _clip(String value, int max) =>
+      value.length <= max ? value : value.substring(0, max);
+
   /// When content was last downloaded from the server, or null if never.
   Future<DateTime?> lastServerSync() async {
     final rows = await (await database).query(

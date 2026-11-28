@@ -29,7 +29,7 @@ const _allPermissions = [
   'dashboard.view', 'modules.view', 'modules.edit', 'modules.publish', 'modules.delete',
   'dictionary.view', 'dictionary.edit', 'dictionary.verify', 'dictionary.hide', 'resources.upload',
   'admins.view', 'admins.manage', 'roles.manage', 'sessions.view_all', 'sessions.revoke',
-  'audit.view', 'security.view', 'security.configure',
+  'audit.view', 'security.view', 'security.configure', 'learners.view',
 ];
 
 const _contentManager = [
@@ -151,6 +151,16 @@ class FakeServer {
   Completer<void>? holdSessionStart;
   final requests = <http.Request>[];
   final uploads = <http.Request>[];
+
+  /// Learner progress reports on the server (D8).
+  List<Map<String, dynamic>> learners = [
+    {
+      'uid': 'ana-uid', 'email': 'ana@learnlite.test', 'display_name': 'Ana Reyes', 'username': 'ana',
+      'reported_at': '2026-11-28T08:00:00+00:00', 'xp': 120, 'streak_days': 3, 'lessons_completed': 4,
+      'quiz_attempts': 5, 'quiz_average_percent': 80, 'last_active_at': '2026-11-28T07:00:00+00:00',
+      'modules_finished': 1, 'modules_total': 2,
+    },
+  ];
 
   /// The one dictionary entry the fake server has (pending review).
   Map<String, dynamic> word9 = {
@@ -345,6 +355,36 @@ class FakeServer {
         final textChanged = body.keys.any((k) => k != 'is_verified' && k != 'is_active');
         if (textChanged) word9['is_verified'] = false;
         return _json(word9);
+      case ('GET', '/admin/learners'):
+        return _json(learners);
+      case ('GET', '/admin/learners/ana-uid'):
+        return _json({
+          ...learners.first,
+          'vocabulary_quizzes': 2,
+          'modules': [
+            {'title': 'Basic Greetings', 'lessons_total': 4, 'lessons_completed': 4, 'best_quiz_percent': 100},
+            {'title': 'Numbers', 'lessons_total': 5, 'lessons_completed': 0, 'best_quiz_percent': null},
+          ],
+          'missed_words': [
+            {'word': 'water', 'answer': 'sawa', 'misses': 3},
+          ],
+        });
+      case ('GET', '/admin/reports/class'):
+        return _json({
+          'learners': learners.length,
+          'active_last_7_days': learners.length,
+          'lessons_completed': learners.isEmpty ? 0 : 4,
+          'quiz_average_percent': learners.isEmpty ? null : 80,
+          'modules': [
+            if (learners.isNotEmpty) ...[
+              {'title': 'Basic Greetings', 'learners': 1, 'started': 1, 'finished': 1, 'average_completion_percent': 100},
+              {'title': 'Numbers', 'learners': 1, 'started': 0, 'finished': 0, 'average_completion_percent': 0},
+            ],
+          ],
+          'missed_words': [
+            if (learners.isNotEmpty) {'word': 'water', 'answer': 'sawa', 'misses': 3},
+          ],
+        });
       case ('POST', '/admin/dictionary'):
         return _json({'id': 10, ...(jsonDecode(req.body) as Map<String, dynamic>)}, 201);
       case ('GET', '/admin/dictionary'):
@@ -435,7 +475,7 @@ void main() {
     await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('Verified words'), findsOneWidget);
-    for (final page in ['Modules', 'Dictionary', 'Security', 'Settings']) {
+    for (final page in ['Modules', 'Dictionary', 'Learners', 'Security', 'Settings']) {
       await tester.tap(find.byTooltip('Menu'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(page).last);
@@ -1353,5 +1393,47 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.text('1. Q?'), findsNothing);
+  });
+
+  // ---- Learners and class report (Phase 12, D8) ----
+
+  group('learners', () {
+    testWidgets('shows the class report and each learner, with details', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Learners').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Active this week'), findsOneWidget);
+      expect(find.text('80%'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^Basic Greetings: 100%')), findsOneWidget);
+      expect(find.text('Ana Reyes'), findsOneWidget);
+
+      await tester.tap(find.text('Ana Reyes'));
+      await tester.pumpAndSettle();
+      expect(find.text('ana@learnlite.test · @ana'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^Numbers: 0/5')), findsOneWidget);
+      expect(find.text('water → sawa (3×)'), findsOneWidget);
+    });
+
+    testWidgets('explains an empty list', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer()..learners = [];
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Learners').first);
+      await tester.pumpAndSettle();
+      expect(find.text('No learners have reported yet'), findsOneWidget);
+    });
+
+    testWidgets('roles without learners.view do not see or load the page', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer(roles: const ['CONTENT_MANAGER'], permissions: _contentManager);
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      expect(find.text('Learners'), findsNothing);
+      expect(server.to('GET', '/admin/learners'), isEmpty);
+    });
   });
 }

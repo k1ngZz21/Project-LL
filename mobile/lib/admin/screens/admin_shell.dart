@@ -7,11 +7,12 @@ import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 import 'dashboard_page.dart';
 import 'dictionary_page.dart';
+import 'learners_page.dart';
 import 'modules_page.dart';
 import 'security_page.dart';
 import 'settings_page.dart';
 
-enum AdminPage { dashboard, modules, dictionary, security, settings }
+enum AdminPage { dashboard, modules, dictionary, learners, security, settings }
 
 class _NavItem {
   const _NavItem(this.page, this.label, this.subtitle, this.icon, [this.permission]);
@@ -31,6 +32,8 @@ const _navItems = [
       Icons.menu_book_rounded, 'modules.view'),
   _NavItem(AdminPage.dictionary, 'Dictionary', 'Subanen vocabulary and its review status',
       Icons.translate_rounded, 'dictionary.view'),
+  _NavItem(AdminPage.learners, 'Learners', 'Progress learners report when their phones sync',
+      Icons.groups_rounded, 'learners.view'),
   // Every administrator can see and end their own sessions here.
   _NavItem(AdminPage.security, 'Security', 'Sessions, administrators and the audit log',
       Icons.shield_outlined),
@@ -125,6 +128,7 @@ class _AdminShellState extends State<AdminShell> {
         AdminPage.dashboard => DashboardPage(store: _store, onNavigate: _select),
         AdminPage.modules => ModulesPage(store: _store),
         AdminPage.dictionary => DictionaryPage(store: _store),
+        AdminPage.learners => LearnersPage(store: _store),
         AdminPage.security => SecurityPage(store: _store),
         AdminPage.settings => SettingsPage(store: _store),
       };
@@ -140,6 +144,8 @@ class _AdminShellState extends State<AdminShell> {
         await s.loadModules();
       case AdminPage.dictionary:
         await s.loadDictionary();
+      case AdminPage.learners:
+        await s.loadLearners();
       case AdminPage.security:
         await Future.wait([s.loadSecurity(), s.loadSessions(), s.loadAdmins(), s.loadAudit()]);
       case AdminPage.settings:
