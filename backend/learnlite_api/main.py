@@ -1331,12 +1331,47 @@ def _validation_detail(error: RequestValidationError) -> str:
     return "The request is invalid."
 
 
+def _check_storage_paths(settings: Settings) -> None:
+    """Refuses to start with storage inside a read-only deployment bundle.
+
+    On Vercel (which sets VERCEL=1) the code bundle, /var/task, is read-only,
+    so the local defaults under backend/data cannot work there. The paths
+    must be given explicitly; no location is chosen on the operator's behalf.
+    """
+    if not os.getenv("VERCEL"):
+        return
+    bundle = ROOT.resolve()
+    bundled = [
+        name
+        for name, path in (
+            ("LEARNLITE_DB_PATH", settings.database_path),
+            ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
+        )
+        if path.resolve().is_relative_to(bundle)
+    ]
+    if bundled:
+        raise RuntimeError(
+            "LearnLite storage is inside the read-only deployment bundle "
+            f"({bundle}). Set {' and '.join(bundled)} to a writable location in "
+            "this deployment's environment variables, then redeploy."
+        )
+
+
 def _make_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        initialize_db(settings.database_path)
-        admin_security.initialize(settings.database_path)
-        settings.resource_dir.mkdir(parents=True, exist_ok=True)
+        _check_storage_paths(settings)
+        try:
+            initialize_db(settings.database_path)
+            admin_security.initialize(settings.database_path)
+            settings.resource_dir.mkdir(parents=True, exist_ok=True)
+        except (OSError, sqlite3.OperationalError) as error:
+            raise RuntimeError(
+                "LearnLite cannot create its database or resource folder "
+                f"(database: {settings.database_path}, resources: "
+                f"{settings.resource_dir}): {error}. Check LEARNLITE_DB_PATH "
+                "and LEARNLITE_RESOURCE_DIR."
+            ) from error
         yield
 
     docs = settings.api_docs
