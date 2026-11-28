@@ -112,12 +112,8 @@ class _LoginScreenState extends State<LoginScreen> {
     // quick shell -> login switch. An attempt's own message takes priority.
     final error = _error ?? (_info == null ? widget.store.signOutReason : null);
     final narrow = MediaQuery.sizeOf(context).width < 480;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(GlassTokens.space4),
-            child: ConstrainedBox(
+    final wide = MediaQuery.sizeOf(context).width >= 1000;
+    final card = ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: GlassPanel(
                 opacity: 0.12,
@@ -277,12 +273,128 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
               ),
+            );
+    final form = Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(GlassTokens.space4),
+        child: card,
+      ),
+    );
+    return Scaffold(
+      body: SafeArea(
+        child: wide
+            ? Row(
+                children: [
+                  const Expanded(flex: 5, child: _BrandPanel()),
+                  Expanded(flex: 4, child: form),
+                ],
+              )
+            : form,
+      ),
+    );
+  }
+}
+
+/// Left half of the wide sign-in screen: the LearnLite story in the woven
+/// red, gold and black of Subanen textiles.
+class _BrandPanel extends StatelessWidget {
+  const _BrandPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(GlassTokens.radius + 4),
+        border: Border.all(color: GlassTokens.hairline),
+        gradient: LinearGradient(
+          colors: [
+            GlassTokens.accent2.withValues(alpha: 0.35),
+            GlassTokens.redDark.withValues(alpha: 0.18),
+            GlassTokens.panel.withValues(alpha: 0.9),
+          ],
+          stops: const [0, 0.45, 1],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(GlassTokens.radius + 4),
+        child: Stack(
+          children: [
+            const Positioned(
+              right: -120,
+              bottom: -120,
+              child: IgnorePointer(
+                child: SizedBox(width: 520, height: 520, child: CustomPaint(painter: _LoginDiamonds())),
+              ),
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(48, 44, 48, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      BrandMark(size: 42),
+                      SizedBox(width: 14),
+                      Text('LearnLite', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+                    ],
+                  ),
+                  const Spacer(),
+                  const GlassOverline('Administration'),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Keep the Subanen\nlanguage alive.',
+                    style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -1.2),
+                  ),
+                  const SizedBox(height: 18),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: const Text(
+                      'Publish lessons, review dictionary words with fluent speakers, '
+                      'and follow how learners progress, from one place.',
+                      style: TextStyle(fontSize: 15, height: 1.55, color: GlassTokens.textMuted),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  const SizedBox(width: 220, child: WovenBand(height: 4)),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _LoginDiamonds extends CustomPainter {
+  const _LoginDiamonds();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    for (var i = 0; i < 6; i++) {
+      final r = size.width / 2 - i * 34;
+      paint.color = (i.isEven ? GlassTokens.accent : GlassTokens.accent2).withValues(alpha: 0.22 - i * 0.03);
+      canvas.drawPath(
+        Path()
+          ..moveTo(c.dx, c.dy - r)
+          ..lineTo(c.dx + r, c.dy)
+          ..lineTo(c.dx, c.dy + r)
+          ..lineTo(c.dx - r, c.dy)
+          ..close(),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LoginDiamonds oldDelegate) => false;
 }
 
 class _Notice extends StatelessWidget {

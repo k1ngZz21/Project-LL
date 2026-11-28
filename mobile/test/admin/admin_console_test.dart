@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
@@ -13,6 +12,7 @@ import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/firebase_auth_core.dart';
 import 'package:learnlite/features/auth/auth_models.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1435,5 +1435,23 @@ void main() {
       expect(find.text('Learners'), findsNothing);
       expect(server.to('GET', '/admin/learners'), isEmpty);
     });
+  });
+
+  testWidgets('Ctrl+K opens the command palette and jumps to a page', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer();
+    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _signIn(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Go to Learners'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'dictio');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Go to Learners'), findsNothing);
+    expect(find.text('Kumusta'), findsOneWidget); // the Dictionary page
   });
 }

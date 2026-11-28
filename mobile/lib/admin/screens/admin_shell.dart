@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
+import 'command_palette.dart';
 import 'dashboard_page.dart';
 import 'dictionary_page.dart';
 import 'learners_page.dart';
@@ -17,6 +19,14 @@ enum AdminPage { dashboard, modules, dictionary, learners, security, settings }
 class _NavItem {
   const _NavItem(this.page, this.label, this.subtitle, this.icon, [this.permission]);
   final AdminPage page;
+
+  /// Sidebar section the page belongs to.
+  String get group => switch (page) {
+        AdminPage.dashboard => 'Overview',
+        AdminPage.modules || AdminPage.dictionary => 'Content',
+        AdminPage.learners => 'People',
+        AdminPage.security || AdminPage.settings => 'System',
+      };
   final String label;
   final String subtitle;
   final IconData icon;
@@ -83,6 +93,7 @@ class _AdminShellState extends State<AdminShell> {
       if (mounted) setState(() {}); // countdowns
     });
     _store.addListener(_onStoreChanged);
+    HardwareKeyboard.instance.addHandler(_onKey);
     // The shell is created fresh on every sign-in (the login screen only
     // switches to it after the server started an admin session), so this
     // greets each new admin session exactly once.
@@ -105,6 +116,7 @@ class _AdminShellState extends State<AdminShell> {
   void dispose() {
     _clock?.cancel();
     _store.removeListener(_onStoreChanged);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     super.dispose();
   }
 
@@ -134,6 +146,50 @@ class _AdminShellState extends State<AdminShell> {
       };
 
   void _select(AdminPage p) => setState(() => _selected = p);
+
+  /// Ctrl+K (Cmd+K on a Mac) opens the command palette from anywhere, even
+  /// when nothing has keyboard focus. Ignored while a dialog is open.
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) return false;
+    final keys = HardwareKeyboard.instance;
+    if (!keys.isControlPressed && !keys.isMetaPressed) return false;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
+    _openPalette();
+    return true;
+  }
+
+  void _openPalette() {
+    showCommandPalette(
+      context,
+      commands: [
+        for (final item in _visible)
+          PaletteCommand(
+            label: 'Go to ${item.label}',
+            hint: item.subtitle,
+            icon: item.icon,
+            run: () => _select(item.page),
+          ),
+        PaletteCommand(
+          label: 'Refresh this page',
+          hint: _current.label,
+          icon: Icons.refresh_rounded,
+          run: _refresh,
+        ),
+        PaletteCommand(
+          label: 'Sign out',
+          hint: _store.session?.email ?? '',
+          icon: Icons.logout_rounded,
+          run: _store.signOut,
+        ),
+      ],
+      searchDictionary: _store.can('dictionary.view')
+          ? (query) {
+              _store.loadDictionary(query);
+              _select(AdminPage.dictionary);
+            }
+          : null,
+    );
+  }
 
   Future<void> _refresh() async {
     final s = _store;
@@ -172,9 +228,10 @@ class _AdminShellState extends State<AdminShell> {
               showMenu: !wide,
               onRefresh: _refresh,
               onNavigate: _select,
+              onSearch: _openPalette,
             ),
             _SessionBanner(store: _store),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             Expanded(
               child: AnimatedSwitcher(
                 duration: GlassMotion.of(context, 250),
@@ -190,51 +247,53 @@ class _AdminShellState extends State<AdminShell> {
           ],
         );
 
-        return Scaffold(
+        final scaffold = Scaffold(
           drawer: wide
               ? null
               : Drawer(
-                  backgroundColor: Colors.transparent,
+                  backgroundColor: GlassTokens.panelRaised,
+                  width: 280,
                   child: SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Builder(
-                        builder: (drawerContext) => _Sidebar(
-                          items: visible,
-                          current: current.page,
-                          store: _store,
-                          onSelect: (p) {
-                            _select(p);
-                            Navigator.of(drawerContext).pop();
-                          },
-                        ),
+                    child: Builder(
+                      builder: (drawerContext) => _Sidebar(
+                        items: visible,
+                        current: current.page,
+                        store: _store,
+                        onSelect: (p) {
+                          _select(p);
+                          Navigator.of(drawerContext).pop();
+                        },
                       ),
                     ),
                   ),
                 ),
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: wide
-                  ? Row(
-                      children: [
-                        SizedBox(
-                          width: 248,
-                          child: _Sidebar(
-                            items: visible,
-                            current: current.page,
-                            store: _store,
-                            onSelect: _select,
-                          ),
+          body: wide
+              ? Row(
+                  children: [
+                    SizedBox(
+                      width: 256,
+                      child: _Sidebar(
+                        items: visible,
+                        current: current.page,
+                        store: _store,
+                        onSelect: _select,
+                      ),
+                    ),
+                    Expanded(
+                      child: SafeArea(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(32, 22, 32, 24),
+                          child: content,
                         ),
-                        const SizedBox(width: 16),
-                        Expanded(child: content),
-                      ],
-                    )
-                  : content,
-            ),
-          ),
+                      ),
+                    ),
+                  ],
+                )
+              : SafeArea(
+                  child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 16), child: content),
+                ),
         );
+        return scaffold;
       },
     );
   }
@@ -344,76 +403,139 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final identity = store.identity;
     final alerts = store.security.data?.alerts.length ?? 0;
-    return GlassPanel(
-      padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
+    final email = store.session?.email ?? '';
+    final groups = <String, List<_NavItem>>{};
+    for (final item in items) {
+      groups.putIfAbsent(item.group, () => []).add(item);
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: GlassTokens.panel.withValues(alpha: 0.88),
+        border: const Border(right: BorderSide(color: GlassTokens.hairline)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
-            children: [
-              BrandMark(size: 40),
-              SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('LearnLite', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                    Text('Admin console', style: TextStyle(color: GlassTokens.textMuted, fontSize: 12)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const WovenBand(height: 4),
-          const SizedBox(height: 22),
-          for (final item in items)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: _NavTile(
-                item: item,
-                selected: item.page == current,
-                badge: item.page == AdminPage.security ? alerts : 0,
-                onTap: () => onSelect(item.page),
-              ),
-            ),
-          const Spacer(),
-          _ServerPill(store: store),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      store.session?.email ?? '',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, color: GlassTokens.textMuted),
-                    ),
-                    if (identity != null)
+          const WovenBand(height: 3),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 22, 20, 8),
+            child: Row(
+              children: [
+                BrandMark(size: 38),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        identity.rolesLabel,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: GlassTokens.accent,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        'LearnLite',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
                       ),
+                      SizedBox(height: 2),
+                      Text('ADMIN CONSOLE', style: GlassTokens.overline),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              children: [
+                for (final entry in groups.entries) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
+                    child: Text(
+                      entry.key.toUpperCase(),
+                      style: GlassTokens.overline.copyWith(
+                        color: GlassTokens.textMuted.withValues(alpha: 0.55),
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ),
+                  for (final item in entry.value)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: _NavTile(
+                        item: item,
+                        selected: item.page == current,
+                        badge: item.page == AdminPage.security ? alerts : 0,
+                        onTap: () => onSelect(item.page),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: GlassTokens.hairline))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ServerPill(store: store),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    _Avatar(letter: email.isEmpty ? 'A' : email[0].toUpperCase(), size: 34),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            email,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          ),
+                          if (identity != null)
+                            Text(
+                              identity.rolesLabel,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5, color: GlassTokens.accent),
+                            ),
+                        ],
+                      ),
+                    ),
+                    GlassIconButton(
+                      icon: Icons.logout_rounded,
+                      tooltip: 'Sign out',
+                      color: GlassTokens.danger,
+                      onPressed: store.signOut,
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              GlassIconButton(
-                icon: Icons.logout_rounded,
-                tooltip: 'Sign out',
-                color: GlassTokens.danger,
-                onPressed: store.signOut,
-              ),
-            ],
+              ],
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Round monogram in LearnLite red with a gold rim.
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.letter, this.size = 36});
+
+  final String letter;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: GlassTokens.accentGradient,
+        border: Border.all(color: GlassTokens.accent.withValues(alpha: 0.6)),
+      ),
+      child: Text(
+        letter,
+        style: TextStyle(fontWeight: FontWeight.w800, color: GlassTokens.accent, fontSize: size * 0.4),
       ),
     );
   }
@@ -434,45 +556,34 @@ class _ServerPill extends StatelessWidget {
             : h.error != null
                 ? (GlassTokens.danger, 'Server offline')
                 : (GlassTokens.textMuted, 'Server unknown');
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)],
-            ),
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 6)],
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                Text(
-                  store.config.normalizedBaseUrl,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: GlassTokens.textMuted),
-                ),
-              ],
-            ),
+        ),
+        const SizedBox(width: 9),
+        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            store.config.normalizedBaseUrl.replaceFirst(RegExp('^https?://'), ''),
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 11, color: GlassTokens.textMuted),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _NavTile extends StatelessWidget {
+class _NavTile extends StatefulWidget {
   const _NavTile({required this.item, required this.selected, required this.onTap, this.badge = 0});
 
   final _NavItem item;
@@ -483,7 +594,17 @@ class _NavTile extends StatelessWidget {
   final int badge;
 
   @override
+  State<_NavTile> createState() => _NavTileState();
+}
+
+class _NavTileState extends State<_NavTile> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final selected = widget.selected;
+    final badge = widget.badge;
     return Semantics(
       selected: selected,
       button: true,
@@ -492,27 +613,43 @@ class _NavTile extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-          onTap: onTap,
+          onTap: widget.onTap,
+          onHover: (v) => setState(() => _hover = v),
+          hoverColor: Colors.transparent,
           child: AnimatedContainer(
-            duration: GlassMotion.of(context, 200),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            duration: GlassMotion.of(context, 180),
+            padding: const EdgeInsets.fromLTRB(0, 10, 12, 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-              color: selected ? GlassTokens.accent.withValues(alpha: 0.12) : Colors.transparent,
-              border: Border.all(
-                color: selected ? GlassTokens.accent.withValues(alpha: 0.45) : Colors.transparent,
-              ),
+              gradient: selected
+                  ? LinearGradient(
+                      colors: [GlassTokens.accent.withValues(alpha: 0.14), GlassTokens.accent.withValues(alpha: 0.02)],
+                    )
+                  : null,
+              color: !selected && _hover ? Colors.white.withValues(alpha: 0.04) : null,
             ),
             child: Row(
               children: [
-                Icon(item.icon, size: 20, color: selected ? GlassTokens.accent : GlassTokens.textMuted),
+                // Gold indicator on the active page.
+                AnimatedContainer(
+                  duration: GlassMotion.of(context, 180),
+                  width: 3,
+                  height: 18,
+                  margin: const EdgeInsets.only(right: 11),
+                  decoration: BoxDecoration(
+                    color: selected ? GlassTokens.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Icon(item.icon, size: 19, color: selected ? GlassTokens.accent : GlassTokens.textMuted),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     item.label,
                     style: TextStyle(
+                      fontSize: 14,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? GlassTokens.text : GlassTokens.textMuted,
+                      color: selected || _hover ? GlassTokens.text : GlassTokens.textMuted,
                     ),
                   ),
                 ),
@@ -534,6 +671,7 @@ class _TopBar extends StatefulWidget {
     required this.showMenu,
     required this.onRefresh,
     required this.onNavigate,
+    required this.onSearch,
   });
 
   final _NavItem item;
@@ -541,6 +679,7 @@ class _TopBar extends StatefulWidget {
   final bool showMenu;
   final Future<void> Function() onRefresh;
   final ValueChanged<AdminPage> onNavigate;
+  final VoidCallback onSearch;
 
   @override
   State<_TopBar> createState() => _TopBarState();
@@ -573,9 +712,12 @@ class _TopBarState extends State<_TopBar> {
     final identity = store.identity;
     final remaining = store.sessionRemaining;
     final narrow = MediaQuery.sizeOf(context).width < 560;
-    return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    final wideSearch = MediaQuery.sizeOf(context).width >= 1100;
+    return Container(
+      padding: const EdgeInsets.only(bottom: 16),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: GlassTokens.hairline))),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (widget.showMenu) ...[
             GlassIconButton(
@@ -590,20 +732,38 @@ class _TopBarState extends State<_TopBar> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (!narrow) ...[
+                  GlassOverline('${widget.item.group}  ·  ${_today()}'),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   widget.item.label,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  style: TextStyle(
+                    fontSize: narrow ? 21 : 28,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.6,
+                    height: 1.1,
+                  ),
                 ),
-                if (!narrow)
+                if (!narrow) ...[
+                  const SizedBox(height: 5),
                   Text(
                     widget.item.subtitle,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: GlassTokens.textMuted),
+                    style: const TextStyle(fontSize: 13, color: GlassTokens.textMuted),
                   ),
+                ],
               ],
             ),
           ),
+          if (wideSearch) ...[
+            _SearchButton(onTap: widget.onSearch),
+            const SizedBox(width: 10),
+          ] else ...[
+            GlassIconButton(icon: Icons.search_rounded, tooltip: 'Search (Ctrl+K)', onPressed: widget.onSearch),
+            const SizedBox(width: 8),
+          ],
           _refreshing
               ? const Padding(
                   padding: EdgeInsets.all(9),
@@ -680,22 +840,66 @@ class _TopBarState extends State<_TopBar> {
               const PopupMenuDivider(),
               _menuItem('logout', Icons.logout_rounded, 'Sign out'),
             ],
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: GlassTokens.accentGradient,
-                border: Border.all(color: GlassTokens.accent.withValues(alpha: 0.7)),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                email.isEmpty ? 'A' : email[0].toUpperCase(),
-                style: const TextStyle(fontWeight: FontWeight.w800, color: GlassTokens.accent),
-              ),
-            ),
+            child: _Avatar(letter: email.isEmpty ? 'A' : email[0].toUpperCase(), size: 36),
           ),
         ],
+      ),
+    );
+  }
+}
+
+String _today() {
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+      'September', 'October', 'November', 'December'];
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  final now = DateTime.now();
+  return '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
+}
+
+/// "Search or jump to…" field that opens the command palette.
+class _SearchButton extends StatelessWidget {
+  const _SearchButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Search or jump to a page (Ctrl+K)',
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.2),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.search_rounded, size: 17, color: GlassTokens.textMuted),
+                const SizedBox(width: 8),
+                const SizedBox(
+                  width: 170,
+                  child: Text('Search or jump to…', style: TextStyle(fontSize: 13, color: GlassTokens.textMuted)),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                  ),
+                  child: const Text('Ctrl K', style: TextStyle(fontSize: 11, color: GlassTokens.textMuted)),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

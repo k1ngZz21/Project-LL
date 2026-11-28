@@ -14,10 +14,10 @@ import 'package:flutter/material.dart';
 class GlassTokens {
   GlassTokens._();
 
-  static const double blur = 18;
-  static const double radius = 20;
-  static const double radiusSm = 12;
-  static const double borderWidth = 1.2;
+  static const double blur = 10;
+  static const double radius = 16;
+  static const double radiusSm = 10;
+  static const double borderWidth = 1;
 
   // Spacing scale (4-pt grid).
   static const double space1 = 4;
@@ -45,7 +45,30 @@ class GlassTokens {
   static const Color textMuted = Color(0xB3F3E9D8);
 
   /// Opaque surface for menus and dropdowns.
-  static const Color surface = Color(0xFF241D19);
+  static const Color surface = Color(0xFF221C18);
+
+  /// Page background: warm near-black.
+  static const Color ink = Color(0xFF0F0D0C);
+
+  /// Card surface, one step above [ink].
+  static const Color panel = Color(0xFF181412);
+
+  /// Raised surface: dialogs, the sidebar rail, hovered rows.
+  static const Color panelRaised = Color(0xFF1E1916);
+
+  /// Quiet dividers and card outlines.
+  static const Color hairline = Color(0x17FFFFFF);
+
+  /// Gold hairline for accents (active nav, section rules).
+  static const Color goldHairline = Color(0x59F5C518);
+
+  /// Small uppercase labels above titles and numbers ("overlines").
+  static const TextStyle overline = TextStyle(
+    color: accent,
+    fontSize: 11,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 1.6,
+  );
 
   /// Primary button / brand tile fill (red).
   static const LinearGradient accentGradient = LinearGradient(
@@ -95,10 +118,20 @@ ThemeData glassyTheme() {
     scaffoldBackgroundColor: Colors.transparent,
   );
   return base.copyWith(
-    textTheme: base.textTheme.apply(
-      bodyColor: GlassTokens.text,
-      displayColor: GlassTokens.text,
-    ),
+    textTheme: base.textTheme
+        .apply(bodyColor: GlassTokens.text, displayColor: GlassTokens.text)
+        .copyWith(
+          headlineSmall: base.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            color: GlassTokens.text,
+          ),
+          titleLarge: base.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: GlassTokens.text,
+          ),
+        ),
     iconTheme: const IconThemeData(color: GlassTokens.text),
     focusColor: GlassTokens.accent.withValues(alpha: 0.22),
     hoverColor: Colors.white.withValues(alpha: 0.06),
@@ -130,7 +163,9 @@ ThemeData glassyTheme() {
   );
 }
 
-/// Warm dark background with soft red and gold glows behind the glass.
+/// Warm near-black background: one soft red glow in a corner and a faint
+/// woven diamond lattice, echoing Subanen textiles without competing with
+/// the content.
 class GlassBackground extends StatelessWidget {
   const GlassBackground({super.key, required this.child});
 
@@ -140,24 +175,37 @@ class GlassBackground extends StatelessWidget {
   Widget build(BuildContext context) {
     return Stack(
       children: [
+        const Positioned.fill(child: ColoredBox(color: GlassTokens.ink)),
+        const _Orb(top: -220, left: -160, size: 560, color: Color(0xFFC8202A), strength: 0.16),
+        const _Orb(bottom: -260, right: -200, size: 620, color: Color(0xFFA3171F), strength: 0.10),
         const Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF111111), Color(0xFF1E1A17), Color(0xFF2A1012)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-          ),
+          child: IgnorePointer(child: CustomPaint(painter: _LatticePainter())),
         ),
-        const _Orb(top: -140, left: -100, size: 420, color: Color(0xFFC8202A)),
-        const _Orb(bottom: -160, right: -80, size: 460, color: Color(0xFFA3171F)),
-        const _Orb(top: 200, right: 160, size: 280, color: Color(0xFFF5C518), strength: 0.22),
         Positioned.fill(child: child),
       ],
     );
   }
+}
+
+/// Very faint diamond lattice (Subanen textile motif) over the background.
+class _LatticePainter extends CustomPainter {
+  const _LatticePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const step = 56.0;
+    final paint = Paint()
+      ..color = const Color(0x08F5C518)
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+    for (var x = -size.height; x < size.width + size.height; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), paint);
+      canvas.drawLine(Offset(x + size.height, 0), Offset(x, size.height), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LatticePainter oldDelegate) => false;
 }
 
 /// Thin woven band in LearnLite's red, gold, black and cream, echoing the
@@ -307,7 +355,11 @@ class GlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A calm, nearly opaque card with a hairline edge and a faint top light:
+    // modern and readable. [opacity] above the default raises it a step
+    // (dialogs, toasts).
     final br = BorderRadius.circular(radius);
+    final raised = opacity > 0.10;
     return ClipRRect(
       borderRadius: br,
       child: BackdropFilter(
@@ -320,21 +372,21 @@ class GlassPanel extends StatelessWidget {
             borderRadius: br,
             gradient: LinearGradient(
               colors: [
-                Colors.white.withValues(alpha: opacity + 0.06),
-                Colors.white.withValues(alpha: opacity * 0.4),
+                Color.alphaBlend(
+                  Colors.white.withValues(alpha: 0.035),
+                  raised ? GlassTokens.panelRaised : GlassTokens.panel,
+                ).withValues(alpha: 0.94),
+                (raised ? GlassTokens.panelRaised : GlassTokens.panel).withValues(alpha: 0.94),
               ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+              begin: Alignment.topCenter,
+              end: Alignment.center,
             ),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.18),
-              width: GlassTokens.borderWidth,
-            ),
+            border: Border.all(color: GlassTokens.hairline, width: GlassTokens.borderWidth),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 30,
-                offset: const Offset(0, 12),
+                color: Colors.black.withValues(alpha: raised ? 0.45 : 0.22),
+                blurRadius: raised ? 40 : 18,
+                offset: Offset(0, raised ? 18 : 6),
               ),
             ],
           ),
@@ -376,19 +428,26 @@ class _GlassButtonState extends State<GlassButton> {
     final enabled = widget.onPressed != null;
     final reduced = GlassMotion.reduced(context);
     final Gradient? gradient = switch (widget.variant) {
-      GlassButtonVariant.primary => GlassTokens.accentGradient,
+      GlassButtonVariant.primary => const LinearGradient(
+          colors: [Color(0xFFD42530), GlassTokens.accent2, GlassTokens.redDark],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
       GlassButtonVariant.danger => const LinearGradient(
-          colors: [Color(0xFFE5484D), Color(0xFF8E1218)],
+          colors: [Color(0xFFE5484D), Color(0xFFB4232A)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
         ),
       GlassButtonVariant.ghost => null,
     };
+    final foreground = gradient == null ? GlassTokens.text : Colors.white;
 
     final content = Row(
       mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         if (widget.icon != null) ...[
-          Icon(widget.icon, size: 18, color: Colors.white),
+          Icon(widget.icon, size: 17, color: gradient == null ? GlassTokens.accent : foreground),
           const SizedBox(width: 8),
         ],
         // Flexible: a long label wraps on a narrow screen instead of overflowing.
@@ -396,8 +455,9 @@ class _GlassButtonState extends State<GlassButton> {
           child: Text(
             widget.label,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: foreground,
+              fontSize: 13.5,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.2,
             ),
@@ -418,43 +478,44 @@ class _GlassButtonState extends State<GlassButton> {
       child: AnimatedOpacity(
         duration: duration,
         opacity: enabled ? 1 : 0.5,
-        child: AnimatedScale(
-          duration: duration,
-          scale: lit && !reduced ? 1.03 : 1,
-          child: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: glassFocusRing(_focused, GlassTokens.radiusSm),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: widget.onPressed,
-                onHover: (v) => setState(() => _hover = v),
-                onFocusChange: (v) => setState(() => _focused = v),
-                mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
-                borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-                focusColor: Colors.transparent,
-                hoverColor: Colors.transparent,
-                child: Ink(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  decoration: BoxDecoration(
-                    gradient: gradient,
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: glassFocusRing(_focused, GlassTokens.radiusSm),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: widget.onPressed,
+              onHover: (v) => setState(() => _hover = v),
+              onFocusChange: (v) => setState(() => _focused = v),
+              mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.forbidden,
+              borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+              focusColor: Colors.transparent,
+              hoverColor: Colors.transparent,
+              child: AnimatedContainer(
+                duration: duration,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                decoration: BoxDecoration(
+                  gradient: gradient,
+                  color: gradient == null
+                      ? Colors.white.withValues(alpha: lit ? 0.07 : 0.0)
+                      : null,
+                  borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+                  border: Border.all(
                     color: gradient == null
-                        ? Colors.white.withValues(alpha: lit ? 0.16 : 0.08)
-                        : null,
-                    borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-                    boxShadow: gradient == null
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: GlassTokens.accent2.withValues(alpha: lit ? 0.55 : 0.32),
-                              blurRadius: lit ? 24 : 14,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                        ? (lit ? GlassTokens.goldHairline : Colors.white.withValues(alpha: 0.16))
+                        : Colors.white.withValues(alpha: lit ? 0.28 : 0.14),
                   ),
-                  child: content,
+                  boxShadow: gradient == null
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: GlassTokens.accent2.withValues(alpha: lit ? 0.42 : 0.22),
+                            blurRadius: lit ? 18 : 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                 ),
+                child: content,
               ),
             ),
           ),
@@ -512,7 +573,7 @@ class _GlassTextFieldState extends State<GlassTextField> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    OutlineInputBorder border(Color c, [double width = 1.2]) => OutlineInputBorder(
+    OutlineInputBorder border(Color c, [double width = 1]) => OutlineInputBorder(
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
           borderSide: BorderSide(color: c, width: width),
         );
@@ -545,7 +606,7 @@ class _GlassTextFieldState extends State<GlassTextField> {
         floatingLabelStyle: const TextStyle(color: GlassTokens.accent),
         hintStyle: const TextStyle(color: GlassTokens.textMuted),
         errorStyle: const TextStyle(color: GlassTokens.danger),
-        prefixIcon: w.icon == null ? null : Icon(w.icon, color: GlassTokens.textMuted, size: 20),
+        prefixIcon: w.icon == null ? null : Icon(w.icon, color: GlassTokens.textMuted, size: 19),
         suffixIcon: w.obscure
             ? IconButton(
                 tooltip: _revealed ? 'Hide password' : 'Show password',
@@ -558,13 +619,14 @@ class _GlassTextFieldState extends State<GlassTextField> {
               )
             : null,
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.06),
-        enabledBorder: border(Colors.white.withValues(alpha: 0.18)),
-        disabledBorder: border(Colors.white.withValues(alpha: 0.08)),
-        focusedBorder: border(GlassTokens.accent, 1.8),
+        fillColor: Colors.black.withValues(alpha: 0.22),
+        hoverColor: Colors.white.withValues(alpha: 0.02),
+        enabledBorder: border(Colors.white.withValues(alpha: 0.12)),
+        disabledBorder: border(Colors.white.withValues(alpha: 0.06)),
+        focusedBorder: border(GlassTokens.accent, 1.4),
         errorBorder: border(GlassTokens.danger),
-        focusedErrorBorder: border(GlassTokens.danger, 1.8),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        focusedErrorBorder: border(GlassTokens.danger, 1.4),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       ),
     );
   }
@@ -579,15 +641,15 @@ class GlassBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
       ),
       child: Text(
         label,
-        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+        style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.2),
       ),
     );
   }
@@ -625,23 +687,24 @@ class _GlassIconButtonState extends State<GlassIconButton> {
         enabled: enabled,
         label: widget.tooltip,
         child: Material(
-          color: Colors.white.withValues(alpha: focused ? 0.14 : 0.06),
+          color: Colors.white.withValues(alpha: focused ? 0.10 : 0.03),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
             side: BorderSide(
-              color: focused ? GlassTokens.accent : Colors.white.withValues(alpha: 0.14),
+              color: focused ? GlassTokens.accent : Colors.white.withValues(alpha: 0.10),
               width: focused ? GlassTokens.focusRingWidth : 1,
             ),
           ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
+            hoverColor: Colors.white.withValues(alpha: 0.06),
             onTap: widget.onPressed,
             onFocusChange: (v) => setState(() => _focused = v),
             child: Padding(
               padding: const EdgeInsets.all(8),
               child: Icon(
                 widget.icon,
-                size: 18,
+                size: 17,
                 color: enabled
                     ? (widget.color ?? GlassTokens.text)
                     : GlassTokens.textMuted.withValues(alpha: 0.4),
@@ -700,11 +763,11 @@ class GlassSelectMenu<T> extends StatelessWidget {
           ),
       ],
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          color: Colors.white.withValues(alpha: 0.05),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+          color: Colors.black.withValues(alpha: 0.18),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -734,7 +797,7 @@ Future<T?> showGlassDialog<T>({
     context: context,
     barrierDismissible: dismissible,
     barrierLabel: title,
-    barrierColor: Colors.black.withValues(alpha: 0.5),
+    barrierColor: Colors.black.withValues(alpha: 0.62),
     transitionDuration: GlassMotion.of(context, 220),
     pageBuilder: (ctx, _, _) => Center(
       child: ConstrainedBox(
@@ -745,14 +808,25 @@ Future<T?> showGlassDialog<T>({
             type: MaterialType.transparency,
             child: GlassPanel(
               opacity: 0.14,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // Gold-to-red rule along the top edge.
+                  Container(
+                    height: 2,
+                    margin: const EdgeInsets.symmetric(horizontal: 40),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Color(0x00F5C518), GlassTokens.accent, GlassTokens.accent2, Color(0x00C8202A)],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
                   Text(
                     title,
-                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontSize: 20),
                   ),
                   const SizedBox(height: 16),
                   Flexible(child: SingleChildScrollView(child: content)),
@@ -791,31 +865,52 @@ void showGlassToast(
   IconData? icon,
   Duration duration = const Duration(seconds: 4),
 }) {
+  final width = MediaQuery.sizeOf(context).width;
+  final tint = color ?? GlassTokens.success;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       duration: duration,
       behavior: SnackBarBehavior.floating,
-      // Centered and narrow on wide screens, so it never covers the sidebar
-      // (its Sign out button sits at the bottom left).
-      width: MediaQuery.sizeOf(context).width >= 900 ? 440 : null,
+      // Bottom right on wide screens, clear of the sidebar (its Sign out
+      // button sits at the bottom left) and of the page content.
+      margin: width >= 900
+          ? EdgeInsets.only(left: width - 420 - 24, right: 24, bottom: 24)
+          : const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: EdgeInsets.zero,
       backgroundColor: Colors.transparent,
       elevation: 0,
       content: GlassPanel(
         opacity: 0.18,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: EdgeInsets.zero,
         radius: GlassTokens.radiusSm,
-        child: Row(
-          children: [
-            Icon(
-              icon ?? (color == GlassTokens.danger ? Icons.error_rounded : Icons.check_circle),
-              color: color ?? GlassTokens.success,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(message, style: const TextStyle(color: GlassTokens.text)),
-            ),
-          ],
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 3, color: tint),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon ?? (color == GlassTokens.danger ? Icons.error_rounded : Icons.check_circle),
+                        color: tint,
+                        size: 19,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          message,
+                          style: const TextStyle(color: GlassTokens.text, fontSize: 13.5, height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -854,13 +949,13 @@ class GlassMessage extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: color.withValues(alpha: 0.14),
-                  border: Border.all(color: color.withValues(alpha: 0.35)),
+                  color: color.withValues(alpha: 0.08),
+                  border: Border.all(color: color.withValues(alpha: 0.22)),
                 ),
-                child: Icon(icon, color: color, size: 28),
+                child: Icon(icon, color: color, size: 26),
               ),
               const SizedBox(height: 14),
               Text(
@@ -901,10 +996,13 @@ class GlassSectionTitle extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              Text(
+                title,
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, letterSpacing: -0.1),
+              ),
               if (subtitle != null) ...[
-                const SizedBox(height: 2),
-                Text(subtitle!, style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13)),
+                const SizedBox(height: 3),
+                Text(subtitle!, style: const TextStyle(color: GlassTokens.textMuted, fontSize: 12.5)),
               ],
             ],
           ),
@@ -952,18 +1050,18 @@ class GlassChip extends StatelessWidget {
       child: Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
         onTap: onTap,
         child: AnimatedContainer(
           duration: GlassMotion.of(context, 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
             color: selected
-                ? GlassTokens.accent.withValues(alpha: 0.18)
-                : Colors.white.withValues(alpha: 0.05),
+                ? GlassTokens.accent.withValues(alpha: 0.12)
+                : Colors.transparent,
             border: Border.all(
-              color: selected ? GlassTokens.accent : Colors.white.withValues(alpha: 0.16),
+              color: selected ? GlassTokens.goldHairline : Colors.white.withValues(alpha: 0.10),
             ),
           ),
           child: Text(
@@ -1012,4 +1110,34 @@ Future<bool> confirmGlass(
     ],
   );
   return ok == true;
+}
+
+/// Small uppercase gold label set above a title or number, with a short
+/// gold rule: the classic editorial touch of the admin interface.
+class GlassOverline extends StatelessWidget {
+  const GlassOverline(this.text, {super.key, this.color = GlassTokens.accent, this.rule = true});
+
+  final String text;
+  final Color color;
+  final bool rule;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (rule) ...[
+          Container(width: 14, height: 1.5, color: color.withValues(alpha: 0.7)),
+          const SizedBox(width: 8),
+        ],
+        Flexible(
+          child: Text(
+            text.toUpperCase(),
+            overflow: TextOverflow.ellipsis,
+            style: GlassTokens.overline.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
 }

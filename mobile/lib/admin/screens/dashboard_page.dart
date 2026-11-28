@@ -108,10 +108,10 @@ class _DashboardBody extends StatelessWidget {
     ];
     return LayoutBuilder(
       builder: (context, c) {
-        final cols = c.maxWidth >= 1100 ? 3 : 2;
+        final cols = c.maxWidth >= 1100 ? 6 : c.maxWidth >= 700 ? 3 : 2;
         final compact = c.maxWidth < 560;
         final wide = c.maxWidth >= 900;
-        final gap = compact ? 12.0 : 16.0;
+        final gap = compact ? 12.0 : 18.0;
         final cardW = (c.maxWidth - gap * (cols - 1)) / cols;
         final publishing = _PublishingCard(
           data: data,
@@ -180,6 +180,11 @@ class _AccessCard extends StatelessWidget {
   final AdminIdentity identity;
   final List<Widget> actions;
 
+  static String _greeting() {
+    final h = DateTime.now().hour;
+    return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  }
+
   @override
   Widget build(BuildContext context) {
     final role = identity.roles.isEmpty ? null : identity.roles.first;
@@ -187,38 +192,119 @@ class _AccessCard extends StatelessWidget {
       'modules.edit', 'modules.publish', 'modules.delete', 'dictionary.edit',
       'dictionary.verify', 'dictionary.hide', 'admins.manage',
     ]);
-    return GlassPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.admin_panel_settings_rounded, color: GlassTokens.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'You are signed in as ${identity.rolesLabel}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+    final wide = MediaQuery.sizeOf(context).width >= 1100;
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const GlassOverline('Welcome back'),
+        const SizedBox(height: 10),
+        Text(
+          _greeting(),
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.1),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Icon(Icons.admin_panel_settings_rounded, color: GlassTokens.accent, size: 18),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'You are signed in as ${identity.rolesLabel}',
+                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            [
-              if (role != null && roleInfo[role] != null) roleInfo[role]!.$2,
-              if (readOnly) 'Your access is read-only.',
-            ].join('. '),
-            style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13),
-          ),
-          if (actions.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Wrap(spacing: 12, runSpacing: 12, children: actions),
+            ),
           ],
-        ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            if (role != null && roleInfo[role] != null) roleInfo[role]!.$2,
+            if (readOnly) 'Your access is read-only.',
+          ].join('. '),
+          style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13),
+        ),
+      ],
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(GlassTokens.radius),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(GlassTokens.radius),
+          border: Border.all(color: GlassTokens.hairline),
+          gradient: LinearGradient(
+            colors: [
+              GlassTokens.accent2.withValues(alpha: 0.22),
+              GlassTokens.panel.withValues(alpha: 0.94),
+              GlassTokens.panel.withValues(alpha: 0.94),
+            ],
+            stops: const [0, 0.55, 1],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: Stack(
+          children: [
+            // Woven diamond accent in the corner.
+            const Positioned(
+              right: -30,
+              top: -30,
+              child: IgnorePointer(
+                child: SizedBox(width: 200, height: 200, child: CustomPaint(painter: _DiamondPainter())),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
+              child: wide && actions.isNotEmpty
+                  ? Row(
+                      children: [
+                        Expanded(child: text),
+                        const SizedBox(width: 24),
+                        Wrap(spacing: 10, runSpacing: 10, children: actions),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        text,
+                        if (actions.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Wrap(spacing: 10, runSpacing: 10, children: actions),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// Nested gold diamonds, the Subanen woven motif, drawn faintly.
+class _DiamondPainter extends CustomPainter {
+  const _DiamondPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    for (var i = 0; i < 4; i++) {
+      final r = size.width / 2 - i * 22;
+      paint.color = (i.isEven ? GlassTokens.accent : GlassTokens.accent2).withValues(alpha: 0.16 - i * 0.025);
+      final path = Path()
+        ..moveTo(c.dx, c.dy - r)
+        ..lineTo(c.dx + r, c.dy)
+        ..lineTo(c.dx, c.dy + r)
+        ..lineTo(c.dx - r, c.dy)
+        ..close();
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DiamondPainter oldDelegate) => false;
 }
 
 /// Security notifications on the dashboard, for roles that may see them.
@@ -234,6 +320,7 @@ class _SecurityCard extends StatelessWidget {
     final alerts = o?.alerts ?? const <String>[];
     final ok = o != null && alerts.isEmpty;
     return GlassPanel(
+      padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -310,61 +397,68 @@ class _StatCard extends StatelessWidget {
   final _Stat stat;
   final int delay;
 
-  /// Phone layout: icon above the number, smaller padding.
+  /// Phone layout: smaller padding and number.
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final iconSize = compact ? 36.0 : 48.0;
-    final icon = Container(
-      width: iconSize,
-      height: iconSize,
-      decoration: BoxDecoration(
-        color: stat.color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(compact ? 10 : 14),
-        border: Border.all(color: stat.color.withValues(alpha: 0.4)),
-      ),
-      child: Icon(stat.icon, color: stat.color, size: compact ? 18 : 24),
-    );
-    final text = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          stat.label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: GlassTokens.textMuted, fontSize: compact ? 12 : 14),
-        ),
-        const SizedBox(height: 4),
-        TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: stat.value.toDouble()),
-          duration: GlassMotion.of(context, 600 + delay * 60),
-          curve: Curves.easeOutCubic,
-          builder: (_, v, _) => Text(
-            v.round().toString(),
-            style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.w800),
-          ),
-        ),
-      ],
-    );
     return GlassPanel(
-      padding: EdgeInsets.all(compact ? 14 : 20),
+      padding: EdgeInsets.fromLTRB(compact ? 14 : 18, compact ? 14 : 16, compact ? 12 : 14, compact ? 14 : 18),
       child: Semantics(
         label: '${stat.label}: ${stat.value}',
         excludeSemantics: true,
-        child: compact
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [icon, const SizedBox(height: 10), text],
-            )
-          : Row(children: [icon, const SizedBox(width: 16), Expanded(child: text)]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    stat.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: GlassTokens.textMuted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+                Icon(stat.icon, color: stat.color.withValues(alpha: 0.85), size: 17),
+              ],
+            ),
+            SizedBox(height: compact ? 8 : 12),
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: stat.value.toDouble()),
+              duration: GlassMotion.of(context, 600 + delay * 60),
+              curve: Curves.easeOutCubic,
+              builder: (_, v, _) => Text(
+                v.round().toString(),
+                style: TextStyle(
+                  fontSize: compact ? 26 : 32,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.8,
+                  height: 1,
+                ),
+              ),
+            ),
+            SizedBox(height: compact ? 10 : 14),
+            // Thin colour rule: ties each figure to its meaning.
+            Container(
+              height: 2,
+              width: 28,
+              decoration: BoxDecoration(color: stat.color, borderRadius: BorderRadius.circular(2)),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _Bar extends StatelessWidget {
-  const _Bar({required this.fraction, this.color, this.height = 12});
+  const _Bar({required this.fraction, this.color, this.height = 8});
 
   final double fraction;
   final Color? color;
@@ -376,7 +470,7 @@ class _Bar extends StatelessWidget {
       borderRadius: BorderRadius.circular(height),
       child: Container(
         height: height,
-        color: Colors.white.withValues(alpha: 0.08),
+        color: Colors.white.withValues(alpha: 0.06),
         alignment: Alignment.centerLeft,
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: fraction.clamp(0, 1).toDouble()),
@@ -430,7 +524,13 @@ class _PublishingCard extends StatelessWidget {
             children: [
               Text(
                 '${(pct * 100).round()}%',
-                style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: GlassTokens.accent),
+                style: const TextStyle(
+                  fontSize: 38,
+                  fontWeight: FontWeight.w800,
+                  color: GlassTokens.accent,
+                  letterSpacing: -1,
+                  height: 1,
+                ),
               ),
               const SizedBox(width: 10),
               Flexible(
@@ -487,7 +587,7 @@ class _ActivityCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            _Bar(fraction: value / maxV, color: color, height: 10),
+            _Bar(fraction: value / maxV, color: color, height: 6),
             const SizedBox(height: 16),
           ],
         ],
