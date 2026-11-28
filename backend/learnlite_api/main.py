@@ -1466,6 +1466,12 @@ def _make_app(settings: Settings) -> FastAPI:
     def perm(name: str):
         return security.require(admin_context, name)
 
+    @app.get("/", include_in_schema=False)
+    def root() -> dict[str, str]:
+        # Opening the server address in a browser (for example Vercel's
+        # "Visit") shows what this is instead of a bare 404. No data here.
+        return {"service": "LearnLite API", "status": "running", "health": "/health"}
+
     @app.get("/health")
     def health() -> dict[str, Any]:
         with db() as connection:
@@ -2800,6 +2806,7 @@ def _make_app(settings: Settings) -> FastAPI:
 # /docs and /openapi.json pages describe whatever remains.
 BRIDGE_PATHS = frozenset(
     {
+        "/",
         "/health",
         "/auth/role",
         "/ai/chat",
