@@ -5,10 +5,15 @@ import 'data/admin_store.dart';
 import 'glassy/glassy.dart';
 import 'screens/admin_shell.dart';
 import 'screens/login_screen.dart';
+import '../core/startup/startup_progress.dart';
+import '../widgets/startup_screen.dart';
 
 /// Starts the admin interface on the shared Firebase Authentication.
-Future<AdminStore> createAdminStore() async {
+Future<AdminStore> createAdminStore({StartupProgress? progress}) async {
+  progress?.begin(StartupProgress.firebase);
   final (:auth, :error) = await LearnLiteFirebase.initializeAuth();
+  progress?.complete(StartupProgress.firebase);
+  if (error != null) progress?.note('Sign-in is unavailable: $error');
   return AdminStore(
     identity: auth == null ? null : PluginFirebaseIdentity(auth),
     identityError: error,
@@ -21,9 +26,12 @@ Future<AdminStore> createAdminStore() async {
 /// interface is shown only in [AdminAuthState.authenticated], which the
 /// store enters after the backend accepted the administrator and the session.
 class AdminApp extends StatefulWidget {
-  const AdminApp({super.key, required this.store});
+  const AdminApp({super.key, required this.store, this.startup});
 
   final AdminStore store;
+
+  /// The remaining startup stage (checking a saved session).
+  final StartupProgress? startup;
 
   @override
   State<AdminApp> createState() => _AdminAppState();
@@ -34,7 +42,27 @@ class _AdminAppState extends State<AdminApp> {
   void initState() {
     super.initState();
     // Resume a stored session if the backend still accepts it.
+    widget.startup?.begin(StartupProgress.session);
+    widget.store.addListener(_onStore);
     widget.store.restore();
+    _onStore();
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStore);
+    super.dispose();
+  }
+
+  /// The session check is done once restore() settles (dashboard, login,
+  /// or an error with Retry on the login screen).
+  void _onStore() {
+    if (!widget.store.busy) widget.startup?.complete(StartupProgress.session);
+  }
+
+  bool get _starting {
+    final startup = widget.startup;
+    return startup != null && !startup.finished && widget.store.busy;
   }
 
   @override
@@ -50,39 +78,16 @@ class _AdminAppState extends State<AdminApp> {
         builder: (context, _) => AnimatedSwitcher(
           duration: const Duration(milliseconds: 350),
           child: switch (store.authState) {
-            AdminAuthState.initializing => const _RestoringScreen(key: ValueKey('restoring')),
+            _ when _starting || store.authState == AdminAuthState.initializing => StartupScreen(
+                key: const ValueKey('restoring'),
+                title: 'LearnLite Admin',
+                progress: _starting ? widget.startup : null,
+                status: 'Checking your session…',
+              ),
             AdminAuthState.authenticated when store.signedIn =>
               AdminShell(key: const ValueKey('shell'), store: store),
             _ => LoginScreen(key: const ValueKey('login'), store: store),
           },
-        ),
-      ),
-    );
-  }
-}
-
-/// Shown while a stored session is checked with Firebase and the backend.
-class _RestoringScreen extends StatelessWidget {
-  const _RestoringScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: GlassPanel(
-          padding: EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              BrandMark(size: 56),
-              SizedBox(height: 18),
-              Text('LearnLite Admin', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              SizedBox(height: 14),
-              SizedBox(width: 160, child: LinearProgressIndicator(minHeight: 2)),
-              SizedBox(height: 10),
-              Text('Checking your session…', style: TextStyle(color: GlassTokens.textMuted)),
-            ],
-          ),
         ),
       ),
     );

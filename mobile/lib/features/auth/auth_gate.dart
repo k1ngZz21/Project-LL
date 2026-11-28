@@ -2,25 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../../admin/data/admin_store.dart';
 import '../../admin/learnlite/config.dart';
-import '../../app/app_colors.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/auth/firebase_auth_core.dart';
 import '../../app/app_navigation.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/glass_edge_frame.dart';
-import '../../widgets/learnlite_brand_mark.dart';
 import 'auth_gateway.dart';
 import 'avatar_creation_screen.dart';
 import 'email_verification_screen.dart';
 import 'login_screen.dart';
 import 'registration_screen.dart';
 import 'role_router.dart';
+import '../../core/startup/startup_progress.dart';
+import '../../widgets/startup_screen.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({
     required this.gateway,
     this.roleClientFactory,
     this.adminStoreFactory,
+    this.startup,
     super.key,
   });
 
@@ -31,6 +31,10 @@ class AuthGate extends StatefulWidget {
   /// address in this build.
   final AccountRoleClient? Function()? roleClientFactory;
   final AdminStore Function()? adminStoreFactory;
+
+  /// Startup stages still to report (sign-in, profile, role) while the first
+  /// screen is prepared. Null in tests and after startup.
+  final StartupProgress? startup;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -130,9 +134,12 @@ class _AuthGateState extends State<AuthGate>
       stream: _authStates,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const _LearnLiteSplash();
+          _startup?.begin(StartupProgress.session);
+          return _splash('Restoring your sign-in');
         }
+        _startup?.complete(StartupProgress.session);
         if (snapshot.hasError) {
+          _startup?.finishRemaining();
           return LoginScreen(
             authGateway: widget.gateway,
             initialErrorMessage:
@@ -140,6 +147,8 @@ class _AuthGateState extends State<AuthGate>
           );
         }
         if (snapshot.data == null) {
+          // Signed out: no profile or role to load. Login or guest opens.
+          _startup?.finishRemaining();
           _profileUid = null;
           _verifiedUid = null;
           _profileFuture = null;
@@ -158,6 +167,8 @@ class _AuthGateState extends State<AuthGate>
           if (session.email != null &&
               !session.emailVerified &&
               _verifiedUid != session.uid) {
+            // Restricted until verified: no dashboard, no role check.
+            _startup?.finishRemaining();
             return EmailVerificationScreen(
               email: session.email!,
               authGateway: widget.gateway,
@@ -182,9 +193,12 @@ class _AuthGateState extends State<AuthGate>
             future: _profileFuture,
             builder: (context, profileSnapshot) {
               if (profileSnapshot.connectionState == ConnectionState.waiting) {
-                return const _LearnLiteSplash();
+                _startup?.begin(StartupProgress.profile);
+                return _splash('Loading your profile');
               }
+              _startup?.complete(StartupProgress.profile);
               if (profileSnapshot.hasError || !profileSnapshot.hasData) {
+                _startup?.finishRemaining();
                 return _ProfileLoadFailure(
                   message: profileSnapshot.error is AuthFailure
                       ? (profileSnapshot.error as AuthFailure).message
@@ -200,6 +214,7 @@ class _AuthGateState extends State<AuthGate>
               }
               final profile = _savedProfile ?? profileSnapshot.data!;
               if (!profile.avatarCompleted) {
+                _startup?.finishRemaining();
                 return AvatarCreationScreen(
                   profile: profile,
                   authGateway: widget.gateway,
@@ -214,6 +229,7 @@ class _AuthGateState extends State<AuthGate>
                 uid: session.uid,
                 roleClient: _roleClient,
                 adminStoreFactory: _adminStore,
+                startup: _startup,
                 learnerView: AppShell(
                   profile: profile,
                   authGateway: widget.gateway,
@@ -245,6 +261,16 @@ class _AuthGateState extends State<AuthGate>
       },
     );
   }
+
+  /// The startup progress while startup is still running, else null.
+  StartupProgress? get _startup {
+    final startup = widget.startup;
+    return startup == null || startup.finished ? null : startup;
+  }
+
+  /// The startup screen: with real stage progress during startup, or with
+  /// only [status] and an indeterminate bar afterwards.
+  Widget _splash(String status) => StartupScreen(progress: _startup, status: '$status…');
 
   AccountRoleClient? get _roleClient {
     final factory = widget.roleClientFactory;
@@ -283,46 +309,6 @@ class _AuthGateState extends State<AuthGate>
       }
     }
   }
-}
-
-class _LearnLiteSplash extends StatelessWidget {
-  const _LearnLiteSplash();
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const DecorativeBorder(height: 12),
-                const SizedBox(height: 32),
-                const LearnLiteBrandMark(size: 76),
-                const SizedBox(height: 16),
-                Text(
-                  'LearnLite',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: AppColors.primary,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text('Preparing your learning space…'),
-                const SizedBox(height: 24),
-                const CircularProgressIndicator(color: AppColors.primary),
-                const SizedBox(height: 32),
-                const DecorativeBorder(height: 12),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class _ProfileLoadFailure extends StatelessWidget {

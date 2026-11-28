@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
 import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
@@ -12,7 +13,9 @@ import 'package:learnlite/admin/learnlite/learnlite_api.dart';
 import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/account_role.dart';
 import 'package:learnlite/core/auth/firebase_auth_core.dart';
+import 'package:learnlite/core/startup/startup_progress.dart';
 import 'package:learnlite/features/auth/role_router.dart';
+import 'package:learnlite/widgets/startup_screen.dart';
 
 import 'admin_console_test.dart' show FakeServer;
 
@@ -48,6 +51,7 @@ Future<void> _pumpRouter(
   WidgetTester tester, {
   required AccountRoleClient? client,
   required FakeServer server,
+  StartupProgress? startup,
 }) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
@@ -63,6 +67,7 @@ Future<void> _pumpRouter(
         identity: server.identity,
       ),
       learnerView: _learnerView,
+      startup: startup,
     ),
   ));
   await tester.pumpAndSettle();
@@ -134,6 +139,43 @@ void main() {
       await _unmount(tester);
     });
 
+    testWidgets('the role check is the last startup stage; an Admin opens the admin dashboard at 100%', (tester) async {
+      final startup = StartupProgress.student();
+      for (final s in startup.stages.take(startup.total - 1)) {
+        startup.complete(s.id);
+      }
+      final server = FakeServer(roles: const ['ADMIN'], permissions: const ['dashboard.view']);
+      final role = Completer<http.Response>();
+      final client = AccountRoleClient(
+        apiBaseUrl: 'http://learnlite.test:8000',
+        idToken: () async => 'id-token',
+        client: MockClient((_) => role.future),
+      );
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        home: RoleRouter(
+          uid: 'uid-123',
+          roleClient: client,
+          adminStoreFactory: () => AdminStore(
+            vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity),
+          learnerView: _learnerView,
+          startup: startup,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Checking your account'), findsOneWidget);
+      expect(find.text('87%'), findsOneWidget);
+      expect(find.text('Step 8 of 8'), findsOneWidget);
+      role.complete(_json(_role(['ADMIN'], ['dashboard.view'])));
+      await tester.pumpAndSettle();
+      expect(startup.finished, isTrue);
+      expect(find.byType(AdminShell), findsOneWidget);
+      await _unmount(tester);
+      startup.dispose();
+    });
     testWidgets('a Super Admin and an Analyst see their role', (tester) async {
       final analyst = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
       await _pumpRouter(
@@ -251,8 +293,25 @@ void main() {
     });
   });
 
-  group('web admin sign-in with a learner account', () {
-    test('explains that learners use the Android app and grants nothing', () async {
+  group('web admin startup', () {
+    testWidgets('the saved-session check completes startup and the login screen opens', (tester) async {
+      final startup = StartupProgress.admin()..complete(StartupProgress.firebase);
+      final server = FakeServer();
+      final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AdminApp(store: store, startup: startup));
+      await tester.pumpAndSettle();
+      expect(startup.finished, isTrue);
+      expect(startup.percent, 100);
+      expect(find.byType(StartupScreen), findsNothing);
+      expect(store.authState, AdminAuthState.unauthenticated);
+      startup.dispose();
+    });
+  });
+
+  group('web admin sign-in with a learner account', () {    test('explains that learners use the Android app and grants nothing', () async {
       final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
       final store = AdminStore(
         vault: MemorySessionVault(),

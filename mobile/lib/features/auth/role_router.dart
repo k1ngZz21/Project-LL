@@ -6,6 +6,8 @@ import '../../admin/data/admin_store.dart';
 import '../../admin/glassy/glassy.dart';
 import '../../admin/screens/admin_shell.dart';
 import '../../core/auth/account_role.dart';
+import '../../core/startup/startup_progress.dart';
+import '../../widgets/startup_screen.dart';
 
 /// After the one shared LearnLite sign-in, sends the account to its
 /// dashboard: administrators (Super Admin, Admin, Analyst, ...) to the admin
@@ -22,6 +24,7 @@ class RoleRouter extends StatefulWidget {
     required this.learnerView,
     required this.roleClient,
     required this.adminStoreFactory,
+    this.startup,
     super.key,
   });
 
@@ -31,6 +34,9 @@ class RoleRouter extends StatefulWidget {
   /// Null when this build has no usable classroom server address.
   final AccountRoleClient? roleClient;
   final AdminStore Function() adminStoreFactory;
+
+  /// Startup progress; the role check is its last stage.
+  final StartupProgress? startup;
 
   @override
   State<RoleRouter> createState() => _RoleRouterState();
@@ -50,8 +56,10 @@ class _RoleRouterState extends State<RoleRouter> {
     final client = widget.roleClient;
     if (client == null || !client.isConfigured) {
       _mode = _Mode.learner;
+      widget.startup?.skip(StartupProgress.role);
     } else {
       _mode = _Mode.checking;
+      widget.startup?.begin(StartupProgress.role);
       unawaited(_check(client));
     }
   }
@@ -76,12 +84,14 @@ class _RoleRouterState extends State<RoleRouter> {
       if (role.isAdmin) {
         AdminAccess.openDashboard = _openAdmin;
         await _openAdmin();
+        widget.startup?.complete(StartupProgress.role);
         return;
       }
     } catch (_) {
       // Server missing, offline or old, or no token: learner dashboard,
       // which works offline. Nobody is treated as an administrator.
     }
+    widget.startup?.complete(StartupProgress.role);
     if (mounted) setState(() => _mode = _Mode.learner);
   }
 
@@ -95,9 +105,13 @@ class _RoleRouterState extends State<RoleRouter> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _mode = _Mode.learner);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('The admin dashboard could not be opened. $error')),
-      );
+      // After the learner view (and its Scaffold) is built.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('The admin dashboard could not be opened. $error')),
+        );
+      });
     }
   }
 
@@ -121,7 +135,11 @@ class _RoleRouterState extends State<RoleRouter> {
         return widget.learnerView;
       case _Mode.checking:
       case _Mode.openingAdmin:
-        return _Checking(admin: _mode == _Mode.openingAdmin);
+        final startup = widget.startup;
+        return StartupScreen(
+          progress: startup == null || startup.finished ? null : startup,
+          status: _mode == _Mode.openingAdmin ? 'Opening the admin dashboard…' : 'Checking your account…',
+        );
       case _Mode.admin:
         return Theme(
           data: glassyTheme(),
@@ -136,25 +154,6 @@ class _RoleRouterState extends State<RoleRouter> {
         );
     }
   }
-}
-
-class _Checking extends StatelessWidget {
-  const _Checking({required this.admin});
-  final bool admin;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              Text(admin ? 'Opening the admin dashboard…' : 'Checking your account…'),
-            ],
-          ),
-        ),
-      );
 }
 
 class _AdminBanner extends StatelessWidget {

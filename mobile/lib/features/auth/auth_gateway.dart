@@ -20,6 +20,7 @@ import '../../core/learning_database.dart';
 import '../../core/local_day.dart';
 import '../../core/offline_content_store.dart';
 import '../../core/server_content_sync.dart';
+import '../../core/startup/startup_progress.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
 import '../tutor/tutor_gateway.dart';
@@ -124,26 +125,42 @@ class FirebaseAuthGateway
   /// The student interface. On the web LearnLite runs the admin interface
   /// instead (see `main.dart`); the learner app needs SQLite, which the web
   /// build does not have.
-  static Future<AuthGateway> initialize() async {
+  ///
+  /// [progress] receives each real startup stage (see [StartupProgress]);
+  /// a failure there is rethrown so the startup screen can offer a retry.
+  static Future<AuthGateway> initialize({StartupProgress? progress}) async {
     if (kIsWeb) {
       return const UnavailableAuthGateway();
     }
+    Future<T> stage<T>(String id, Future<T> Function() task, String failure) =>
+        progress == null ? task() : progress.run(id, task, failure: failure);
 
     // Startup timing (debug and profile builds only) so slow steps are
     // measured rather than guessed.
     final timer = _StartupTimer();
     final database = LearningDatabase.instance;
-    await database.database;
+    await stage(
+      StartupProgress.database,
+      () => database.database,
+      'Your learning database could not be opened. Check that the phone has free storage, then try again.',
+    );
     timer.lap('open database');
-    await database.seedVocabularyIfChanged(LocalVocabularyRepository());
+    await stage(
+      StartupProgress.vocabulary,
+      () => database.seedVocabularyIfChanged(LocalVocabularyRepository()),
+      'The vocabulary list could not be prepared. Try again.',
+    );
     timer.lap('vocabulary seed check');
-    await _migrateLegacyCache(database, OfflineContentStore());
-    timer.lap('legacy cache check');
-    // The old "Offline Study Guide" taught the app's own tools (SQLite,
-    // Firebase), not Subanen, so it is no longer offered. Devices that have
-    // it keep its records, but it is hidden from the learner.
-    await database.retireBundledModule(bundledOfflineModuleKey);
-    timer.lap('bundled module');
+    await stage(StartupProgress.savedData, () async {
+      await _migrateLegacyCache(database, OfflineContentStore());
+      timer.lap('legacy cache check');
+      // The old "Offline Study Guide" taught the app's own tools (SQLite,
+      // Firebase), not Subanen, so it is no longer offered. Devices that have
+      // it keep its records, but it is hidden from the learner.
+      await database.retireBundledModule(bundledOfflineModuleKey);
+      timer.lap('bundled module');
+    }, 'Your saved learning data could not be checked. Try again.');
+    progress?.begin(StartupProgress.lessons);
     try {
       await database.seedWorkbookModulesIfChanged(LocalVocabularyRepository());
     } on Exception catch (error) {
@@ -151,9 +168,16 @@ class FirebaseAuthGateway
       // retries because the fingerprint was not stored.
       appLog('LearnLite: workbook modules were not updated: $error');
     }
+    progress?.complete(StartupProgress.lessons);
     timer.lap('workbook modules');
 
+    progress?.begin(StartupProgress.firebase);
     final (:auth, error: authError) = await LearnLiteFirebase.initializeAuth();
+    progress?.complete(StartupProgress.firebase);
+    if (authError != null) {
+      // Optional for offline learning: the app still opens.
+      progress?.note('Sign-in is unavailable right now. You can still use the lessons without an account.');
+    }
     timer
       ..lap('firebase init')
       ..report();

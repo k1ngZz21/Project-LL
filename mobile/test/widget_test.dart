@@ -1,6 +1,8 @@
 // This is a basic Flutter widget test.
 //
 // To perform an interaction with a widget in your test, use the WidgetTester
+import 'package:learnlite/core/startup/startup_progress.dart';
+import 'package:learnlite/widgets/startup_screen.dart';
 // utility in the flutter_test package. For example, you can send tap and scroll
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
@@ -1458,6 +1460,52 @@ void main() {
     expect(find.text('Create a password.'), findsOneWidget);
     expect(find.text('Confirm your password.'), findsOneWidget);
     expect(gateway.registrationAttempts, 0);
+  });
+
+  group('startup progress through the auth gate', () {
+    testWidgets('signed out: sign-in restored, profile and role not needed, login opens at 100%', (tester) async {
+      final startup = StartupProgress.student();
+      for (final id in const ['database', 'vocabulary', 'saved-data', 'lessons', 'firebase']) {
+        startup.complete(id);
+      }
+      await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway(), startup: startup));
+      await tester.pumpAndSettle();
+      expect(startup.finished, isTrue);
+      expect(startup.percent, 100);
+      expect(startup.stages.firstWhere((s) => s.id == 'session').state, StartupStageState.done);
+      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.skipped);
+      expect(startup.stages.firstWhere((s) => s.id == 'role').state, StartupStageState.skipped);
+      expect(find.byType(StartupScreen), findsNothing);
+      startup.dispose();
+    });
+
+    testWidgets('signed-in learner without a classroom server: profile loaded, role skipped, dashboard opens', (tester) async {
+      final startup = StartupProgress.student();
+      for (final id in const ['database', 'vocabulary', 'saved-data', 'lessons', 'firebase']) {
+        startup.complete(id);
+      }
+      final gateway = _FakeAuthGateway(authenticated: true);
+      await tester.pumpWidget(LearnLiteApp(authGateway: gateway, startup: startup));
+      await tester.pumpAndSettle();
+      expect(startup.finished, isTrue);
+      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.done);
+      expect(startup.stages.firstWhere((s) => s.id == 'role').state, StartupStageState.skipped);
+      expect(gateway.profileFetches, 1);
+      expect(find.byType(StartupScreen), findsNothing);
+      startup.dispose();
+    });
+
+    testWidgets('unverified account: startup ends on the verification screen', (tester) async {
+      final startup = StartupProgress.student();
+      await tester.pumpWidget(LearnLiteApp(
+        authGateway: _FakeAuthGateway(authenticated: true, email: 'new@learnlite.test', emailVerified: false),
+        startup: startup,
+      ));
+      await tester.pumpAndSettle();
+      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.skipped);
+      expect(find.byType(StartupScreen), findsNothing);
+      startup.dispose();
+    });
   });
 }
 
