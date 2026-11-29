@@ -24,17 +24,68 @@ class TutorMessage {
 }
 
 class TutorReply {
-  const TutorReply({required this.content, this.model, this.language});
+  const TutorReply({
+    required this.content,
+    this.model,
+    this.language,
+    this.truncated = false,
+  });
 
   final String content;
   final String? model;
 
   /// The language the Tutor replied in (English, Cebuano or Filipino).
   final String? language;
+
+  /// The reply stopped at the Tutor's length limit; the learner can ask it
+  /// to continue.
+  final bool truncated;
 }
 
 /// Reply languages the Tutor bridge accepts.
 const tutorLanguages = ['English', 'Cebuano', 'Filipino'];
+
+/// Learner levels the Tutor bridge accepts (see `learning_engine.dart`).
+const tutorLevels = ['beginner', 'intermediate', 'advanced'];
+
+/// Learning Room steps the Tutor bridge accepts.
+const tutorLessonSteps = [
+  'introduction',
+  'explanation',
+  'examples',
+  'guided',
+  'summary',
+  'question',
+  'simpler',
+  'example',
+  'hint',
+  'feedback',
+];
+
+/// The Learning Room lesson a Tutor request belongs to.
+class TutorLesson {
+  const TutorLesson({required this.title, this.step = 'question'});
+
+  final String title;
+
+  /// One of [tutorLessonSteps].
+  final String step;
+
+  Map<String, String> toJson() => {'title': title, 'step': step};
+}
+
+/// Lets the learner stop a Tutor reply that is still being written.
+class TutorCancellation {
+  final _completer = Completer<void>();
+
+  bool get isCancelled => _completer.isCompleted;
+
+  Future<void> get whenCancelled => _completer.future;
+
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+}
 
 /// Why a Tutor request failed, for the screen and for tests. The message is
 /// always learner-friendly and never contains exception text or tokens.
@@ -49,6 +100,9 @@ enum TutorFailureKind {
   serviceUnavailable,
   httpError,
   invalidResponse,
+
+  /// The learner stopped the reply.
+  cancelled,
 }
 
 class TutorFailure implements Exception {
@@ -152,10 +206,20 @@ class OllamaTutorGateway {
   /// [onPartial] gets the text written so far after each piece. The returned
   /// reply is the final checked text, which may differ from the last partial
   /// text. A bridge without the stream endpoint is asked the normal way.
+  ///
+  /// [lesson] marks a Learning Room request (the Tutor teaches that lesson's
+  /// step), and [level] tells the Tutor how much to explain. Bridges that do
+  /// not know these optional fields ignore them.
+  ///
+  /// [cancellation] stops the request; the call then throws a
+  /// [TutorFailure] of kind [TutorFailureKind.cancelled].
   Future<TutorReply> sendMessages(
     List<TutorMessage> messages, {
     List<Map<String, String>> context = const [],
     String? language,
+    TutorLesson? lesson,
+    String? level,
+    TutorCancellation? cancellation,
     void Function(String textSoFar)? onPartial,
   }) async {
     final configurationError = configurationMessage;
@@ -179,8 +243,18 @@ class OllamaTutorGateway {
     if (language != null && !tutorLanguages.contains(language)) {
       throw const TutorFailure('Choose English, Cebuano or Filipino.');
     }
+    if (level != null && !tutorLevels.contains(level)) {
+      throw const TutorFailure('Choose a beginner, intermediate or advanced level.');
+    }
+    if (lesson != null &&
+        (lesson.title.trim().isEmpty ||
+            lesson.title.length > 80 ||
+            !tutorLessonSteps.contains(lesson.step))) {
+      throw const TutorFailure('This lesson cannot be sent to the Tutor.');
+    }
 
     final token = await idTokenProvider();
+    if (cancellation?.isCancelled ?? false) throw cancelled;
     if (token == null || token.trim().isEmpty) {
       throw const TutorFailure(
         'Sign in with a verified LearnLite account to use the AI Tutor.',
@@ -195,19 +269,36 @@ class OllamaTutorGateway {
       'messages': messages.map((message) => message.toJson()).toList(),
       if (context.isNotEmpty) 'context': context.take(12).toList(),
       'language': ?language,
+      'level': ?level,
+      if (lesson != null) 'lesson': lesson.toJson(),
     });
 
     if (onPartial != null) {
-      final streamed = await _sendStreaming(headers, requestBody, onPartial);
+      final streamed = await _sendStreaming(
+        headers,
+        requestBody,
+        onPartial,
+        cancellation,
+      );
       if (streamed != null) return streamed;
       // null: this bridge has no stream endpoint yet; ask the normal way.
     }
 
     late final http.Response response;
     try {
-      response = await _client
+      final request = _client
           .post(_endpoint('ai/chat'), headers: headers, body: requestBody)
           .timeout(timeout);
+      response = cancellation == null
+          ? await request
+          : await Future.any([
+              request,
+              cancellation.whenCancelled.then<http.Response>(
+                (_) => throw cancelled,
+              ),
+            ]);
+    } on TutorFailure {
+      rethrow;
     } on TimeoutException {
       throw _timedOut();
     } on Exception catch (error) {
@@ -243,13 +334,24 @@ class OllamaTutorGateway {
     Map<String, String> headers,
     String requestBody,
     void Function(String textSoFar) onPartial,
+    TutorCancellation? cancellation,
   ) async {
     final request = http.Request('POST', _endpoint('ai/chat/stream'))
       ..headers.addAll(headers)
       ..body = requestBody;
     late final http.StreamedResponse response;
     try {
-      response = await _client.send(request).timeout(timeout);
+      final sent = _client.send(request).timeout(timeout);
+      response = cancellation == null
+          ? await sent
+          : await Future.any([
+              sent,
+              cancellation.whenCancelled.then<http.StreamedResponse>(
+                (_) => throw cancelled,
+              ),
+            ]);
+    } on TutorFailure {
+      rethrow;
     } on TimeoutException {
       throw _timedOut();
     } on Exception catch (error) {
@@ -321,6 +423,7 @@ class OllamaTutorGateway {
                       content: content.trim(),
                       model: _text(event['model']) ?? model,
                       language: _language(event['language']) ?? language,
+                      truncated: event['truncated'] == true,
                     ),
                   );
                 }
@@ -352,8 +455,16 @@ class OllamaTutorGateway {
           ),
           cancelOnError: true,
         );
+    // Stopping closes the connection, which also frees the bridge's slot.
+    cancellation?.whenCancelled.then((_) => finish(failure: cancelled));
     return result.future;
   }
+
+  /// Thrown when the learner stops a reply.
+  static const cancelled = TutorFailure(
+    'You stopped the Tutor.',
+    kind: TutorFailureKind.cancelled,
+  );
 
   static Map<String, dynamic>? _jsonMap(String source) {
     if (source.trim().isEmpty) return null;
@@ -405,6 +516,7 @@ class OllamaTutorGateway {
       content: content.trim(),
       model: _text(body['model']),
       language: _language(body['language']),
+      truncated: body['truncated'] == true,
     );
   }
 
