@@ -23,5 +23,13 @@
     // deployment of backend/). Empty: API calls answer 503 and the student
     // app keeps working offline from the browser database.
     "LEARNLITE_API_ORIGIN": ""
+  },
+  "previews": {
+    "vars": {
+      // Preview deployments never reach the production FastAPI server.
+      // Empty: API calls answer 503 and the app runs offline. Set a separate
+      // preview server's https address here to test API calls in previews.
+      "LEARNLITE_API_ORIGIN": ""
+    }
   }
 }
