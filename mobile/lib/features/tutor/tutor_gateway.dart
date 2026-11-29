@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 
+import '../../admin/learnlite/config.dart';
 import '../../core/app_log.dart';
 
 abstract interface class TutorTokenProvider {
@@ -69,7 +70,12 @@ class OllamaTutorGateway {
     bool? allowLanHttp,
   }) : _apiBaseUrl =
            (apiBaseUrl ??
-                   const String.fromEnvironment('LEARNLITE_API_BASE_URL'))
+                   LearnLiteConfig.resolveApiBaseUrl(
+                     const String.fromEnvironment('LEARNLITE_API_BASE_URL'),
+                     isWeb: kIsWeb,
+                     pageUri: Uri.base,
+                     webDefault: '',
+                   ))
                .trim(),
        _releaseMode = releaseMode ?? kReleaseMode,
        _allowLanHttp =

@@ -301,6 +301,8 @@ void main() {
       expect(resolve('https://classroom.example.org'), 'https://classroom.example.org');
       expect(resolve(''), 'http://127.0.0.1:8000');
       expect(resolve('', web: false), '');
+      // The student Tutor and sync stay unconfigured on the web without a define.
+      expect(LearnLiteConfig.resolveApiBaseUrl('', isWeb: true, pageUri: page, webDefault: ''), '');
     });
   });
 

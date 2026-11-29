@@ -40,10 +40,18 @@ class LearnLiteConfig {
   /// without CORS. Native builds have no page origin and treat it as unset.
   static const sameOrigin = 'same-origin';
 
-  static String resolveApiBaseUrl(String defined, {required bool isWeb, required Uri pageUri}) {
+  /// [webDefault] is used on the web when nothing is defined: the admin
+  /// falls back to the server on the same computer; the student Tutor and
+  /// sync stay unconfigured, as on a phone.
+  static String resolveApiBaseUrl(
+    String defined, {
+    required bool isWeb,
+    required Uri pageUri,
+    String webDefault = 'http://127.0.0.1:8000',
+  }) {
     if (defined == sameOrigin) return isWeb ? pageUri.origin : '';
     if (defined.isNotEmpty) return defined;
-    return isWeb ? 'http://127.0.0.1:8000' : '';
+    return isWeb ? webDefault : '';
   }
 
   /// Release builds on a phone allow plain HTTP only to a private IPv4

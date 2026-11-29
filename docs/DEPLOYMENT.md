@@ -60,9 +60,18 @@ browser key's website restrictions (OWNER_ACTIONS.md §10). Not tested.
 
 Vercel project `project-ll` (Root Directory `backend`) runs the FastAPI
 server (`backend/pyproject.toml`, `[tool.vercel] entrypoint`) and serves the
-admin web build from `backend/public/` at the same address, so the admin
-needs no CORS. Vercel cannot run Flutter, so the admin is committed prebuilt.
-Rebuild it after admin changes:
+Flutter web build from `backend/public/` at the same address, so neither
+interface needs CORS:
+
+- `/` is the **student** interface. Its SQLite database runs in the browser
+  (`sqflite_common_ffi_web`: `sqlite3.wasm` and `sqflite_sw.js`, created in
+  `mobile/web/` by `dart run sqflite_common_ffi_web:setup`). Each browser
+  keeps its own local progress; clearing site data deletes it.
+- `/admin` is the **admin** interface (`backend/vercel.json` rewrites it to
+  `index.html`; `lib/entry/web_entry.dart` picks the interface by path).
+
+Vercel cannot run Flutter, so the build is committed prebuilt. Rebuild it
+after app changes:
 
 ```powershell
 cd mobile

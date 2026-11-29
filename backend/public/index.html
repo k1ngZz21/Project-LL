@@ -18,18 +18,18 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="LearnLite admin: manage modules, the Subanen dictionary and administrator access.">
+  <meta name="description" content="LearnLite: learn the Subanen language and culture. Admins sign in at /admin.">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="LearnLite Admin">
+  <meta name="apple-mobile-web-app-title" content="LearnLite">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>LearnLite Admin</title>
+  <title>LearnLite</title>
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#111111">
   <style>
@@ -77,14 +77,14 @@
        of a blank page. -->
   <div id="ll-loader" role="status" aria-live="polite">
     <div class="mark">LL</div>
-    <div class="title">LearnLite Admin</div>
+    <div class="title">LearnLite</div>
     <div class="bar"></div>
     <div class="hint" id="ll-hint">Loading…</div>
     <div class="error" id="ll-error"></div>
   </div>
   <noscript>
     <p style="color:#FAF3E8;font-family:sans-serif;text-align:center;padding:24px">
-      LearnLite Admin needs JavaScript. Turn it on and reload the page.
+      LearnLite needs JavaScript. Turn it on and reload the page.
     </p>
   </noscript>
   <script>
@@ -104,7 +104,7 @@
       function fail(message) {
         if (started) return;
         loader.classList.add('failed');
-        hint.textContent = 'LearnLite Admin could not start. Reload the page. If it keeps ' +
+        hint.textContent = 'LearnLite could not start. Reload the page. If it keeps ' +
           'failing, check the browser console (F12).';
         errorBox.textContent = String(message || 'Unknown error');
       }
