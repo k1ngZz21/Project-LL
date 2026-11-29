@@ -6,6 +6,7 @@ import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/content/local_vocabulary.dart';
 import 'package:learnlite/features/tutor/learning_engine.dart';
 import 'package:learnlite/features/tutor/tutor_learning_service.dart';
+import 'package:learnlite/features/tutor/tutor_state.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -124,5 +125,56 @@ void main() {
     // older mistake once the latest answer is right.
     expect(topic.status, isNot(MasteryStatus.mastered));
     expect(snapshot.recommendations, isNotEmpty);
+  });
+
+  test('level and lesson position survive closing the database', () async {
+    var (database, service) = await open();
+    var snapshot = await service.load();
+    final lesson = snapshot.lessons[1];
+    expect(snapshot.resume, isNull);
+    expect(snapshot.level, LearnerLevel.beginner);
+
+    await service.saveLevel(LearnerLevel.advanced);
+    await service.savePosition(lesson, 2, {0, 1});
+    await database.close();
+
+    (database, service) = await open();
+    snapshot = await service.load();
+    expect(snapshot.level, LearnerLevel.advanced);
+    expect(snapshot.state.chosenLevel, LearnerLevel.advanced);
+    expect(snapshot.recommendedLevel, LearnerLevel.beginner);
+    final resume = snapshot.resume!;
+    expect(resume.lesson.key, lesson.key);
+    expect(resume.position.section, 2);
+    expect(resume.position.reached, {0, 1, 2});
+
+    // Finishing the lesson removes it from "continue"; the level stays.
+    await service.finishLesson(lesson);
+    await service.saveLevel(null);
+    await database.close();
+    (database, service) = await open();
+    addTearDown(database.close);
+    snapshot = await service.load();
+    expect(snapshot.resume, isNull);
+    expect(snapshot.state.positionOf(lesson.key), isNull);
+    expect(snapshot.state.chosenLevel, isNull);
+  });
+
+  test('a broken or unknown saved state is ignored', () {
+    for (final source in [null, '', 'not json', '[1]', '{"lessons": 5}']) {
+      final state = TutorProgressState.decode(source);
+      expect(state.chosenLevel, isNull, reason: source);
+      expect(state.lessons, isEmpty, reason: source);
+    }
+    final state = TutorProgressState.decode(
+      '{"level": "expert", "current_lesson": "9:9", "lessons": {'
+      '"1:0": {"section": 3, "reached": [0, 1, 99, "x"]},'
+      '"1:1": {"section": 42}}}',
+    );
+    expect(state.chosenLevel, isNull);
+    expect(state.lessons.keys, ['1:0']);
+    expect(state.positionOf('1:0')!.reached, {0, 1, 3});
+    // The current lesson must be one with a saved position.
+    expect(state.currentLessonKey, isNull);
   });
 }

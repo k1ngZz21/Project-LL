@@ -54,9 +54,6 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   late final OllamaTutorGateway _gateway;
   late Future<TutorLearningSnapshot> _snapshot;
 
-  /// A level the learner chose; null follows their results.
-  LearnerLevel? _chosenLevel;
-
   @override
   void initState() {
     super.initState();
@@ -76,8 +73,34 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   }
 
   void _reload() {
-    setState(() => _snapshot = widget.service.load());
+    setState(() {
+      _snapshot = widget.service.load();
+    });
     widget.onProgressChanged?.call();
+  }
+
+  /// Saves the chosen level on the device; choosing the suggested level
+  /// goes back to following the learner's results.
+  Future<void> _chooseLevel(
+    TutorLearningSnapshot snapshot,
+    LearnerLevel value,
+  ) async {
+    try {
+      await widget.service.saveLevel(
+        value == snapshot.recommendedLevel ? null : value,
+      );
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Your level could not be saved.')),
+        );
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _snapshot = widget.service.load();
+      });
+    }
   }
 
   /// Why the AI parts cannot be used, or null when they can be tried.
@@ -193,7 +216,9 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   );
 
   Widget _buildHome(BuildContext context, TutorLearningSnapshot snapshot) {
-    final level = _chosenLevel ?? snapshot.recommendedLevel;
+    // The learner's saved choice, else what their results suggest.
+    final level = snapshot.level;
+    final resume = snapshot.resume;
     final next = snapshot.next;
     final theme = Theme.of(context);
     return Center(
@@ -223,6 +248,45 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
                     )
                   : null,
             ),
+            if (resume != null) ...[
+              const SizedBox(height: 16),
+              LearnLiteCard(
+                key: const ValueKey('tutor-resume'),
+                backgroundColor: AppColors.successSoft,
+                onTap: () =>
+                    _openLearningRoom(snapshot, level, lesson: resume.lesson),
+                child: Row(
+                  children: [
+                    const IconBadge(
+                      icon: Icons.play_arrow_rounded,
+                      tone: IconBadgeTone.dark,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Continue where you left off',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                          Text(
+                            resume.lesson.title,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Text(
+                            'Step ${resume.position.section + 1} of '
+                            '${LessonSection.values.length}: '
+                            '${LessonSection.values[resume.position.section].label}',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _ModeCard(
               key: const ValueKey('tutor-learning-room'),
@@ -284,12 +348,8 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
             _LevelCard(
               level: level,
               recommended: snapshot.recommendedLevel,
-              isChosen: _chosenLevel != null,
-              onChanged: (value) => setState(
-                () => _chosenLevel = value == snapshot.recommendedLevel
-                    ? null
-                    : value,
-              ),
+              isChosen: snapshot.state.chosenLevel != null,
+              onChanged: (value) => _chooseLevel(snapshot, value),
             ),
             const SizedBox(height: 12),
             _ProgressCard(snapshot: snapshot),

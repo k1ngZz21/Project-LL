@@ -15,6 +15,7 @@ import 'tutor_conversation.dart';
 import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart' show TutorThinkingIndicator;
+import 'tutor_state.dart';
 
 /// The Learning Room: choose a workbook lesson and be taught it step by
 /// step. It replaces the old Tutor Classroom and keeps what was useful from
@@ -84,6 +85,7 @@ class LearningRoomScreen extends StatelessWidget {
                       _LessonTile(
                         lesson: lesson,
                         topic: snapshot.topicFor(lesson),
+                        position: snapshot.state.positionOf(lesson.key),
                         onTap: () => Navigator.of(context).push<void>(
                           MaterialPageRoute(builder: (_) => _session(lesson)),
                         ),
@@ -99,6 +101,9 @@ class LearningRoomScreen extends StatelessWidget {
     service: service,
     snapshot: snapshot,
     lesson: lesson,
+    initialPosition: lesson.completed
+        ? null
+        : snapshot.state.positionOf(lesson.key),
     gateway: gateway,
     level: level,
     tutorUnavailable: tutorUnavailable,
@@ -110,16 +115,21 @@ class _LessonTile extends StatelessWidget {
     required this.lesson,
     required this.topic,
     required this.onTap,
+    this.position,
   });
 
   final TutorLessonRef lesson;
   final TopicMastery? topic;
+
+  /// Where the learner stopped in this lesson, if it is unfinished.
+  final LessonPosition? position;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final status = topic?.status ?? MasteryStatus.notStarted;
-    final resume = lesson.isLastOpened && !lesson.completed;
+    final saved = lesson.completed ? null : position;
+    final resume = saved != null || (lesson.isLastOpened && !lesson.completed);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: LearnLiteCard(
@@ -151,7 +161,13 @@ class _LessonTile extends StatelessWidget {
                     [
                       if (lesson.entries.isNotEmpty)
                         '${lesson.entries.length} workbook words',
-                      if (resume) 'Resume where you stopped' else status.label,
+                      if (saved != null)
+                        'Resume at step ${saved.section + 1}: '
+                            '${LessonSection.values[saved.section].label}'
+                      else if (resume)
+                        'Resume where you stopped'
+                      else
+                        status.label,
                     ].join(' · '),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -187,6 +203,7 @@ class LessonSessionScreen extends StatefulWidget {
     required this.gateway,
     required this.level,
     this.tutorUnavailable,
+    this.initialPosition,
     this.random,
     super.key,
   });
@@ -197,6 +214,9 @@ class LessonSessionScreen extends StatefulWidget {
   final OllamaTutorGateway gateway;
   final LearnerLevel level;
   final String? tutorUnavailable;
+
+  /// Where to resume an unfinished lesson (saved on the device).
+  final LessonPosition? initialPosition;
   final Random? random;
 
   @override
@@ -209,7 +229,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
   final _questionController = TextEditingController();
   late LearnerLevel _level = widget.level;
 
-  int _section = 0;
+  late int _section = widget.initialPosition?.section ?? 0;
+
+  /// Sections opened so far (saved, and shown as done in the bar).
+  late final Set<int> _reached = {...?widget.initialPosition?.reached, _section};
 
   // Guided practice (workbook data only).
   PracticeQuestion? _guided;
@@ -244,6 +267,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
           )..addListener(_changed))
         : null;
     _newGuidedQuestion();
+    _savePosition();
     // Records the lesson as started, so it can be resumed from the list.
     widget.service.auth
         .startModuleLesson(widget.lesson.moduleId, widget.lesson.lessonIndex)
@@ -282,7 +306,29 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
 
   void _goTo(int section) {
     if (section < 0 || section >= _sections.length) return;
-    setState(() => _section = section);
+    setState(() {
+      _section = section;
+      _reached.add(section);
+    });
+    _savePosition();
+  }
+
+  /// Saves the section on the device, so the lesson reopens here after the
+  /// app restarts. A failed save only loses the position, never progress.
+  void _savePosition() {
+    if (_finished) return;
+    widget.service
+        .savePosition(widget.lesson, _section, _reached)
+        .then((_) {}, onError: (Object _) {});
+  }
+
+  /// The lesson is done: it is no longer offered as "continue".
+  Future<void> _forgetPosition() async {
+    try {
+      await widget.service.finishLesson(widget.lesson);
+    } on Object {
+      // Only the "continue" shortcut is affected.
+    }
   }
 
   Future<void> _teach() async {
@@ -324,6 +370,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
         widget.lesson.lessonIndex,
         [for (final answer in _answers) answer!],
       );
+      await _forgetPosition();
       final after = await widget.service.load();
       if (!mounted) return;
       setState(() {
@@ -349,6 +396,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
         widget.lesson.moduleId,
         widget.lesson.lessonIndex,
       );
+      await _forgetPosition();
       final after = await widget.service.load();
       if (!mounted) return;
       setState(() {
@@ -431,6 +479,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       _SectionBar(
         sections: _sections,
         current: _section,
+        reached: _reached,
         onSelected: _result == null ? _goTo : null,
       ),
       Expanded(
@@ -1020,11 +1069,13 @@ class _SectionBar extends StatelessWidget {
   const _SectionBar({
     required this.sections,
     required this.current,
+    required this.reached,
     required this.onSelected,
   });
 
   final List<LessonSection> sections;
   final int current;
+  final Set<int> reached;
   final ValueChanged<int>? onSelected;
 
   @override
@@ -1036,6 +1087,10 @@ class _SectionBar extends StatelessWidget {
       itemCount: sections.length,
       separatorBuilder: (_, _) => const SizedBox(width: 6),
       itemBuilder: (context, index) => ChoiceChip(
+        key: ValueKey('lesson-section-$index'),
+        avatar: reached.contains(index) && index != current
+            ? const Icon(Icons.check, size: 16)
+            : null,
         label: Text('${index + 1}. ${sections[index].label}'),
         selected: index == current,
         onSelected: onSelected == null ? null : (_) => onSelected!(index),
