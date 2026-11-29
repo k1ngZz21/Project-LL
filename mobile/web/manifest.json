@@ -1,11 +1,11 @@
 {
-    "name": "LearnLite Admin",
-    "short_name": "LearnLite Admin",
+    "name": "LearnLite",
+    "short_name": "LearnLite",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#111111",
     "theme_color": "#111111",
-    "description": "LearnLite admin: manage modules, the Subanen dictionary and administrator access.",
+    "description": "LearnLite: learn the Subanen language and culture. Admins sign in at /admin.",
     "orientation": "any",
     "prefer_related_applications": false,
     "icons": [

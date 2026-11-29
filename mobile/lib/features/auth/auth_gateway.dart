@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart'
-    show kIsWeb, kReleaseMode, visibleForTesting;
+    show kReleaseMode, visibleForTesting;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
@@ -122,16 +122,12 @@ class FirebaseAuthGateway
     bool releaseMode = kReleaseMode,
   }) => LearnLiteFirebase.parseEmulatorAddress(value, releaseMode: releaseMode);
 
-  /// The student interface. On the web LearnLite runs the admin interface
-  /// instead (see `main.dart`); the learner app needs SQLite, which the web
-  /// build does not have.
+  /// The student interface, on Android and on the web (where the web entry
+  /// point has already switched SQLite to the browser database).
   ///
   /// [progress] receives each real startup stage (see [StartupProgress]);
   /// a failure there is rethrown so the startup screen can offer a retry.
   static Future<AuthGateway> initialize({StartupProgress? progress}) async {
-    if (kIsWeb) {
-      return const UnavailableAuthGateway();
-    }
     Future<T> stage<T>(String id, Future<T> Function() task, String failure) =>
         progress == null ? task() : progress.run(id, task, failure: failure);
 

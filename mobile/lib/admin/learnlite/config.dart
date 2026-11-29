@@ -24,7 +24,7 @@ class LearnLiteConfig {
   /// build has no default: it uses the classroom computer's address given at
   /// build time (the same value the AI Tutor uses).
   factory LearnLiteConfig.fromEnvironment() => LearnLiteConfig(
-        apiBaseUrl: _apiBaseUrl.isNotEmpty ? _apiBaseUrl : (kIsWeb ? 'http://127.0.0.1:8000' : ''),
+        apiBaseUrl: resolveApiBaseUrl(_apiBaseUrl, isWeb: kIsWeb, pageUri: Uri.base),
         firebaseProjectId: const String.fromEnvironment(
           'FIREBASE_PROJECT_ID',
           defaultValue: expectedProjectId,
@@ -33,6 +33,26 @@ class LearnLiteConfig {
       );
 
   static const _apiBaseUrl = String.fromEnvironment('LEARNLITE_API_BASE_URL');
+
+  /// `LEARNLITE_API_BASE_URL=same-origin` makes a web build call the server
+  /// it was loaded from (for example the admin served next to the API on
+  /// Vercel), so one build works on every Preview and Production address
+  /// without CORS. Native builds have no page origin and treat it as unset.
+  static const sameOrigin = 'same-origin';
+
+  /// [webDefault] is used on the web when nothing is defined: the admin
+  /// falls back to the server on the same computer; the student Tutor and
+  /// sync stay unconfigured, as on a phone.
+  static String resolveApiBaseUrl(
+    String defined, {
+    required bool isWeb,
+    required Uri pageUri,
+    String webDefault = 'http://127.0.0.1:8000',
+  }) {
+    if (defined == sameOrigin) return isWeb ? pageUri.origin : '';
+    if (defined.isNotEmpty) return defined;
+    return isWeb ? webDefault : '';
+  }
 
   /// Release builds on a phone allow plain HTTP only to a private IPv4
   /// address, and only with `LEARNLITE_ALLOW_LAN_HTTP=true` (same rule as

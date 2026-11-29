@@ -58,18 +58,39 @@ browser key's website restrictions (OWNER_ACTIONS.md §10). Not tested.
 
 ### Vercel
 
-The project is **not Vercel-ready**, and Vercel is not part of the approved
-stack:
+Vercel project `project-ll` (Root Directory `backend`) runs the FastAPI
+server (`backend/pyproject.toml`, `[tool.vercel] entrypoint`) and serves the
+Flutter web build from `backend/public/` at the same address, so neither
+interface needs CORS:
 
-- No `vercel.json`, `package.json` or Vercel project exists.
-- The admin web build is static and could be served by any static host, but
-  Vercel's build image has no Flutter SDK, so it would have to be deployed
-  prebuilt (`mobile/build/web`) with an SPA rewrite. Firebase Hosting is
-  already configured for the same purpose in the same Firebase project.
-- The classroom server cannot run on Vercel: it is a long-running FastAPI
-  process with a SQLite database on disk (Vercel functions have a temporary,
-  non-persistent file system), it calls Ollama on `localhost` (not available
-  on Vercel), and it keeps in-memory rate limits and a Tutor queue.
+- `/` is the **student** interface. Its SQLite database runs in the browser
+  (`sqflite_common_ffi_web`: `sqlite3.wasm` and `sqflite_sw.js`, created in
+  `mobile/web/` by `dart run sqflite_common_ffi_web:setup`). Each browser
+  keeps its own local progress; clearing site data deletes it.
+- `/admin` is the **admin** interface (`backend/vercel.json` rewrites it to
+  `index.html`; `lib/entry/web_entry.dart` picks the interface by path).
+
+Vercel cannot run Flutter, so the build is committed prebuilt. Rebuild it
+after app changes:
+
+```powershell
+cd mobile
+flutter build web --release --dart-define=LEARNLITE_API_BASE_URL=same-origin
+robocopy build\web ..\backend\public /MIR /XD canvaskit /XF .last_build_id
+```
+
+`same-origin` makes the admin call the address it was loaded from; CanvasKit
+loads from Google's CDN, so the local `canvaskit/` folder is left out.
+`backend/vercel.json` adds the static-file security headers.
+
+Limits on Vercel (not suitable for real classroom data yet):
+
+- Storage is `/tmp` (`LEARNLITE_DB_PATH`, `LEARNLITE_RESOURCE_DIR`):
+  temporary and separate per instance. Admin sessions, content, learner
+  reports and the audit log can be lost; admins can be signed out.
+- Ollama runs on the classroom computer, which Vercel cannot reach, so the
+  AI Tutor does not work there.
+- Rate limits and the Tutor queue are kept in memory per instance.
 
 ### FastAPI
 

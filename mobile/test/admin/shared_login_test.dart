@@ -291,6 +291,19 @@ void main() {
         isNull,
       );
     });
+
+    test('same-origin makes the web admin call the server it was loaded from', () {
+      final page = Uri.parse('https://project-ll-kappa.vercel.app/?x=1#top');
+      String resolve(String defined, {bool web = true}) =>
+          LearnLiteConfig.resolveApiBaseUrl(defined, isWeb: web, pageUri: page);
+      expect(resolve('same-origin'), 'https://project-ll-kappa.vercel.app');
+      expect(resolve('same-origin', web: false), '');
+      expect(resolve('https://classroom.example.org'), 'https://classroom.example.org');
+      expect(resolve(''), 'http://127.0.0.1:8000');
+      expect(resolve('', web: false), '');
+      // The student Tutor and sync stay unconfigured on the web without a define.
+      expect(LearnLiteConfig.resolveApiBaseUrl('', isWeb: true, pageUri: page, webDefault: ''), '');
+    });
   });
 
   group('web admin startup', () {

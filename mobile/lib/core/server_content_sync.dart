@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:http/http.dart' as http;
 
+import '../admin/learnlite/config.dart';
 import '../features/tutor/tutor_gateway.dart';
 import 'app_log.dart';
 import 'learning_database.dart';
@@ -65,7 +66,12 @@ class ServerContentSync {
     this.progressReport,
   }) : _apiBaseUrl =
            (apiBaseUrl ??
-                   const String.fromEnvironment('LEARNLITE_API_BASE_URL'))
+                   LearnLiteConfig.resolveApiBaseUrl(
+                     const String.fromEnvironment('LEARNLITE_API_BASE_URL'),
+                     isWeb: kIsWeb,
+                     pageUri: Uri.base,
+                     webDefault: '',
+                   ))
                .trim(),
        _releaseMode = releaseMode ?? kReleaseMode,
        _allowLanHttp =

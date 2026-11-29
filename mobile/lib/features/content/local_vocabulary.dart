@@ -2,6 +2,51 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+/// 64-bit FNV-1a over the low and high byte of each value, kept as two
+/// 32-bit halves so it gives the same result on Android and on the web
+/// (JavaScript numbers cannot hold 64-bit integers exactly). Every
+/// intermediate stays below 2^53.
+class Fnv1a64 {
+  static const _two32 = 0x100000000;
+  // Offset basis 0xcbf29ce484222325.
+  int _hi = 0xcbf29ce4;
+  int _lo = 0x84222325;
+
+  void mix(int value) {
+    _byte(value & 0xff);
+    _byte((value >> 8) & 0xff);
+  }
+
+  void _byte(int byte) {
+    _lo = (_lo ^ byte) % _two32;
+    // Multiply by the prime 0x100000001b3 = 2^40 + 0x1b3, modulo 2^64.
+    final loProduct = _lo * 0x1b3;
+    final carry = loProduct ~/ _two32;
+    final hiProduct = _hi * 0x1b3 + carry + (_lo % 0x1000000) * 0x100;
+    _lo = loProduct % _two32;
+    _hi = hiProduct % _two32;
+  }
+
+  /// Hex text exactly as the original Android code printed it: Dart's
+  /// signed 64-bit `toUnsigned(64).toRadixString(16)`, which shows values
+  /// with the top bit set as negative ("-340d…").
+  String get hex {
+    var hi = _hi;
+    var lo = _lo;
+    var sign = '';
+    if (hi >= 0x80000000) {
+      // Two's complement: magnitude = 2^64 - value.
+      sign = '-';
+      lo = (_two32 - lo) % _two32;
+      hi = (_two32 - 1 - hi + (_lo == 0 ? 1 : 0)) % _two32;
+    }
+    final digits = hi == 0
+        ? lo.toRadixString(16)
+        : '${hi.toRadixString(16)}${lo.toRadixString(16).padLeft(8, '0')}';
+    return '$sign$digits';
+  }
+}
+
 class LocalVocabularyEntry {
   const LocalVocabularyEntry({
     this.id,
@@ -151,22 +196,15 @@ class LocalVocabularyRepository {
   /// the importer version. Startup compares it with the stored value and
   /// skips the import when nothing changed.
   Future<String> fingerprint() async {
-    var hash = 0xcbf29ce484222325;
-    void mix(int value) {
-      hash ^= value & 0xff;
-      hash *= 0x100000001b3;
-      hash ^= (value >> 8) & 0xff;
-      hash *= 0x100000001b3;
-    }
-
-    mix(importerVersion);
+    final hash = Fnv1a64();
+    hash.mix(importerVersion);
     for (final path in assetPaths) {
       for (final unit in (await _bundle.loadString(path)).codeUnits) {
-        mix(unit);
+        hash.mix(unit);
       }
-      mix(0x1f);
+      hash.mix(0x1f);
     }
-    return 'v$importerVersion:${hash.toUnsigned(64).toRadixString(16)}';
+    return 'v$importerVersion:${hash.hex}';
   }
 
   Future<LocalVocabularyCatalog> load() async {
