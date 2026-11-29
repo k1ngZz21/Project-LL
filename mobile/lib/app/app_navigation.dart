@@ -16,7 +16,6 @@ import '../features/modules/lesson_screen.dart';
 import '../features/modules/modules_screen.dart';
 import '../features/profile/avatar_screen.dart';
 import '../features/rewards/rewards_screen.dart';
-import '../features/tutor/classroom_screen.dart';
 import '../features/tutor/tutor_gateway.dart';
 import '../features/tutor/tutor_screen.dart';
 import '../features/content/vocabulary_practice_screen.dart';
@@ -448,28 +447,6 @@ class _AppShellState extends State<AppShell> {
                   ]);
                 }
               : null,
-          onOpenClassroom: gateway is DictionaryGateway
-              ? () => _openClassroom(tokenProvider)
-              : null,
-        ),
-      ),
-    );
-  }
-
-  void _openClassroom(Future<String?> Function()? tokenProvider) {
-    final gateway = widget.authGateway;
-    if (gateway is! DictionaryGateway) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ClassroomScreen(
-          isGuest: widget.isGuest,
-          idTokenProvider: tokenProvider,
-          onSignIn: widget.onSignIn,
-          loadVocabulary: () async {
-            final catalog = await (gateway as DictionaryGateway)
-                .localVocabulary();
-            return [...catalog.vocabulary, ...catalog.starterList];
-          },
         ),
       ),
     );

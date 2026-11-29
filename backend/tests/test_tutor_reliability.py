@@ -1,11 +1,12 @@
-"""Tutor bridge reliability and Classroom mode.
+"""Tutor bridge reliability, conversation handling and streaming.
 
 Run from the `backend` folder:  python -m unittest discover -s tests -v
 
 Covers the fixes that keep the Tutor from stalling on a CPU-only classroom
 PC (history budget, keep_alive, context window, one overall deadline), clear
-errors for a missing model or odd Ollama replies, and the Classroom mode the
-app's Tutor Classroom uses.
+errors for a missing model or odd Ollama replies, how the Tutor follows a
+conversation (language, small talk, cut-off replies, earlier quotes), and the
+/ai/chat/stream endpoint.
 """
 
 import asyncio
@@ -188,22 +189,66 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("timed out", response.json()["detail"])
 
-    def test_classroom_mode_adds_teaching_rules(self) -> None:
+    def test_old_classroom_requests_are_answered_as_chat(self) -> None:
+        # Older app builds may still send the removed Classroom mode.
         response = self._post({**self._ask("Teach us this lesson."), "mode": "classroom",
-                               "topic": 'Greetings "now"'})
+                               "topic": "Greetings"})
         self.assertEqual(response.status_code, 200, response.text)
         system = self.sent[-1]["messages"][0]["content"]
-        self.assertIn('Classroom mode', system)
-        self.assertIn('"Greetings now"', system)
+        self.assertNotIn("Classroom", system)
         self.assertIn("never invent Subanen words", system)
 
-    def test_classroom_needs_a_short_topic(self) -> None:
-        for topic in (None, "", '""', "x" * 81, 5):
-            body = {**self._ask(), "mode": "classroom"}
-            if topic is not None:
-                body["topic"] = topic
-            self.assertEqual(self._post(body).status_code, 422, topic)
-        self.assertEqual(self._post({**self._ask(), "mode": "lecture"}).status_code, 422)
+    def test_follow_up_keeps_the_conversation_language(self) -> None:
+        messages = [
+            {"role": "user", "content": "Unsa ang flashcard?"},
+            {"role": "assistant", "content": "Ang flashcard usa ka gamay nga kard."},
+            {"role": "user", "content": "ok"},
+        ]
+        response = self._post({"messages": messages})
+        self.assertEqual(response.json()["language"], "Cebuano")
+        sent = self.sent[-1]["messages"]
+        self.assertIn("Reply only in Cebuano", sent[0]["content"])
+        # Later turns already show the language; no extra worked example.
+        self.assertEqual([m["role"] for m in sent], ["system", "user", "assistant", "user"])
+
+    def test_switching_language_adds_the_example_again(self) -> None:
+        messages = [
+            {"role": "user", "content": "What is a flashcard?"},
+            {"role": "assistant", "content": "A small card."},
+            {"role": "user", "content": "Ano ang ibig sabihin nito?"},
+        ]
+        self._post({"messages": messages})
+        sent = self.sent[-1]["messages"]
+        self.assertEqual(sent[1]["content"], main.TUTOR_EXAMPLES["Filipino"][0])
+
+    def test_small_talk_gets_a_short_friendly_rule(self) -> None:
+        self._post(self._ask("Hi!"))
+        self.assertIn("small talk", self.sent[-1]["messages"][0]["content"])
+        self._post(self._ask("How do I say hello?"))
+        self.assertNotIn("small talk", self.sent[-1]["messages"][0]["content"])
+
+    def test_cut_off_reply_is_trimmed_to_a_full_sentence(self) -> None:
+        response = self._post(
+            self._ask(),
+            handler=lambda request: httpx.Response(200, json={
+                "message": {"content": "A greeting is a friendly word. You say it when you me"},
+                "done_reason": "length",
+            }),
+        )
+        self.assertEqual(response.json()["response"], "A greeting is a friendly word.")
+
+    def test_learner_quote_from_an_earlier_turn_is_not_blocked(self) -> None:
+        messages = [
+            {"role": "user", "content": 'What does "kardo" mean?'},
+            {"role": "assistant", "content": "I am not sure."},
+            {"role": "user", "content": "Is it a Subanen word?"},
+        ]
+        reply = 'I do not have "kardo" as a verified Subanen word.'
+        response = self._post(
+            {"messages": messages},
+            handler=lambda request: httpx.Response(200, json={"message": {"content": reply}}),
+        )
+        self.assertEqual(response.json()["response"], reply)
 
     def test_no_context_prompt_forbids_any_subanen_word(self) -> None:
         self._post(self._ask("What is a flashcard?"))
@@ -226,6 +271,168 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(response.json()["language"], "Cebuano")
         self.assertIn("Reply only in Cebuano", self.sent[-1]["messages"][0]["content"])
         self.assertEqual(self._post({**self._ask(), "language": "Spanish"}).status_code, 422)
+
+
+class ReplyTextTest(unittest.TestCase):
+    def test_trim_cut_off_reply(self) -> None:
+        self.assertEqual(main.trim_cut_off_reply("One full sentence here. And then a half"),
+                         "One full sentence here.")
+        self.assertEqual(main.trim_cut_off_reply('The teacher said "hello." Then'),
+                         'The teacher said "hello."')
+        self.assertEqual(main.trim_cut_off_reply("Steps:\n- read each card\n- say the wo"),
+                         "Steps:\n- read each card")
+        self.assertEqual(main.trim_cut_off_reply("Too short"), "Too short…")
+
+    def test_visible_partial_reply_hides_reasoning(self) -> None:
+        self.assertEqual(main.visible_partial_reply("<think>pla"), "")
+        self.assertEqual(main.visible_partial_reply("<think>a</think>Hello"), "Hello")
+        self.assertEqual(main.visible_partial_reply("Hello <thi"), "Hello")
+        self.assertEqual(main.visible_partial_reply("Hello <"), "Hello")
+        self.assertEqual(main.visible_partial_reply("a < b"), "a < b")
+
+    def test_conversation_language_and_small_talk(self) -> None:
+        cebuano = [{"role": "user", "content": "Unsa ang flashcard?"},
+                   {"role": "assistant", "content": "x"},
+                   {"role": "user", "content": "gempya"}]
+        self.assertEqual(main.conversation_language(cebuano), "Cebuano")
+        self.assertEqual(main.conversation_language([{"role": "user", "content": "ok"}]), "English")
+        for text in ("hi", "Thank you!", "salamat kaayo", "Magandang umaga po"):
+            self.assertTrue(main.is_small_talk(text), text)
+        for text in ("hi, what is a flashcard", "good?", "", "how do I say hello"):
+            self.assertFalse(main.is_small_talk(text), text)
+
+
+class StreamTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.sent: list[dict] = []
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _stream(self, body: dict, chunks=None, handler=None, **settings):
+        def default_handler(request: httpx.Request) -> httpx.Response:
+            self.sent.append(json.loads(request.content))
+            text = "".join(json.dumps(chunk) + "\n" for chunk in chunks)
+            return httpx.Response(200, content=text.encode())
+
+        def factory(**kwargs):
+            return REAL_ASYNC_CLIENT(
+                transport=httpx.MockTransport(handler or default_handler), **kwargs
+            )
+
+        app = main._make_app(
+            main.Settings(
+                database_path=Path(self._tmp.name) / "d.sqlite3",
+                resource_dir=Path(self._tmp.name) / "r",
+                firebase_enabled=True,
+                ollama_base_url="http://ollama.test",
+                **settings,
+            )
+        )
+        app.dependency_overrides[main.get_current_uid] = lambda: "stream-test"
+        with mock.patch.object(main.httpx, "AsyncClient", side_effect=factory), TestClient(app) as client:
+            response = client.post("/ai/chat/stream", json=body)
+        events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+        return response, events
+
+    @staticmethod
+    def _piece(text: str, done: bool = False, **extra) -> dict:
+        return {"message": {"role": "assistant", "content": text}, "done": done, **extra}
+
+    def test_streams_pieces_then_the_final_reply(self) -> None:
+        response, events = self._stream(
+            {"messages": [{"role": "user", "content": "What is a greeting?"}]},
+            chunks=[self._piece("<think>plan</think>"), self._piece("A greeting "),
+                    self._piece("is a kind word."), self._piece("", done=True, done_reason="stop")],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("application/x-ndjson"))
+        self.assertTrue(self.sent[-1]["stream"])
+        self.assertEqual(events[0], {"type": "start", "model": "qwen2.5:3b", "language": "English"})
+        streamed = "".join(e["text"] for e in events if e["type"] == "delta")
+        self.assertEqual(streamed, "A greeting is a kind word.")
+        self.assertNotIn("think", streamed)
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(events[-1]["response"], "A greeting is a kind word.")
+
+    def test_final_reply_is_guarded(self) -> None:
+        _, events = self._stream(
+            {"messages": [{"role": "user", "content": "What is a flashcard?"}]},
+            chunks=[self._piece('Subanen: "kamatokan"'), self._piece("", done=True)],
+        )
+        self.assertEqual(events[-1]["response"], main.NO_VERIFIED_WORD["English"])
+
+    def test_cut_off_stream_is_trimmed(self) -> None:
+        _, events = self._stream(
+            {"messages": [{"role": "user", "content": "What is a greeting?"}]},
+            chunks=[self._piece("A greeting is a kind word. You say it wh"),
+                    self._piece("", done=True, done_reason="length")],
+        )
+        self.assertEqual(events[-1]["response"], "A greeting is a kind word.")
+
+    def test_ollama_error_mid_stream_is_an_error_event(self) -> None:
+        _, events = self._stream(
+            {"messages": [{"role": "user", "content": "Hi there friend, help"}]},
+            chunks=[self._piece("Hel"), {"error": "out of memory"}],
+        )
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertNotIn("memory", events[-1]["detail"])
+
+    def test_empty_stream_is_an_error_event(self) -> None:
+        _, events = self._stream(
+            {"messages": [{"role": "user", "content": "What is a greeting?"}]},
+            chunks=[self._piece("<think>only</think>", done=True)],
+        )
+        self.assertEqual(events[-1], {"type": "error", "detail": "Ollama returned an empty tutor response."})
+
+    def test_errors_before_the_stream_are_http_errors(self) -> None:
+        response, _ = self._stream({"messages": []}, chunks=[])
+        self.assertEqual(response.status_code, 422)
+        response, _ = self._stream(
+            {"messages": [{"role": "user", "content": "Hi"}]},
+            handler=lambda request: httpx.Response(404, json={"error": "model not found"}),
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("ollama pull", response.json()["detail"])
+
+        def refuse(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused", request=request)
+
+        response, _ = self._stream({"messages": [{"role": "user", "content": "Hi"}]}, handler=refuse)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("unavailable", response.json()["detail"])
+
+    def test_capacity_slot_is_released_after_each_stream(self) -> None:
+        # One app, one Tutor slot and no queue: each reply must free the slot
+        # or the next learner would get "busy".
+        body = json.dumps(self._piece("A greeting is a kind word.", done=True)) + "\n"
+
+        def factory(**kwargs):
+            return REAL_ASYNC_CLIENT(
+                transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body.encode())),
+                **kwargs,
+            )
+
+        app = main._make_app(main.Settings(
+            database_path=Path(self._tmp.name) / "d.sqlite3",
+            resource_dir=Path(self._tmp.name) / "r",
+            firebase_enabled=True,
+            ollama_base_url="http://ollama.test",
+            tutor_max_concurrent=1,
+            tutor_max_waiting=0,
+            tutor_requests_per_minute=0,
+        ))
+        app.dependency_overrides[main.get_current_uid] = lambda: "stream-test"
+        with mock.patch.object(main.httpx, "AsyncClient", side_effect=factory), TestClient(app) as client:
+            for _ in range(4):
+                response = client.post(
+                    "/ai/chat/stream",
+                    json={"messages": [{"role": "user", "content": "What is a greeting?"}]},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                last = json.loads(response.text.splitlines()[-1])
+                self.assertEqual(last["type"], "done", response.text)
 
 
 if __name__ == "__main__":

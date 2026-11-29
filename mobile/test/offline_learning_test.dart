@@ -1,16 +1,14 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learnlite/core/learning_database.dart';
 import 'package:learnlite/features/content/content_gateway.dart';
 import 'package:learnlite/features/content/local_vocabulary.dart';
 import 'package:learnlite/features/content/local_vocabulary_screen.dart';
-import 'package:learnlite/features/tutor/classroom_screen.dart';
+import 'package:learnlite/features/tutor/tutor_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Offline use with no classroom server: the Classroom board and Quick
-/// Check, and an optimistic vocabulary change that really lands in SQLite.
+/// Offline use with no classroom server: the AI Tutor's unavailable notice,
+/// and an optimistic vocabulary change that really lands in SQLite.
 void main() {
   sqfliteFfiInit();
 
@@ -23,46 +21,26 @@ void main() {
     }
   }
 
-  testWidgets(
-    'Classroom board and Quick Check work with no server configured',
-    (tester) async {
-      tester.view.physicalSize = const Size(800, 2400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final catalog = await tester.runAsync(
-        () => LocalVocabularyRepository().load(),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ClassroomScreen(
-            isGuest: false,
-            apiBaseUrl: '', // offline: no classroom computer configured
-            loadVocabulary: () async => [
-              ...catalog!.vocabulary,
-              ...catalog.starterList,
-            ],
-            random: Random(1),
-          ),
+  testWidgets('AI Tutor explains it is unavailable with no server configured', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: TutorScreen(
+          isGuest: false,
+          apiBaseUrl: '', // offline: no classroom computer configured
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('classroom-topic-0')));
-      await tester.pumpAndSettle();
-      // Real workbook words are on the board.
-      expect(find.textContaining('  =  '), findsWidgets);
-      // The AI parts explain why they are unavailable; nothing is sent.
-      expect(find.byKey(const ValueKey('classroom-teach')), findsNothing);
-      expect(find.textContaining('not configured'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('classroom-choice-0')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('classroom-score')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('classroom-next-question')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('classroom-choice-0')), findsOneWidget);
-    },
-  );
+    // The Tutor says why it is unavailable, and nothing can be sent.
+    expect(find.textContaining('not configured'), findsOneWidget);
+    final send = tester.widget<IconButton>(
+      find.byKey(const ValueKey('tutor-send')),
+    );
+    expect(send.onPressed, isNull);
+  });
 
   testWidgets('optimistic bookmark is persisted to SQLite offline', (
     tester,

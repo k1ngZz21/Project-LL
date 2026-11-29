@@ -119,3 +119,6 @@ backend/data/
 
 # Release build outputs copied for the owner (web bundle)
 release/**/admin-web/
+
+# Cloudflare Wrangler local state
+.wrangler/

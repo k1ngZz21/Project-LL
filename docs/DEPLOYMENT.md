@@ -36,25 +36,29 @@ HTTPS endpoint for the classroom server (for example a reverse proxy with a
 certificate, or a secure tunnel), an APK built with that `https://` address,
 and `CORS_ORIGINS` set to the admin's hosted origin. None of that is set up.
 
-### Admin web on Firebase Hosting (prepared, not deployed)
+### Web app on Firebase Hosting (deployed 2026-11-29)
 
-`firebase.json` serves `mobile/build/web` with a rewrite of every path to
-`index.html` (refresh and direct links work; the admin has no URL routes)
-and security headers. To deploy:
+`https://learnlite-f1dd5.web.app` serves the web build: student at `/`,
+admin at `/admin`. `firebase.json` serves `mobile/build/web`, rewrites every
+path to `index.html`, and sends security headers and `Cache-Control:
+no-cache` on every file (Flutter file names are not hashed, so browsers
+revalidate and pick up a new deploy at once). To build and deploy:
 
 ```powershell
-cd mobile
-flutter build web --release --no-web-resources-cdn
-cd ..
-firebase deploy --only hosting --project learnlite-f1dd5
+powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\firebase_deploy.ps1
 ```
 
-A hosted admin at `https://learnlite-f1dd5.web.app` can only reach a server
-that the browser can reach over HTTPS, or `http://127.0.0.1:8000` on the same
-computer (start the server with
-`-Web -WebOrigins "https://learnlite-f1dd5.web.app"`). Browsers block
-`http://192.168.x.x` from an HTTPS page. Also add the hosting domain to the
-browser key's website restrictions (OWNER_ACTIONS.md §10). Not tested.
+The script builds with `LEARNLITE_API_BASE_URL=https://project-ll-kappa.vercel.app`
+(override with `-ApiBaseUrl`) and runs
+`firebase deploy --only hosting --project learnlite-f1dd5`. It needs
+`firebase login`; in CI use a service-account key in
+`GOOGLE_APPLICATION_CREDENTIALS` (`firebase login:ci` tokens are deprecated).
+
+The hosted page calls the server cross-origin. The server must list both
+hosting origins in `CORS_ORIGINS`
+(`https://learnlite-f1dd5.web.app,https://learnlite-f1dd5.firebaseapp.com`),
+or the admin, Tutor and content sync fail in the browser. Browsers block
+`http://192.168.x.x` from an HTTPS page.
 
 ### Vercel
 
@@ -92,6 +96,26 @@ Limits on Vercel (not suitable for real classroom data yet):
   AI Tutor does not work there.
 - Rate limits and the Tutor queue are kept in memory per instance.
 
+### Cloudflare
+
+Cloudflare Workers project `project-ll` (connected to this repository,
+deploy command `npx wrangler deploy`, no build command) serves the same
+prebuilt `backend/public/` bundle as static assets. `wrangler.jsonc` at the
+repository root configures it:
+
+- Page loads of `/admin` and other unknown paths return `index.html`
+  (`not_found_handling: "single-page-application"`).
+- The app's API calls match no file, so they reach `cloudflare/worker.js`,
+  which forwards them to `LEARNLITE_API_ORIGIN` (the https address of the
+  FastAPI server, for example the Vercel deployment). The browser stays on
+  one origin, so no CORS is needed. Unset, the API answers 503 and the
+  student app works offline from the browser database.
+- `backend/public/_headers` (copied from `mobile/web/_headers` by the
+  rebuild) adds the security and no-cache headers.
+
+Cloudflare cannot run the FastAPI server itself; it still runs elsewhere,
+with the Vercel limits above.
+
 ### FastAPI
 
 Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
@@ -114,4 +138,5 @@ messages, and administrators also land on the learner dashboard.
 | Server tests | `cd backend; python -m unittest discover -s tests -v` |
 | Release APKs | `flutter build apk --release --split-per-abi` (signed with the upload key in `%USERPROFILE%\.learnlite-signing`) |
 | Web build | `flutter build web --release --no-web-resources-cdn` |
+| Firebase Hosting | `powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\firebase_deploy.ps1` |
 | Firestore rules | `firebase deploy --only firestore:rules --project learnlite-f1dd5` |

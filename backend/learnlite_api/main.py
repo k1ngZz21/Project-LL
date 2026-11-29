@@ -10,7 +10,7 @@ import re
 import sqlite3
 import uuid
 from collections import deque
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -21,7 +21,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import admin_security
@@ -923,13 +924,8 @@ this that with for
 TUTOR_LANGUAGES = ("English", "Cebuano", "Filipino")
 
 
-def detect_learner_language(text: str) -> str:
-    """Best guess at the language of the learner's message.
-
-    Counts marker words for each language; the highest count wins, and a tie
-    or no markers falls back to English. Mixed messages (Taglish, Bislish)
-    get the language they use most.
-    """
+def _marked_language(text: str) -> str | None:
+    """The language a message's marker words point to, or None if it has none."""
     words = re.findall(r"[a-z][a-z'-]*", text.lower())
     scores = {
         "English": sum(word in _ENGLISH_WORDS for word in words),
@@ -937,9 +933,61 @@ def detect_learner_language(text: str) -> str:
         "Filipino": sum(word in _FILIPINO_WORDS for word in words),
     }
     best = max(scores.values())
-    if best == 0 or scores["English"] == best:
+    if best == 0:
+        return None
+    if scores["English"] == best:
         return "English"
     return "Cebuano" if scores["Cebuano"] >= scores["Filipino"] else "Filipino"
+
+
+def detect_learner_language(text: str) -> str:
+    """Best guess at the language of the learner's message.
+
+    Counts marker words for each language; the highest count wins, and a tie
+    or no markers falls back to English. Mixed messages (Taglish, Bislish)
+    get the language they use most.
+    """
+    return _marked_language(text) or "English"
+
+
+def conversation_language(messages: list[dict[str, str]]) -> str:
+    """The reply language for a chat: the newest learner message that shows one.
+
+    A short follow-up such as "ok", "why?" or a quoted Subanen word has no
+    marker words, so it keeps the language the learner was already using
+    instead of switching the Tutor back to English mid-conversation.
+    """
+    for message in reversed(messages):
+        if message["role"] == "user":
+            language = _marked_language(message["content"])
+            if language is not None:
+                return language
+    return "English"
+
+
+# Words of a greeting, thanks or short acknowledgement in the three languages.
+_SMALL_TALK_WORDS = frozenset("""
+hi hello hey hiya yo good morning afternoon evening night day bye goodbye
+thanks thank you ty ok okay k sure cool nice great awesome yes no yeah nope
+salamat kaayo daghang maraming po opo oo dili sige ayos maayo maayong buntag
+hapon gabii udto magandang umaga tanghali gabi kumusta kamusta musta ka kayo
+""".split())
+
+
+def is_small_talk(text: str) -> bool:
+    """True for a short greeting, thanks or acknowledgement with no question."""
+    if "?" in text:
+        return False
+    words = re.findall(r"[a-z][a-z'-]*", text.lower())
+    return 0 < len(words) <= 5 and all(word in _SMALL_TALK_WORDS for word in words)
+
+
+SMALL_TALK_RULE = (
+    "\n\nThe learner's latest message is small talk (a greeting, thanks or a "
+    "short reply). Answer warmly in one or two short sentences and invite them "
+    "to ask about a lesson or a word. Do not give Subanen words and do not "
+    "suggest the Dictionary."
+)
 
 
 # One short worked example per language, sent before the learner's
@@ -1027,17 +1075,6 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
     )
 
 
-# Classroom mode (the app's Tutor Classroom): the Tutor teaches one workbook
-# topic like a teacher instead of answering a single question.
-CLASSROOM_RULES = (
-    "\n\nClassroom mode: you are teaching a short class on the workbook topic "
-    "{topic}. Speak like a kind teacher to the whole class. Start with one "
-    "sentence about the topic, then teach only the workbook words listed below, "
-    "then end with one simple practice question for the learner. Do not answer "
-    "your own practice question. If no workbook words are listed, explain the "
-    "topic in general terms without any Subanen words."
-)
-
 # Said instead of a reply whose Subanen words were not in the workbook.
 NO_VERIFIED_WORD = {
     "English": "I do not have a verified Subanen word for that yet. Check the "
@@ -1110,6 +1147,38 @@ def clean_tutor_reply(text: str) -> str:
     if "<think>" in text.lower():
         text = text[: text.lower().index("<think>")]
     return text.strip()
+
+
+def visible_partial_reply(raw: str) -> str:
+    """The part of a reply still being streamed that is safe to show now.
+
+    Like clean_tutor_reply, and it also holds back a trailing "<thi..." that
+    may be the start of a reasoning block, so no tag text ever flashes up.
+    """
+    text = clean_tutor_reply(raw)
+    lowered = text.lower()
+    for size in range(min(len("<think>") - 1, len(text)), 0, -1):
+        if "<think>".startswith(lowered[-size:]):
+            return text[:-size].rstrip()
+    return text
+
+
+# A sentence end: . ! ? or … with any closing quotes or brackets after it.
+_SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*")
+
+
+def trim_cut_off_reply(text: str) -> str:
+    """Trims a reply that hit the token limit back to its last full sentence.
+
+    A list line also counts as complete. If too little would be left, the
+    reply is kept and marked with "…" so it does not look finished.
+    """
+    ends = [match.end() for match in _SENTENCE_END.finditer(text)]
+    cut = max(ends[-1] if ends else 0, text.rfind("\n"))
+    trimmed = text[:cut].strip()
+    if len(trimmed) >= 20:
+        return trimmed
+    return text.rstrip() + "…"
 
 
 def trim_history(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
@@ -1188,6 +1257,137 @@ class TutorCapacity:
                 yield
         finally:
             self._pending -= 1
+
+
+@dataclass
+class TutorChat:
+    """A validated Tutor request, ready to send to Ollama."""
+
+    payload: dict[str, Any]
+    language: str
+    # What the reply may quote next to "Subanen" (guard_subanen_words).
+    subanen_forms: set[str]
+    other_allowed: set[str]
+    # Everything the learner wrote in the kept history.
+    learner_text: str
+
+    def finish(self, raw: str, done_reason: Any = None) -> str:
+        """The reply the learner sees: cleaned, trimmed if cut off, guarded."""
+        content = clean_tutor_reply(raw)
+        if not content:
+            return ""
+        if done_reason == "length":
+            content = trim_cut_off_reply(content)
+        return guard_subanen_words(
+            content, self.subanen_forms, self.other_allowed, self.learner_text, self.language
+        )
+
+
+def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool) -> TutorChat:
+    """Validates a Tutor request body and builds the Ollama payload.
+
+    Raises HTTPException(422) for a malformed request. Shared by /ai/chat and
+    /ai/chat/stream so both answer exactly the same way.
+    """
+    messages = body.get("messages")
+    if not isinstance(messages, list) or not messages or len(messages) > 10:
+        raise HTTPException(status_code=422, detail="Send between 1 and 10 chat messages.")
+    safe_messages = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"}:
+            raise HTTPException(status_code=422, detail="Chat messages must use user or assistant roles.")
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip() or len(content) > 4000:
+            raise HTTPException(status_code=422, detail="Each message must contain 1 to 4000 characters.")
+        safe_messages.append({"role": message["role"], "content": content.strip()})
+    if safe_messages[-1]["role"] != "user":
+        raise HTTPException(status_code=422, detail="The last chat message must be from the learner.")
+    safe_messages = trim_history(safe_messages, settings.tutor_history_chars)
+    # Optional reply language chosen in the app; otherwise it follows the
+    # language the learner is writing in.
+    requested_language = body.get("language")
+    if requested_language is not None and requested_language not in TUTOR_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Language must be English, Cebuano or Filipino.")
+    language = requested_language or conversation_language(safe_messages)
+    # Older app builds may still send the removed Classroom mode; the request
+    # is answered as a normal chat.
+    # Optional workbook rows the app found for the learner's question. They
+    # come from the bundled workbook and are not verified, so the model may
+    # quote them only with that label and must not add other Subanen forms.
+    context = body.get("context")
+    lines: list[str] = []
+    subanen_forms: set[str] = set()
+    other_allowed: set[str] = set()
+    if context is not None:
+        if not isinstance(context, list) or len(context) > 12:
+            raise HTTPException(status_code=422, detail="Send at most 12 vocabulary context entries.")
+        for item in context:
+            if not isinstance(item, dict):
+                raise HTTPException(status_code=422, detail="Vocabulary context entries must be objects.")
+            fields = {}
+            for key in ("english", "cebuano", "subanen", "status"):
+                value = item.get(key, "")
+                if not isinstance(value, str) or len(value) > 200:
+                    raise HTTPException(status_code=422, detail="Vocabulary context fields must be short text.")
+                fields[key] = " ".join(value.split())
+            if fields["english"] and fields["subanen"]:
+                subanen_forms.add(fields["subanen"])
+                other_allowed.update((fields["english"], fields["cebuano"]))
+                cebuano = f' / Cebuano "{fields["cebuano"]}"' if fields["cebuano"] else ""
+                lines.append(
+                    f'- English "{fields["english"]}"{cebuano} -> Subanen '
+                    f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
+                )
+    latest = safe_messages[-1]["content"]
+    small_talk = is_small_talk(latest) and not lines
+    system_message = tutor_system_message(language, has_workbook_words=bool(lines))
+    if small_talk:
+        system_message += SMALL_TALK_RULE
+    if lines:
+        system_message += (
+            "\n\nWorkbook vocabulary from the learner's device that may be relevant. "
+            "These entries are NOT verified; if you use one, quote it exactly and say "
+            "it is pending review by a fluent speaker. Do not give any other Subanen "
+            "forms:\n" + "\n".join(lines)
+        )
+    # The worked example steers a small model into the reply language. Later
+    # turns already show replies in that language, so it is only added on the
+    # first turn or when the learner switches language.
+    earlier_language = requested_language or (
+        conversation_language(safe_messages[:-1]) if len(safe_messages) > 1 else None
+    )
+    use_example = language in TUTOR_EXAMPLES and (
+        not any(m["role"] == "assistant" for m in safe_messages) or earlier_language != language
+    )
+    payload = {
+        "model": settings.ollama_model,
+        "messages": [
+            {"role": "system", "content": system_message},
+            *(
+                [
+                    {"role": "user", "content": TUTOR_EXAMPLES[language][0]},
+                    {"role": "assistant", "content": TUTOR_EXAMPLES[language][1]},
+                ]
+                if use_example
+                else []
+            ),
+            *safe_messages,
+        ],
+        "stream": stream,
+        "keep_alive": settings.ollama_keep_alive,
+        # Per-request settings only; the model itself is unchanged.
+        "options": {
+            "num_predict": settings.tutor_max_reply_tokens,
+            "num_ctx": settings.ollama_num_ctx,
+            "temperature": 0.3,
+        },
+    }
+    learner_text = " ".join(m["content"] for m in safe_messages if m["role"] == "user")
+    return TutorChat(payload, language, subanen_forms, other_allowed, learner_text)
+
+
+def _ndjson(event: dict[str, Any]) -> bytes:
+    return (json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def _too_many(retry_after: int, detail: str) -> HTTPException:
@@ -2230,105 +2430,13 @@ def _make_app(settings: Settings) -> FastAPI:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
         # D1: any verified Firebase user may use the Tutor. Learning data lives
         # in the app's SQLite database, so no backend learner row is required.
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages or len(messages) > 10:
-            raise HTTPException(status_code=422, detail="Send between 1 and 10 chat messages.")
-        safe_messages = []
-        for message in messages:
-            if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"}:
-                raise HTTPException(status_code=422, detail="Chat messages must use user or assistant roles.")
-            content = message.get("content")
-            if not isinstance(content, str) or not content.strip() or len(content) > 4000:
-                raise HTTPException(status_code=422, detail="Each message must contain 1 to 4000 characters.")
-            safe_messages.append({"role": message["role"], "content": content.strip()})
-        if safe_messages[-1]["role"] != "user":
-            raise HTTPException(status_code=422, detail="The last chat message must be from the learner.")
-        safe_messages = trim_history(safe_messages, settings.tutor_history_chars)
-        # Optional reply language chosen in the app (the Classroom has a
-        # language picker); otherwise it follows the learner's message.
-        requested_language = body.get("language")
-        if requested_language is not None and requested_language not in TUTOR_LANGUAGES:
-            raise HTTPException(status_code=422, detail="Language must be English, Cebuano or Filipino.")
-        language = requested_language or detect_learner_language(safe_messages[-1]["content"])
-        mode = body.get("mode", "chat")
-        if mode not in {"chat", "classroom"}:
-            raise HTTPException(status_code=422, detail="Mode must be chat or classroom.")
-        classroom_rules = ""
-        if mode == "classroom":
-            topic = body.get("topic")
-            if not isinstance(topic, str) or not topic.strip() or len(topic) > 80:
-                raise HTTPException(status_code=422, detail="A classroom topic must be 1 to 80 characters.")
-            # Quotes are removed so the topic cannot close the quoted string.
-            topic = " ".join(topic.replace('"', "").split())
-            if not topic:
-                raise HTTPException(status_code=422, detail="A classroom topic must be 1 to 80 characters.")
-            classroom_rules = CLASSROOM_RULES.format(topic=f'"{topic}"')
-        # Optional workbook rows the app found for the learner's question. They
-        # come from the bundled workbook and are not verified, so the model may
-        # quote them only with that label and must not add other Subanen forms.
-        context = body.get("context")
-        lines: list[str] = []
-        # What the reply may quote next to "Subanen" (guard_subanen_words).
-        subanen_forms: set[str] = set()
-        other_allowed: set[str] = set()
-        if context is not None:
-            if not isinstance(context, list) or len(context) > 12:
-                raise HTTPException(status_code=422, detail="Send at most 12 vocabulary context entries.")
-            for item in context:
-                if not isinstance(item, dict):
-                    raise HTTPException(status_code=422, detail="Vocabulary context entries must be objects.")
-                fields = {}
-                for key in ("english", "cebuano", "subanen", "status"):
-                    value = item.get(key, "")
-                    if not isinstance(value, str) or len(value) > 200:
-                        raise HTTPException(status_code=422, detail="Vocabulary context fields must be short text.")
-                    fields[key] = " ".join(value.split())
-                if fields["english"] and fields["subanen"]:
-                    subanen_forms.add(fields["subanen"])
-                    other_allowed.update((fields["english"], fields["cebuano"]))
-                    cebuano = f' / Cebuano "{fields["cebuano"]}"' if fields["cebuano"] else ""
-                    lines.append(
-                        f'- English "{fields["english"]}"{cebuano} -> Subanen '
-                        f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
-                    )
-        system_message = tutor_system_message(language, has_workbook_words=bool(lines))
-        system_message += classroom_rules
-        if lines:
-            system_message += (
-                "\n\nWorkbook vocabulary from the learner's device that may be relevant. "
-                "These entries are NOT verified; if you use one, quote it exactly and say "
-                "it is pending review by a fluent speaker. Do not give any other Subanen "
-                "forms:\n" + "\n".join(lines)
-            )
-        payload = {
-            "model": settings.ollama_model,
-            "messages": [
-                {"role": "system", "content": system_message},
-                *(
-                    [
-                        {"role": "user", "content": TUTOR_EXAMPLES[language][0]},
-                        {"role": "assistant", "content": TUTOR_EXAMPLES[language][1]},
-                    ]
-                    if language in TUTOR_EXAMPLES
-                    else []
-                ),
-                *safe_messages,
-            ],
-            "stream": False,
-            "keep_alive": settings.ollama_keep_alive,
-            # Per-request settings only; the model itself is unchanged.
-            "options": {
-                "num_predict": settings.tutor_max_reply_tokens,
-                "num_ctx": settings.ollama_num_ctx,
-                "temperature": 0.3,
-            },
-        }
+        chat = prepare_tutor_chat(body, settings, stream=False)
 
         async def ask_ollama() -> httpx.Response:
             async with tutor_capacity.slot(), httpx.AsyncClient(
                 timeout=settings.ollama_timeout_seconds
             ) as client:
-                return await client.post(f"{settings.ollama_base_url}/api/chat", json=payload)
+                return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
 
         try:
             # One deadline for waiting in the queue and generating, kept under
@@ -2355,13 +2463,122 @@ def _make_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
         message = response_body.get("message") if isinstance(response_body, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
-        content = clean_tutor_reply(content) if isinstance(content, str) else ""
+        done_reason = response_body.get("done_reason") if isinstance(response_body, dict) else None
+        content = chat.finish(content, done_reason) if isinstance(content, str) else ""
         if not content:
             raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
-        content = guard_subanen_words(
-            content, subanen_forms, other_allowed, safe_messages[-1]["content"], language
+        return {"response": content, "model": settings.ollama_model, "language": chat.language}
+
+    @app.post("/ai/chat/stream")
+    async def ai_chat_stream(
+        body: dict[str, Any],
+        request: Request,
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> StreamingResponse:
+        """The Tutor reply as it is written, one JSON object per line.
+
+        Events: {"type": "start", "model", "language"}, then any number of
+        {"type": "delta", "text"} pieces, then {"type": "done", "response",
+        "model", "language"} with the final checked reply, which replaces the
+        streamed text (the Subanen guard can only run on the whole reply).
+        A failure after the stream began is {"type": "error", "detail"}.
+        Failures before it began are ordinary HTTP errors, as for /ai/chat.
+        """
+        wait = learner_limiter.retry_after(uid)
+        if wait is not None:
+            raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
+        chat = prepare_tutor_chat(body, settings, stream=True)
+        deadline = time.monotonic() + settings.ollama_timeout_seconds
+        stack = AsyncExitStack()
+
+        async def open_stream() -> httpx.Response:
+            await stack.enter_async_context(tutor_capacity.slot())
+            client = await stack.enter_async_context(
+                httpx.AsyncClient(timeout=settings.ollama_timeout_seconds)
+            )
+            return await stack.enter_async_context(
+                client.stream("POST", f"{settings.ollama_base_url}/api/chat", json=chat.payload)
+            )
+
+        try:
+            # Waiting in the queue and the first byte share the one deadline.
+            response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            await stack.aclose()
+            raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
+        except httpx.RequestError as error:
+            await stack.aclose()
+            raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
+        except BaseException:
+            await stack.aclose()
+            raise
+        if response.status_code == 404:
+            await stack.aclose()
+            raise HTTPException(
+                status_code=503,
+                detail=f"The Tutor model is not installed on the classroom computer. "
+                f"Run: ollama pull {settings.ollama_model}",
+            )
+        if response.is_error:
+            await stack.aclose()
+            raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+
+        async def events():
+            meta = {"model": settings.ollama_model, "language": chat.language}
+            raw, shown, done_reason = "", "", None
+            try:
+                yield _ndjson({"type": "start", **meta})
+                lines = response.aiter_lines()
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        line = await asyncio.wait_for(anext(lines), timeout=remaining)
+                    except StopAsyncIteration:
+                        break
+                    try:
+                        chunk = json.loads(line) if line.strip() else None
+                    except ValueError:
+                        chunk = None
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get("error"):
+                        yield _ndjson({"type": "error", "detail": "Ollama could not complete the tutor request."})
+                        return
+                    message = chunk.get("message")
+                    piece = message.get("content") if isinstance(message, dict) else None
+                    if isinstance(piece, str) and piece:
+                        raw += piece
+                        visible = visible_partial_reply(raw)
+                        if len(visible) > len(shown) and visible.startswith(shown):
+                            yield _ndjson({"type": "delta", "text": visible[len(shown):]})
+                            shown = visible
+                    if chunk.get("done"):
+                        done_reason = chunk.get("done_reason")
+                        break
+                final = chat.finish(raw, done_reason)
+                if not final:
+                    yield _ndjson({"type": "error", "detail": "Ollama returned an empty tutor response."})
+                    return
+                yield _ndjson({"type": "done", "response": final, **meta})
+            except (httpx.TimeoutException, asyncio.TimeoutError):
+                yield _ndjson({"type": "error", "detail": "The local AI tutor timed out. Is Ollama running?"})
+            except httpx.HTTPError:
+                yield _ndjson({"type": "error", "detail": "The local AI tutor stopped responding. Try again."})
+            finally:
+                await stack.aclose()
+
+        return StreamingResponse(
+            events(),
+            media_type="application/x-ndjson",
+            # Stops proxies (nginx, tunnels) from holding the reply back.
+            headers={"X-Accel-Buffering": "no"},
+            # Frees the Tutor slot even if the body is never read; closing
+            # the stack a second time does nothing.
+            background=BackgroundTask(stack.aclose),
         )
-        return {"response": content, "model": settings.ollama_model, "language": language}
 
     # GET /admin/session (who am I) now lives in admin_security.py.
 
@@ -2810,6 +3027,7 @@ BRIDGE_PATHS = frozenset(
         "/health",
         "/auth/role",
         "/ai/chat",
+        "/ai/chat/stream",
         "/content/sync",
         "/content/progress",
         "/content/resources/{resource_id}",

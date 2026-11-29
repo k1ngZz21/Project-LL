@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, kReleaseMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../../admin/learnlite/config.dart';
@@ -144,14 +145,18 @@ class OllamaTutorGateway {
   /// (`english`, `subanen`, `status`) related to the question; the backend
   /// passes them to the model labelled as pending review.
   ///
-  /// [classroomTopic] switches the Tutor to Classroom mode, where it teaches
-  /// that workbook topic. [language] fixes the reply language; otherwise the
-  /// Tutor follows the language of the learner's message.
+  /// [language] fixes the reply language; otherwise the Tutor follows the
+  /// language the learner is writing in.
+  ///
+  /// With [onPartial], the reply is streamed from `/ai/chat/stream` and
+  /// [onPartial] gets the text written so far after each piece. The returned
+  /// reply is the final checked text, which may differ from the last partial
+  /// text. A bridge without the stream endpoint is asked the normal way.
   Future<TutorReply> sendMessages(
     List<TutorMessage> messages, {
     List<Map<String, String>> context = const [],
-    String? classroomTopic,
     String? language,
+    void Function(String textSoFar)? onPartial,
   }) async {
     final configurationError = configurationMessage;
     if (configurationError != null) {
@@ -171,11 +176,6 @@ class OllamaTutorGateway {
     if (messages.last.role != TutorMessageRole.user) {
       throw const TutorFailure('Send a learner message to continue.');
     }
-    final topic = classroomTopic?.replaceAll('"', '').trim();
-    if (classroomTopic != null &&
-        (topic == null || topic.isEmpty || topic.length > 80)) {
-      throw const TutorFailure('Choose a lesson topic for the Classroom.');
-    }
     if (language != null && !tutorLanguages.contains(language)) {
       throw const TutorFailure('Choose English, Cebuano or Filipino.');
     }
@@ -187,40 +187,191 @@ class OllamaTutorGateway {
       );
     }
 
-    final baseUri = Uri.parse(_apiBaseUrl);
-    final path = baseUri.path.endsWith('/')
-        ? '${baseUri.path}ai/chat'
-        : '${baseUri.path}/ai/chat';
-    final endpoint = baseUri.replace(path: path);
+    final headers = {
+      'Authorization': 'Bearer $token',
+      'Content-Type': 'application/json',
+    };
+    final requestBody = jsonEncode({
+      'messages': messages.map((message) => message.toJson()).toList(),
+      if (context.isNotEmpty) 'context': context.take(12).toList(),
+      'language': ?language,
+    });
+
+    if (onPartial != null) {
+      final streamed = await _sendStreaming(headers, requestBody, onPartial);
+      if (streamed != null) return streamed;
+      // null: this bridge has no stream endpoint yet; ask the normal way.
+    }
+
     late final http.Response response;
     try {
       response = await _client
-          .post(
-            endpoint,
-            headers: {
-              'Authorization': 'Bearer $token',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'messages': messages.map((message) => message.toJson()).toList(),
-              if (context.isNotEmpty) 'context': context.take(12).toList(),
-              if (topic != null) ...{'mode': 'classroom', 'topic': topic},
-              'language': ?language,
-            }),
-          )
+          .post(_endpoint('ai/chat'), headers: headers, body: requestBody)
           .timeout(timeout);
     } on TimeoutException {
-      appLog('LearnLite: Tutor request timed out after ${timeout.inSeconds}s');
-      throw const TutorFailure(
-        'The Tutor service timed out. Check that the local Ollama model is running and try again.',
-        kind: TutorFailureKind.responseTimeout,
-      );
+      throw _timedOut();
     } on Exception catch (error) {
       // Logged by type only: the text can include the address and request.
       appLog('LearnLite: Tutor request failed (${error.runtimeType})');
       throw networkFailure(error);
     }
+    return _parseReply(response);
+  }
 
+  Uri _endpoint(String route) {
+    final baseUri = Uri.parse(_apiBaseUrl);
+    final path = baseUri.path.endsWith('/')
+        ? '${baseUri.path}$route'
+        : '${baseUri.path}/$route';
+    return baseUri.replace(path: path);
+  }
+
+  TutorFailure _timedOut() {
+    appLog('LearnLite: Tutor request timed out after ${timeout.inSeconds}s');
+    return const TutorFailure(
+      'The Tutor service timed out. Check that the local Ollama model is running and try again.',
+      kind: TutorFailureKind.responseTimeout,
+    );
+  }
+
+  /// Streams the reply from `/ai/chat/stream` (one JSON event per line).
+  /// Returns null when the bridge has no such endpoint (HTTP 404 or 405).
+  ///
+  /// [timeout] applies to the wait for the response and to each gap between
+  /// events, so a long reply that keeps arriving is never cut off.
+  Future<TutorReply?> _sendStreaming(
+    Map<String, String> headers,
+    String requestBody,
+    void Function(String textSoFar) onPartial,
+  ) async {
+    final request = http.Request('POST', _endpoint('ai/chat/stream'))
+      ..headers.addAll(headers)
+      ..body = requestBody;
+    late final http.StreamedResponse response;
+    try {
+      response = await _client.send(request).timeout(timeout);
+    } on TimeoutException {
+      throw _timedOut();
+    } on Exception catch (error) {
+      appLog('LearnLite: Tutor stream failed (${error.runtimeType})');
+      throw networkFailure(error);
+    }
+
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      final body = await http.Response.fromStream(response);
+      // FastAPI's "Not Found" for a missing route, not a missing model (503).
+      final detail = _jsonMap(body.body)?['detail'];
+      if (detail == null ||
+          detail == 'Not Found' ||
+          detail == 'Method Not Allowed') {
+        return null;
+      }
+      return _parseReply(body);
+    }
+    final contentType = response.headers['content-type'] ?? '';
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        !contentType.contains('ndjson')) {
+      // An error, or a plain JSON reply (a proxy that buffered the stream):
+      // read it like a normal /ai/chat answer.
+      return _parseReply(await http.Response.fromStream(response));
+    }
+
+    final text = StringBuffer();
+    final result = Completer<TutorReply>();
+    String? model;
+    String? language;
+    late final StreamSubscription<String> subscription;
+
+    // Settles the reply once and stops reading. The cancel is not awaited:
+    // closing the connection must not hold up a reply that is already known.
+    void finish({TutorReply? reply, Object? failure}) {
+      if (result.isCompleted) return;
+      if (reply != null) {
+        result.complete(reply);
+      } else {
+        result.completeError(failure!);
+      }
+      unawaited(subscription.cancel());
+    }
+
+    subscription = response.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .timeout(timeout)
+        .listen(
+          (line) {
+            final event = _jsonMap(line);
+            if (event == null) return;
+            switch (event['type']) {
+              case 'start':
+                model = _text(event['model']);
+                language = _language(event['language']);
+              case 'delta':
+                final piece = event['text'];
+                if (piece is String && piece.isNotEmpty) {
+                  text.write(piece);
+                  onPartial(text.toString());
+                }
+              case 'done':
+                final content = event['response'];
+                if (content is String && content.trim().isNotEmpty) {
+                  finish(
+                    reply: TutorReply(
+                      content: content.trim(),
+                      model: _text(event['model']) ?? model,
+                      language: _language(event['language']) ?? language,
+                    ),
+                  );
+                }
+              case 'error':
+                final detail = event['detail'];
+                finish(
+                  failure: TutorFailure(
+                    detail is String && detail.trim().isNotEmpty
+                        ? detail
+                        : 'The Tutor service had a problem. Try again shortly.',
+                    kind: TutorFailureKind.httpError,
+                  ),
+                );
+            }
+          },
+          onError: (Object error) {
+            if (error is TimeoutException) {
+              finish(failure: _timedOut());
+            } else {
+              appLog('LearnLite: Tutor stream broke (${error.runtimeType})');
+              finish(failure: networkFailure(error));
+            }
+          },
+          onDone: () => finish(
+            failure: const TutorFailure(
+              'The Tutor stopped before finishing its reply. Try again.',
+              kind: TutorFailureKind.invalidResponse,
+            ),
+          ),
+          cancelOnError: true,
+        );
+    return result.future;
+  }
+
+  static Map<String, dynamic>? _jsonMap(String source) {
+    if (source.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(source);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static String? _text(Object? value) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : null;
+
+  static String? _language(Object? value) =>
+      value is String && tutorLanguages.contains(value) ? value : null;
+
+  TutorReply _parseReply(http.Response response) {
     Map<String, dynamic>? body;
     try {
       final decoded = jsonDecode(response.body);
@@ -250,15 +401,10 @@ class OllamaTutorGateway {
         kind: TutorFailureKind.invalidResponse,
       );
     }
-    final model = body['model'];
-    final replyLanguage = body['language'];
     return TutorReply(
       content: content.trim(),
-      model: model is String && model.trim().isNotEmpty ? model.trim() : null,
-      language:
-          replyLanguage is String && tutorLanguages.contains(replyLanguage)
-          ? replyLanguage
-          : null,
+      model: _text(body['model']),
+      language: _language(body['language']),
     );
   }
 
