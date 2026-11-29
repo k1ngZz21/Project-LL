@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
@@ -19,7 +21,6 @@ class TutorScreen extends StatefulWidget {
     this.onSignIn,
     this.apiBaseUrl,
     this.vocabularyLookup,
-    this.onOpenClassroom,
     this.gateway,
     super.key,
   });
@@ -33,9 +34,6 @@ class TutorScreen extends StatefulWidget {
   /// Tutor (labelled pending review) and listed under its reply.
   final Future<List<LocalVocabularyEntry>> Function(String question)?
   vocabularyLookup;
-
-  /// Opens the Tutor Classroom, where the Tutor teaches workbook topics.
-  final VoidCallback? onOpenClassroom;
 
   /// For tests; by default the screen makes its own gateway.
   final OllamaTutorGateway? gateway;
@@ -54,6 +52,9 @@ class _TutorScreenState extends State<TutorScreen> {
   String? _errorMessage;
   String? _failedPrompt;
   String? _modelName;
+
+  /// The reply as it streams in, shown until the final checked reply arrives.
+  String _streamingText = '';
 
   @override
   void initState() {
@@ -121,6 +122,19 @@ class _TutorScreenState extends State<TutorScreen> {
     if (lookup != null) {
       try {
         related = await lookup(prompt);
+        // A follow-up such as "what about at night?" names no word itself;
+        // look again with the learner's last two questions as well.
+        if (related.isEmpty) {
+          final earlier = [
+            for (final message in history)
+              if (message.role == TutorMessageRole.user) message.content,
+          ];
+          if (earlier.isNotEmpty) {
+            related = await lookup(
+              [...earlier.skip(max(0, earlier.length - 2)), prompt].join(' '),
+            );
+          }
+        }
       } on Exception {
         related = const [];
       }
@@ -130,6 +144,11 @@ class _TutorScreenState extends State<TutorScreen> {
       final reply = await _gateway.sendMessages(
         requestMessages,
         context: tutorContext(related),
+        onPartial: (text) {
+          if (!mounted) return;
+          setState(() => _streamingText = text);
+          _scrollToEnd();
+        },
       );
       if (!mounted) return;
       setState(() {
@@ -170,7 +189,10 @@ class _TutorScreenState extends State<TutorScreen> {
       }
     } finally {
       if (mounted) {
-        setState(() => _isSending = false);
+        setState(() {
+          _isSending = false;
+          _streamingText = '';
+        });
         _scrollToEnd();
       }
     }
@@ -213,13 +235,6 @@ class _TutorScreenState extends State<TutorScreen> {
         ],
       ),
       actions: [
-        if (widget.onOpenClassroom != null)
-          IconButton(
-            key: const ValueKey('tutor-open-classroom'),
-            tooltip: 'Open the Tutor Classroom',
-            onPressed: widget.onOpenClassroom,
-            icon: const Icon(Icons.school_rounded),
-          ),
         if (_displayedMessages.isNotEmpty)
           IconButton(
             tooltip: 'Clear conversation',
@@ -246,7 +261,15 @@ class _TutorScreenState extends State<TutorScreen> {
                     children: [
                       for (final message in _displayedMessages)
                         _MessageBubble(message: message),
-                      if (_isSending)
+                      if (_isSending && _streamingText.isNotEmpty)
+                        _MessageBubble(
+                          key: const ValueKey('tutor-streaming-reply'),
+                          message: _DisplayedMessage(
+                            role: TutorMessageRole.assistant,
+                            content: _streamingText,
+                          ),
+                        )
+                      else if (_isSending)
                         const _ThinkingIndicator()
                       else if (_errorMessage != null)
                         _RequestFailure(
@@ -291,15 +314,6 @@ class _TutorScreenState extends State<TutorScreen> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
-            if (widget.onOpenClassroom case final openClassroom?) ...[
-              const SizedBox(height: 18),
-              OutlinedButton.icon(
-                key: const ValueKey('tutor-enter-classroom'),
-                onPressed: openClassroom,
-                icon: const Icon(Icons.school_rounded),
-                label: const Text('Enter the Classroom'),
-              ),
-            ],
             if (widget.isGuest) ...[
               const SizedBox(height: 18),
               const Text(
@@ -390,7 +404,7 @@ class _DisplayedMessage {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message});
+  const _MessageBubble({required this.message, super.key});
 
   final _DisplayedMessage message;
 
