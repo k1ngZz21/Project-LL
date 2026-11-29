@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/pdf_exporter.dart';
 import '../../core/vocabulary_pdf.dart';
 
 import 'package:sqflite/sqflite.dart';
@@ -738,11 +739,11 @@ class FirebaseAuthGateway
               pw.Text('Certificate of Completion'),
               pw.SizedBox(height: 20),
               pw.Text(
-                certificate.single.learnerName,
+                pdfSafeText(certificate.single.learnerName),
                 style: pw.TextStyle(fontSize: 24),
               ),
               pw.SizedBox(height: 12),
-              pw.Text('completed ${certificate.single.moduleTitle}'),
+              pw.Text(pdfSafeText('completed ${certificate.single.moduleTitle}')),
               pw.SizedBox(height: 28),
               pw.Text(localDateKey(certificate.single.issuedAt)),
             ],
