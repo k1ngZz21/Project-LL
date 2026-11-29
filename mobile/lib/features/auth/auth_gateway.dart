@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart'
-    show kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
 import '../../core/pdf_exporter.dart';
+import '../../core/progress_backup_store.dart';
+import '../../core/progress_backup_sync.dart';
 import '../../core/vocabulary_pdf.dart';
 
 import 'package:sqflite/sqflite.dart';
@@ -37,6 +38,7 @@ class FirebaseAuthGateway
         OfflineSyncStatusGateway,
         TutorTokenProvider,
         ContentSyncProvider,
+        ProgressBackupProvider,
         LearnerActivityGateway,
         TutorStateStore {
   FirebaseAuthGateway({
@@ -86,6 +88,23 @@ class FirebaseAuthGateway
     idTokenProvider: tutorIdToken,
     progressReport: _progressReport,
   );
+
+  /// Off-device copy of a signed-in, verified learner's progress (tester
+  /// report: a reinstall reset progress). Guests are never backed up.
+  @override
+  late final ProgressBackupSync backupSync = ProgressBackupSync(
+    database: _database,
+    endpoint: () => contentSync.endpoint('learner/backup'),
+    idTokenProvider: tutorIdToken,
+    uidProvider: () {
+      final user = firebaseAuth?.currentUser;
+      return user != null && user.emailVerified ? user.uid : null;
+    },
+  );
+
+  /// The learner whose backup was restored in this app session. The first
+  /// profile load per learner waits for the restore; later ones do not.
+  String? _restoredUid;
 
   /// The signed-in learner's summary for the classroom server (D8). Guests
   /// never reach this: sync needs a verified sign-in.
@@ -175,7 +194,9 @@ class FirebaseAuthGateway
     progress?.complete(StartupProgress.firebase);
     if (authError != null) {
       // Optional for offline learning: the app still opens.
-      progress?.note('Sign-in is unavailable right now. You can still use the lessons without an account.');
+      progress?.note(
+        'Sign-in is unavailable right now. You can still use the lessons without an account.',
+      );
     }
     timer
       ..lap('firebase init')
@@ -438,6 +459,16 @@ class FirebaseAuthGateway
     );
     await _capturePreviousActive(user.uid);
     await _database.recordLearnerLogin(uid: user.uid, email: user.email ?? '');
+    // Load the classroom-server backup first, so a returning learner on a
+    // fresh install gets their avatar and progress back instead of "Create
+    // avatar". Unreachable server: the local profile opens and the backup
+    // is retried (status: not synced yet). Never throws.
+    if (_restoredUid != user.uid) {
+      final result = await backupSync.sync();
+      if (result.state == BackupSyncState.synced) _restoredUid = user.uid;
+    } else {
+      backupSync.syncSoon();
+    }
     final row = await _database.learner(user.uid);
     if (row == null) {
       throw const AuthFailure(
@@ -531,6 +562,8 @@ class FirebaseAuthGateway
       'outfit_color': profile.outfitColor,
       'avatar_completed': profile.avatarCompleted ? 1 : 0,
     });
+    await _database.markProfileSaved(user.uid);
+    backupSync.syncSoon();
     final row = await _database.learner(user.uid);
     if (row == null) {
       throw const AuthFailure('Your learner profile could not be saved.');
@@ -571,6 +604,7 @@ class FirebaseAuthGateway
   ) async {
     final uid = await _ownerUid();
     await _database.completeLesson(uid, moduleId, lessonIndex);
+    backupSync.syncSoon();
     return fetchModule(moduleId);
   }
 
@@ -586,6 +620,7 @@ class FirebaseAuthGateway
       lessonIndex,
       answers,
     );
+    backupSync.syncSoon();
     return QuizResult.fromJson(result);
   }
 
@@ -743,7 +778,9 @@ class FirebaseAuthGateway
                 style: pw.TextStyle(fontSize: 24),
               ),
               pw.SizedBox(height: 12),
-              pw.Text(pdfSafeText('completed ${certificate.single.moduleTitle}')),
+              pw.Text(
+                pdfSafeText('completed ${certificate.single.moduleTitle}'),
+              ),
               pw.SizedBox(height: 28),
               pw.Text(localDateKey(certificate.single.issuedAt)),
             ],
@@ -810,6 +847,7 @@ class FirebaseAuthGateway
       learned: learned,
       bookmarked: bookmarked,
     );
+    backupSync.syncSoon();
   }
 
   @override
@@ -1124,6 +1162,8 @@ class FirebaseAuthGateway
     if (auth == null) throw AuthFailure(_configurationError);
     try {
       await auth.signOut();
+      backupSync.reset();
+      _restoredUid = null;
     } on FirebaseAuthException catch (error) {
       throw AuthFailure(_firebaseErrorMessage(_codeOf(error)));
     }

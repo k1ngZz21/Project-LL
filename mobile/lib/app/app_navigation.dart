@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_log.dart';
 import '../core/learning_snapshot.dart';
+import '../core/progress_backup_sync.dart';
 import '../core/server_content_sync.dart';
 import '../core/vocabulary_context.dart';
 import '../features/auth/auth_gateway.dart';
@@ -49,7 +50,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppDestination _destination;
   late LearnerProfile _profile;
   bool _isOpeningLearning = false;
@@ -61,7 +62,31 @@ class _AppShellState extends State<AppShell> {
     _profile = widget.profile;
     // Guests start from an empty placeholder; load their saved progress.
     if (widget.isGuest) _refreshProfileQuietly();
-    if (!widget.isGuest) _syncServerContentQuietly();
+    if (!widget.isGuest) {
+      WidgetsBinding.instance.addObserver(this);
+      _syncServerContentQuietly();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back in the foreground (often after joining the school Wi-Fi): send
+  /// progress made offline. Retries also run on a timer while the app is
+  /// open (ProgressBackupSync).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _backupSoon();
+  }
+
+  void _backupSoon() {
+    final gateway = widget.authGateway;
+    if (gateway is ProgressBackupProvider) {
+      (gateway as ProgressBackupProvider).backupSync.syncSoon();
+    }
   }
 
   /// Bumped after a server sync changed content, so the open tab reloads.
@@ -75,6 +100,9 @@ class _AppShellState extends State<AppShell> {
     if (gateway is! ContentSyncProvider) return;
     final result = await (gateway as ContentSyncProvider).contentSync
         .syncIfDue();
+    // New server modules may let waiting backup items (lessons from another
+    // phone) apply now.
+    if (result != null) _backupSoon();
     if (result == null || !mounted) return;
     final c = result.counts;
     if (c.modules + c.entries + c.unpublishedModules + c.hiddenEntries == 0) {

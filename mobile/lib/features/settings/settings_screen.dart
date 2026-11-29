@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/progress_backup_sync.dart';
 import '../../core/auth/account_role.dart';
 
 import '../../app/app_colors.dart';
@@ -34,6 +35,42 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  /// Whether progress is backed up on the classroom server, with a manual
+  /// "Sync now". Signed-in learners only.
+  Widget? _backupStatus() {
+    final gateway = widget.gateway;
+    if (gateway is! ProgressBackupProvider) return null;
+    final backup = (gateway as ProgressBackupProvider).backupSync;
+    return ValueListenableBuilder<BackupSyncStatus>(
+      valueListenable: backup.status,
+      builder: (context, status, _) {
+        final syncing = status.state == BackupSyncState.syncing;
+        return Padding(
+          key: const ValueKey('backup-status'),
+          padding: const EdgeInsets.only(top: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                status.state == BackupSyncState.synced
+                    ? Icons.cloud_done_outlined
+                    : Icons.cloud_off_outlined,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(status.message)),
+              if (status.state != BackupSyncState.unavailable)
+                TextButton(
+                  onPressed: syncing ? null : () => backup.sync(),
+                  child: Text(syncing ? 'Syncing…' : 'Sync now'),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   late Future<_StorageSummary?> _storageFuture;
   bool _isSendingReset = false;
   bool _isSigningOut = false;
@@ -299,6 +336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ],
+                    ?_backupStatus(),
                   ],
                 ),
               ),
@@ -314,7 +352,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: FilledButton.tonalIcon(
                       key: const ValueKey('settings-open-admin'),
                       onPressed: () {
-                        Navigator.of(context).popUntil((route) => route.isFirst);
+                        Navigator.of(context)
+                            .popUntil((route) => route.isFirst);
                         open();
                       },
                       icon: const Icon(Icons.admin_panel_settings_outlined),

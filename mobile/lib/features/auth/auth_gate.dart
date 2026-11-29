@@ -263,6 +263,12 @@ class _AuthGateState extends State<AuthGate>
                         _savedProfile = updated;
                       }),
                       onSignOut: _signOut,
+                      // Loads the profile again, which retries restoring a
+                      // returning learner's backup from the classroom server.
+                      onRetryRestore: () => setState(() {
+                        _profileFuture = widget.gateway.fetchProfile();
+                        _savedProfile = null;
+                      }),
                     ),
                   );
                 }

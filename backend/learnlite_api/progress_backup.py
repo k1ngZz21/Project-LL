@@ -28,7 +28,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 BACKUP_VERSION = 1
 
-_KEY = r"^(bundled|server):[A-Za-z0-9_.:-]{1,120}$"
+# Workbook keys may contain spaces; control characters are refused.
+_KEY = r"^(bundled|server):[^\x00-\x1f\x7f]{1,160}$"
 
 
 def _aware(value: datetime) -> datetime:

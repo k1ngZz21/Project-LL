@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
 import '../../core/avatar_design.dart';
+import '../../core/progress_backup_sync.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
@@ -26,6 +27,7 @@ class AvatarCreationScreen extends StatefulWidget {
     this.onCharacterSaved,
     this.onSignOut,
     this.startEditing = false,
+    this.onRetryRestore,
     super.key,
   });
 
@@ -41,6 +43,10 @@ class AvatarCreationScreen extends StatefulWidget {
 
   /// Opens straight into the editor (from the profile's Edit Character).
   final bool startEditing;
+
+  /// Tries again to load a returning learner's backup from the classroom
+  /// server. Offered only while the backup could not be reached.
+  final VoidCallback? onRetryRestore;
 
   @override
   State<AvatarCreationScreen> createState() => _AvatarCreationScreenState();
@@ -163,6 +169,66 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
     }
   }
 
+  /// Shown when a saved backup may exist but the classroom server could not
+  /// be reached: a returning learner on a fresh install should not set up
+  /// a new avatar without knowing their old one may still load.
+  Widget? _restoreNotice() {
+    final retry = widget.onRetryRestore;
+    final gateway = widget.authGateway;
+    if (retry == null || gateway is! ProgressBackupProvider) return null;
+    return ValueListenableBuilder<BackupSyncStatus>(
+      valueListenable: (gateway as ProgressBackupProvider).backupSync.status,
+      builder: (context, status, _) {
+        final syncing = status.state == BackupSyncState.syncing;
+        if (status.state != BackupSyncState.notSynced && !syncing) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: LearnLiteCard(
+            key: const ValueKey('backup-restore-notice'),
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.cloud_off_outlined, color: AppColors.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Used LearnLite before?',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Your saved avatar and progress have not loaded yet '
+                        'because the classroom server could not be reached. '
+                        'Join the school network and tap Try again. '
+                        'If you continue now, nothing is lost: your progress '
+                        'is combined when it syncs.',
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: syncing ? null : retry,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: Text(syncing ? 'Trying…' : 'Try again'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -228,6 +294,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                       color: AppColors.gray,
                     ),
                   ),
+                  ?_restoreNotice(),
                   const SizedBox(height: 18),
                   LearnLiteCard(
                     backgroundColor: AppColors.charcoal,

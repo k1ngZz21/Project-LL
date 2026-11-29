@@ -122,6 +122,19 @@ class ServerContentSync {
 
   bool get isConfigured => configurationMessage == null;
 
+  /// [path] on the classroom server, or null when this build cannot reach
+  /// one. Shared with the progress backup, so both follow the same address
+  /// and HTTPS rules.
+  Uri? endpoint(String path) {
+    if (!isConfigured) return null;
+    final base = Uri.parse(_apiBaseUrl);
+    return base.replace(
+      path: base.path.endsWith('/')
+          ? '${base.path}$path'
+          : '${base.path}/$path',
+    );
+  }
+
   Future<DateTime?> lastSync() => database.lastServerSync();
 
   /// Syncs only when configured, signed in, and the last sync is older than
@@ -167,7 +180,9 @@ class ServerContentSync {
           )
           .timeout(timeout);
       if (response.statusCode != 200) {
-        appLog('LearnLite: progress report refused (HTTP ${response.statusCode})');
+        appLog(
+          'LearnLite: progress report refused (HTTP ${response.statusCode})',
+        );
         return false;
       }
       return true;
