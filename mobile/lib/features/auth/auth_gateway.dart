@@ -24,6 +24,7 @@ import '../../core/startup/startup_progress.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
 import '../tutor/tutor_gateway.dart';
+import '../tutor/tutor_state.dart';
 import 'auth_models.dart';
 
 export 'auth_models.dart';
@@ -35,7 +36,8 @@ class FirebaseAuthGateway
         OfflineSyncStatusGateway,
         TutorTokenProvider,
         ContentSyncProvider,
-        LearnerActivityGateway {
+        LearnerActivityGateway,
+        TutorStateStore {
   FirebaseAuthGateway({
     this.firebaseAuth,
     LearningDatabase? database,
@@ -305,6 +307,32 @@ class FirebaseAuthGateway
       lastShownMessageId: lastShown,
       sessionMessageId: _sessionMessageByUid[uid],
     );
+  }
+
+  static String _tutorStateKey(String uid) => 'tutor_state_v1:$uid';
+
+  @override
+  Future<TutorProgressState> readTutorState() async {
+    final uid = await _ownerUid();
+    final rows = await (await _database.database).query(
+      'app_metadata',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [_tutorStateKey(uid)],
+      limit: 1,
+    );
+    return TutorProgressState.decode(
+      rows.isEmpty ? null : rows.single['value'] as String?,
+    );
+  }
+
+  @override
+  Future<void> saveTutorState(TutorProgressState state) async {
+    final uid = await _ownerUid();
+    await (await _database.database).insert('app_metadata', {
+      'key': _tutorStateKey(uid),
+      'value': state.encode(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   @override

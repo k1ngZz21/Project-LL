@@ -92,6 +92,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Learning Room'), findsOneWidget);
     expect(find.text('Basic Greetings'), findsOneWidget);
+
+    // Coming back reloads the home (this once threw from setState).
+    await tester.pageBack();
+    await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
   });
 
   testWidgets('Practice Mode checks answers offline and saves the round', (
@@ -223,6 +229,70 @@ void main() {
       () => gateway.fetchLessonQuizAttempts(lesson.moduleId, lesson.lessonIndex),
     );
     expect(attempts, hasLength(1));
+  });
+
+  testWidgets('a lesson reopens at its saved step and saves each step', (
+    tester,
+  ) async {
+    await setUpData(tester);
+    final lesson = (await load(tester)).lessons.first;
+    await tester.runAsync(() => service.savePosition(lesson, 2, {0, 1}));
+    final snapshot = await load(tester);
+    final tutor = unconfigured();
+    addTearDown(tutor.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LearningRoomScreen(
+          service: service,
+          snapshot: snapshot,
+          gateway: tutor,
+          level: snapshot.level,
+          tutorUnavailable: tutor.configurationMessage,
+          initialLesson: snapshot.resume!.lesson,
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('Step 3 of 6: Examples'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('lesson-next')));
+    await settle(tester);
+    final state = await tester.runAsync(gateway.readTutorState);
+    expect(state!.positionOf(lesson.key)!.section, 3);
+    expect(state.positionOf(lesson.key)!.reached, {0, 1, 2, 3});
+    expect(state.currentLessonKey, lesson.key);
+  });
+
+  testWidgets('home offers to continue the saved lesson and keeps the level', (
+    tester,
+  ) async {
+    await setUpData(tester);
+    final lesson = (await load(tester)).lessons.first;
+    await tester.runAsync(() async {
+      await service.savePosition(lesson, 4, {0, 1, 2, 3});
+      await service.saveLevel(LearnerLevel.intermediate);
+    });
+    final tutor = unconfigured();
+    addTearDown(tutor.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+      ),
+    );
+    await settle(tester, until: find.byKey(const ValueKey('tutor-resume')));
+    expect(find.text('Step 5 of 6: Summary'), findsOneWidget);
+    expect(
+      find.textContaining('You chose Intermediate. Your results suggest Beginner.'),
+      findsOneWidget,
+    );
+
+    // Picking the suggested level again goes back to following results.
+    await tester.ensureVisible(find.text('Beginner'));
+    await tester.tap(find.text('Beginner'));
+    await settle(tester);
+    final state = await tester.runAsync(gateway.readTutorState);
+    expect(state!.chosenLevel, isNull);
+    expect(state.currentLessonKey, lesson.key);
   });
 
   testWidgets('the Learning Room Tutor teaches a section with the lesson words', (
