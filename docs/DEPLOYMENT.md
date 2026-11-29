@@ -92,6 +92,26 @@ Limits on Vercel (not suitable for real classroom data yet):
   AI Tutor does not work there.
 - Rate limits and the Tutor queue are kept in memory per instance.
 
+### Cloudflare
+
+Cloudflare Workers project `project-ll` (connected to this repository,
+deploy command `npx wrangler deploy`, no build command) serves the same
+prebuilt `backend/public/` bundle as static assets. `wrangler.jsonc` at the
+repository root configures it:
+
+- Page loads of `/admin` and other unknown paths return `index.html`
+  (`not_found_handling: "single-page-application"`).
+- The app's API calls match no file, so they reach `cloudflare/worker.js`,
+  which forwards them to `LEARNLITE_API_ORIGIN` (the https address of the
+  FastAPI server, for example the Vercel deployment). The browser stays on
+  one origin, so no CORS is needed. Unset, the API answers 503 and the
+  student app works offline from the browser database.
+- `backend/public/_headers` (copied from `mobile/web/_headers` by the
+  rebuild) adds the security and no-cache headers.
+
+Cloudflare cannot run the FastAPI server itself; it still runs elsewhere,
+with the Vercel limits above.
+
 ### FastAPI
 
 Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
