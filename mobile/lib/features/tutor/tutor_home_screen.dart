@@ -5,6 +5,7 @@ import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_loader.dart';
 import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
 import 'learning_room_screen.dart';
@@ -113,14 +114,16 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   }
 
   Future<void> _open(Widget screen) async {
-    await Navigator.of(
-      context,
-    ).push<void>(MaterialPageRoute(builder: (_) => screen));
+    await Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => screen));
     if (mounted) _reload();
   }
 
-  void _openLearningRoom(TutorLearningSnapshot snapshot, LearnerLevel level,
-      {TutorLessonRef? lesson}) {
+  void _openLearningRoom(
+    TutorLearningSnapshot snapshot,
+    LearnerLevel level, {
+    TutorLessonRef? lesson,
+  }) {
     _open(
       LearningRoomScreen(
         service: widget.service,
@@ -198,8 +201,13 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
         future: _snapshot,
         builder: (context, state) {
           if (state.connectionState != ConnectionState.done) {
+            // Reads every module, the vocabulary and past results to build
+            // the lessons and practice rounds.
             return const Center(
-              child: InlineSpinner(label: 'Loading your lessons'),
+              child: LearnLiteLoader.fullScreen(
+                key: ValueKey('tutor-home-loading'),
+                message: LoadingMessages.tutor,
+              ),
             );
           }
           final snapshot = state.data;
@@ -299,7 +307,8 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
               key: const ValueKey('tutor-ask'),
               icon: Icons.forum_outlined,
               title: 'Ask Your Tutor',
-              description: 'Questions and follow-ups, in English, Cebuano or '
+              description:
+                  'Questions and follow-ups, in English, Cebuano or '
                   'Filipino.',
               onTap: () => _openAsk(level),
             ),
@@ -478,8 +487,11 @@ class _ProgressCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stats = [
-      ('Lessons completed', '${snapshot.completedLessons} of '
-          '${snapshot.lessons.length}'),
+      (
+        'Lessons completed',
+        '${snapshot.completedLessons} of '
+            '${snapshot.lessons.length}',
+      ),
       ('Topics mastered', '${snapshot.masteredTopics}'),
       ('Topics to review', '${snapshot.topicsToReview}'),
       ('Words learned', '${snapshot.wordsLearned}'),

@@ -7,6 +7,7 @@ import '../../widgets/answer_option_tile.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_loader.dart';
 import '../../widgets/learnlite_text_field.dart';
 import '../auth/auth_models.dart';
 import 'learning_engine.dart';
@@ -232,7 +233,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
   late int _section = widget.initialPosition?.section ?? 0;
 
   /// Sections opened so far (saved, and shown as done in the bar).
-  late final Set<int> _reached = {...?widget.initialPosition?.reached, _section};
+  late final Set<int> _reached = {
+    ...?widget.initialPosition?.reached,
+    _section,
+  };
 
   // Guided practice (workbook data only).
   PracticeQuestion? _guided;
@@ -405,7 +409,9 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       });
     } on Object {
       if (mounted) {
-        setState(() => _checkError = 'The lesson could not be saved. Try again.');
+        setState(
+          () => _checkError = 'The lesson could not be saved. Try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -454,7 +460,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             _tutor?.level = _level;
           }),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'easier', child: Text('Explain more simply')),
+            const PopupMenuItem(
+              value: 'easier',
+              child: Text('Explain more simply'),
+            ),
             const PopupMenuItem(value: 'harder', child: Text('Make it harder')),
             const PopupMenuDivider(),
             for (final language in tutorLanguages)
@@ -470,7 +479,13 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       bottom: weaveAppBarBottom,
     ),
     body: SafeArea(
-      child: _finished ? _buildCompletion(context) : _buildLesson(context),
+      // Saving the check re-reads the learner's progress to show what to
+      // study next.
+      child: LearnLiteLoadingOverlay(
+        isLoading: _submitting,
+        message: LoadingMessages.progress,
+        child: _finished ? _buildCompletion(context) : _buildLesson(context),
+      ),
     ),
   );
 
@@ -625,8 +640,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               ),
               const SizedBox(height: 8),
               for (final word in words.take(6))
-                Text('• "${word.subanen.trim()}" — when you mean '
-                    '"${word.english.trim()}".'),
+                Text(
+                  '• "${word.subanen.trim()}" — when you mean '
+                  '"${word.english.trim()}".',
+                ),
               for (final word in noted)
                 Text('• ${word.subanen.trim()}: ${word.notes.trim()}'),
               const SizedBox(height: 8),
@@ -788,7 +805,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
           ),
         if (_checkError case final error?)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error)),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(error),
+          ),
         FilledButton(
           key: const ValueKey('check-submit'),
           onPressed: _submitting || _answers.any((answer) => answer == null)
@@ -812,7 +832,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       key: const ValueKey('lesson-complete'),
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Lesson complete', style: Theme.of(context).textTheme.headlineSmall),
+        Text(
+          'Lesson complete',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
         const SizedBox(height: 8),
         if (result != null) ...[
           Text(
@@ -868,8 +891,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
         ],
         if (topic != null)
-          Text('Topic status: ${topic.status.label}. '
-              '${topic.masteredWords} of ${topic.words.length} words known.'),
+          Text(
+            'Topic status: ${topic.status.label}. '
+            '${topic.masteredWords} of ${topic.words.length} words known.',
+          ),
         const SizedBox(height: 12),
         if (recommendation != null)
           LearnLiteCard(

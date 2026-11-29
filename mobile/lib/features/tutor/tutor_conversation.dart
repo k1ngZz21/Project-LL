@@ -52,6 +52,22 @@ bool isTutorFollowUp(String text) {
   return words > 0 && words <= 8 && !isTutorSmallTalk(text);
 }
 
+/// Shown once per conversation with the first Cebuano reply. Live tests of
+/// qwen2.5:3b (2026-11-29) gave Cebuano replies that were often garbled or
+/// mixed with Tagalog even when no mixing was detected.
+const cebuanoReliabilityNote =
+    "The Tutor's Cebuano is not fully reliable yet: it can mix in Tagalog "
+    'words or say things awkwardly. Ask a teacher or a fluent speaker if '
+    'something looks wrong.';
+
+/// The note to show under a reply, if any: the bridge's own note about
+/// mixed languages, else the Cebuano note the first time.
+String? replyNote(TutorReply reply, {required bool cebuanoNoteShown}) =>
+    reply.languageNote ??
+    (reply.language == 'Cebuano' && !cebuanoNoteShown
+        ? cebuanoReliabilityNote
+        : null);
+
 /// One message in a Learning Room conversation.
 class TutorChatEntry {
   const TutorChatEntry({
@@ -100,6 +116,7 @@ class LessonTutorController extends ChangeNotifier {
   TutorCancellation? _cancellation;
   Timer? _slowTimer;
   bool _disposed = false;
+  bool _cebuanoNoteShown = false;
 
   bool get canRetry => _failed != null && !isSending;
 
@@ -164,6 +181,11 @@ class LessonTutorController extends ChangeNotifier {
           TutorMessage(role: TutorMessageRole.assistant, content: reply.content),
         );
       entries.add(TutorChatEntry(fromLearner: false, text: reply.content));
+      final note = replyNote(reply, cebuanoNoteShown: _cebuanoNoteShown);
+      if (note != null) {
+        entries.add(TutorChatEntry(fromLearner: false, text: note, isNotice: true));
+        if (note == cebuanoReliabilityNote) _cebuanoNoteShown = true;
+      }
       lastReplyTruncated = reply.truncated;
     } on TutorFailure catch (failure) {
       if (failure.kind == TutorFailureKind.cancelled) {

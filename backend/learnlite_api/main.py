@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -969,6 +970,49 @@ in sa na please pls po lang only now again ta nga ug og and mag
 """.split())
 
 
+# Words that belong to only one of the two Philippine languages. Finding
+# several of the other language's words outside quotes means the small
+# model mixed languages (it often slips Tagalog into Cebuano).
+_TAGALOG_ONLY = frozenset("""
+ay ng nang ito iyan iyon hindi salita isang kasi naman talaga dito doon nito
+niyan ngayon bakit paano ano lamang rin din natin namin tayo kayo upang
+sinasabi ginagamit
+""".split())
+_CEBUANO_ONLY = frozenset("""
+kini kana kadto dili unsa unsaon ug og niini niana naa adunay pulong gyud diay
+nimo nako imo karon ugma gahapon kaayo usa mao nato ato gigamit
+""".split())
+_QUOTED_ANY = re.compile(r'"[^"\n]*"|“[^”\n]*”')
+
+# Shown with a reply that mixed in another language, in the reply language.
+LANGUAGE_NOTE = {
+    "English": "Note: this reply mixes in words from another language. The "
+    "Tutor's small AI model is most reliable in English.",
+    "Cebuano": "Pahibalo: kini nga tubag basin adunay pipila ka pulong nga "
+    "Tagalog. Ang AI sa Tutor dili pa kaayo hanas sa Cebuano.",
+    "Filipino": "Paalala: maaaring may halong salitang Cebuano ang sagot na "
+    "ito. Hindi pa lubos na mahusay sa Filipino ang AI ng Tutor.",
+}
+
+
+def language_mixing(reply: str, language: str) -> list[str]:
+    """Words of another language in a reply meant to be in [language].
+
+    Quoted text is skipped (workbook forms, the learner's own phrases). Two
+    or more different foreign words count as mixing; one may be a loan.
+    """
+    words = set(re.findall(r"[a-z][a-z'-]*", _QUOTED_ANY.sub(" ", reply.lower())))
+    if language == "Cebuano":
+        foreign = words & _TAGALOG_ONLY
+    elif language == "Filipino":
+        foreign = words & _CEBUANO_ONLY
+    else:
+        foreign = words & (_TAGALOG_ONLY | _CEBUANO_ONLY | (_CEBUANO_WORDS - _ENGLISH_WORDS))
+        # Short English words that look like Philippine ones ("ay", "naa").
+        foreign -= {"og", "mao", "ato", "din", "rin", "naman", "usa", "ug"}
+    return sorted(foreign) if len(foreign) >= 2 else []
+
+
 def requested_language_switch(text: str) -> str | None:
     """The language a learner explicitly asks the Tutor to reply in, if any.
 
@@ -1172,11 +1216,16 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
         )
         + "\nKeep every answer short and simple: at most five sentences or a short "
         "list, in words a student understands.\n"
-        "Subanen: never invent Subanen words, translations, meanings, word parts, "
-        "grammar, pronunciation or cultural facts. Use only Subanen words listed "
-        "below from the learner's workbook, quoted exactly. The Subanen word is the "
-        "one after \"Subanen\" in the list, never the English or Cebuano meaning. "
+        # The rule used to start "Subanen:", and with no word list the live
+        # qwen2.5:3b copied that label and answered most questions with
+        # "Subanen: <invented word>" or just "Subanen" (0 of 6 sensible
+        # replies on 2026-11-29, 6 of 6 after this wording).
+        "About the Subanen language: never invent Subanen words, translations, "
+        "meanings, word parts, grammar, pronunciation or cultural facts. "
         + (
+            "Use only Subanen words listed below from the learner's workbook, "
+            "quoted exactly. The Subanen word is the one after \"Subanen\" in "
+            "the list, never the English or Cebuano meaning. "
             "Answer with a full sentence like: "
             f"{ANSWER_PATTERN.get(language, ANSWER_PATTERN['English'])} Then add "
             f'"({PENDING_NOTE.get(language, PENDING_NOTE["English"])})". '
@@ -1446,6 +1495,8 @@ class TutorChat:
     plain_words: set[str] = field(default_factory=set)
     # Set by finish(): the model stopped at the reply token limit.
     truncated: bool = False
+    # Set by finish(): words of another language found in the reply.
+    mixed_words: list[str] = field(default_factory=list)
 
     def finish(self, raw: str, done_reason: Any = None) -> str:
         """The reply the learner sees: cleaned, trimmed if cut off, guarded."""
@@ -1455,7 +1506,7 @@ class TutorChat:
         self.truncated = done_reason == "length"
         if self.truncated:
             content = trim_cut_off_reply(content)
-        return guard_subanen_words(
+        content = guard_subanen_words(
             content,
             self.subanen_forms,
             self.other_allowed,
@@ -1463,10 +1514,23 @@ class TutorChat:
             self.language,
             plain_words=self.plain_words,
         )
+        self.mixed_words = language_mixing(content, self.language)
+        if self.mixed_words:
+            logger.info(
+                "Tutor reply in %s mixed in: %s", self.language, ", ".join(self.mixed_words)
+            )
+        return content
 
     def reply_fields(self) -> dict[str, Any]:
-        """Extra reply fields: `truncated` only when the reply was cut off."""
-        return {"truncated": True} if self.truncated else {}
+        """Extra reply fields, present only when they apply: `truncated` for
+        a cut-off reply, `language_note` (an honest limitation message in the
+        reply language) when the reply mixed in another language."""
+        fields: dict[str, Any] = {}
+        if self.truncated:
+            fields["truncated"] = True
+        if self.mixed_words:
+            fields["language_note"] = LANGUAGE_NOTE[self.language]
+        return fields
 
 
 def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool) -> TutorChat:
@@ -1592,6 +1656,51 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     return TutorChat(
         payload, language, subanen_forms, other_allowed, learner_text, plain_words=plain_words
     )
+
+
+class ClientGone(Exception):
+    """The learner closed the connection (pressed Stop or left)."""
+
+
+async def _wait_for_disconnect(request: Request) -> None:
+    """Returns when the client closes the connection.
+
+    Under ASGI 2.4 servers (uvicorn) Starlette only notices a closed
+    connection when a later write fails, which never happens while Ollama
+    is still reading the prompt, so the Tutor routes watch for it
+    themselves and stop Ollama straight away.
+    """
+    while True:
+        message = await request.receive()
+        if message.get("type") == "http.disconnect":
+            return
+
+
+async def _unless_disconnected(request: Request, work: Any, timeout: float) -> Any:
+    """Awaits [work], cancelling it if the client leaves or [timeout] ends.
+
+    Cancelling closes the httpx connection to Ollama, and Ollama stops
+    generating when its client goes away, so an abandoned question does not
+    keep the classroom computer busy. Raises ClientGone or TimeoutError.
+    """
+    task = asyncio.ensure_future(work)
+    watcher = asyncio.ensure_future(_wait_for_disconnect(request))
+    try:
+        done, _ = await asyncio.wait(
+            {task, watcher}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
+        if task in done:
+            return task.result()
+        task.cancel()
+        with contextlib.suppress(BaseException):
+            await task
+        if watcher in done:
+            raise ClientGone
+        raise asyncio.TimeoutError
+    finally:
+        watcher.cancel()
+        if not task.done():
+            task.cancel()
 
 
 def _ndjson(event: dict[str, Any]) -> bytes:
@@ -2650,9 +2759,13 @@ def _make_app(settings: Settings) -> FastAPI:
             # One deadline for waiting in the queue and generating, kept under
             # the app's own timeout so a learner never waits for a reply the
             # app has already given up on.
-            response = await asyncio.wait_for(
-                ask_ollama(), timeout=settings.ollama_timeout_seconds
+            response = await _unless_disconnected(
+                request, ask_ollama(), settings.ollama_timeout_seconds
             )
+        except ClientGone:
+            logger.info("Tutor request stopped: the learner closed the connection.")
+            # Nobody is listening; 499 is the usual "client closed" code.
+            return Response(status_code=499)
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
         except httpx.RequestError as error:
@@ -2717,7 +2830,13 @@ def _make_app(settings: Settings) -> FastAPI:
 
         try:
             # Waiting in the queue and the first byte share the one deadline.
-            response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+            response = await _unless_disconnected(
+                request, open_stream(), settings.ollama_timeout_seconds
+            )
+        except ClientGone:
+            await stack.aclose()
+            logger.info("Tutor stream stopped before it began: the learner closed the connection.")
+            return Response(status_code=499)
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             await stack.aclose()
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
@@ -2741,6 +2860,10 @@ def _make_app(settings: Settings) -> FastAPI:
         async def events():
             meta = {"model": settings.ollama_model, "language": chat.language}
             raw, shown, done_reason = "", "", None
+            # Stop pressed in the app closes the connection; this notices it
+            # even between pieces and stops Ollama (closing its connection).
+            gone = asyncio.ensure_future(_wait_for_disconnect(request))
+            pending: asyncio.Future | None = None
             try:
                 yield _ndjson({"type": "start", **meta})
                 lines = response.aiter_lines()
@@ -2748,8 +2871,20 @@ def _make_app(settings: Settings) -> FastAPI:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise asyncio.TimeoutError
+                    pending = asyncio.ensure_future(anext(lines))
+                    done, _ = await asyncio.wait(
+                        {pending, gone}, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if pending not in done:
+                        pending.cancel()
+                        with contextlib.suppress(BaseException):
+                            await pending
+                        if gone in done:
+                            logger.info("Tutor stream stopped: the learner closed the connection.")
+                            return
+                        raise asyncio.TimeoutError
                     try:
-                        line = await asyncio.wait_for(anext(lines), timeout=remaining)
+                        line = pending.result()
                     except StopAsyncIteration:
                         break
                     try:
@@ -2782,6 +2917,13 @@ def _make_app(settings: Settings) -> FastAPI:
             except httpx.HTTPError:
                 yield _ndjson({"type": "error", "detail": "The local AI tutor stopped responding. Try again."})
             finally:
+                gone.cancel()
+                # A read still waiting when the stream is cancelled would
+                # otherwise fail later as "exception was never retrieved".
+                if pending is not None and not pending.done():
+                    pending.cancel()
+                    with contextlib.suppress(BaseException):
+                        await pending
                 await stack.aclose()
 
         return StreamingResponse(

@@ -6,12 +6,14 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import '../app/app_colors.dart';
 import '../core/startup/startup_progress.dart';
 import 'learnlite_brand_mark.dart';
+import 'learnlite_loader.dart';
 
 /// The LearnLite startup screen, shared by the student (Android) and admin
-/// (web) builds: brand, an animated spinner and a progress bar together.
+/// (web) builds: brand, the animated LearnLite book ([LearnLiteLoader]) and
+/// a progress bar together.
 ///
 /// With [progress] the bar, the percentage and "Step N of M" come from the
-/// real startup stages ([StartupProgress]); the spinner shows that the
+/// real startup stages ([StartupProgress]); the animation shows that the
 /// current stage is running. Without [progress] (a load after startup, such
 /// as a profile after signing in) the bar is indeterminate and no number is
 /// shown, because none could be measured.
@@ -95,43 +97,38 @@ class StartupScreen extends StatelessWidget {
             'Learn the Subanen language',
             style: TextStyle(fontSize: 13, color: Color(0xB3FAF3E8)),
           ),
-          const SizedBox(height: 28),
-          Row(
-            children: [
-              SizedBox.square(
-                dimension: 22,
-                child: failed
-                    ? const Icon(
-                        Icons.error_outline_rounded,
-                        color: AppColors.gold,
-                        size: 22,
-                      )
-                    : const CircularProgressIndicator(
-                        key: ValueKey('startup-spinner'),
-                        strokeWidth: 2.6,
-                        strokeCap: StrokeCap.round,
-                        color: AppColors.gold,
-                      ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: _motion(context, 220),
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, ?current],
-                  ),
-                  child: Text(
-                    failed ? 'Startup stopped' : text,
-                    key: ValueKey(failed ? 'failed' : text),
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+          const SizedBox(height: 16),
+          // The animated book shows that the current stage is running. Its
+          // space is kept when startup fails, so the panel does not jump.
+          SizedBox(
+            height: _animationSize,
+            child: failed
+                ? const Center(
+                    child: Icon(
+                      Icons.error_outline_rounded,
+                      color: AppColors.gold,
+                      size: 40,
                     ),
+                  )
+                : const LearnLiteLoader(
+                    key: ValueKey('startup-spinner'),
+                    size: _animationSize,
+                    onDark: true,
                   ),
-                ),
-              ),
-            ],
+          ),
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: _motion(context, 220),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.center,
+              children: [...previous, ?current],
+            ),
+            child: Text(
+              failed ? 'Startup stopped' : text,
+              key: ValueKey(failed ? 'failed' : text),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
           ),
           const SizedBox(height: 16),
           _Bar(progress: p, failed: failed),
@@ -202,6 +199,8 @@ class StartupScreen extends StatelessWidget {
       ),
     );
   }
+
+  static const _animationSize = 120.0;
 
   static Duration _motion(BuildContext context, int ms) =>
       (MediaQuery.maybeDisableAnimationsOf(context) ?? false)

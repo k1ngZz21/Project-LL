@@ -188,6 +188,53 @@ class BridgeLearningTest(unittest.TestCase):
         self.assertTrue(done["truncated"])
 
 
+class LanguageMixingTest(unittest.TestCase):
+    def test_tagalog_in_cebuano_and_cebuano_in_filipino_are_found(self) -> None:
+        live = "Ang flashcard ay isang kard sa pulong, ug may salita sa unga halip."
+        self.assertEqual(main.language_mixing(live, "Cebuano"), ["ay", "isang", "salita"])
+        self.assertEqual(
+            main.language_mixing("Ang flashcard ay isang kard. Dili ito mahal, kini usa ka kard.", "Filipino"),
+            ["dili", "kini", "usa"],
+        )
+
+    def test_clean_replies_quotes_and_single_loans_pass(self) -> None:
+        self.assertEqual(main.language_mixing("Ang flashcard usa ka gamay nga kard.", "Cebuano"), [])
+        self.assertEqual(main.language_mixing("Ang flashcard ay isang maliit na kard.", "Filipino"), [])
+        self.assertEqual(main.language_mixing('In Cebuano you say "unsa ni, dili".', "English"), [])
+        self.assertEqual(main.language_mixing("Basaha ang salita.", "Cebuano"), [])
+
+    def test_mixed_reply_carries_an_honest_note(self) -> None:
+        test = BridgeLearningTest("test_level_adds_its_rule_and_is_validated")
+        test.setUp()
+        try:
+            response = test._post(
+                {"messages": [{"role": "user", "content": "Unsa ang flashcard?"}]},
+                reply="Ang flashcard ay isang kard sa pulong.",
+            )
+            self.assertEqual(response.json()["language_note"], main.LANGUAGE_NOTE["Cebuano"])
+            clean = test._post(
+                {"messages": [{"role": "user", "content": "Unsa ang flashcard?"}]},
+                reply="Ang flashcard usa ka gamay nga kard.",
+            )
+            self.assertNotIn("language_note", clean.json())
+        finally:
+            test.tearDown()
+
+
+class SystemPromptTest(unittest.TestCase):
+    def test_no_rule_line_starts_with_the_subanen_label(self) -> None:
+        # "Subanen: never invent ..." made qwen2.5:3b answer "Subanen: <word>".
+        for words in (True, False):
+            for language in main.TUTOR_LANGUAGES:
+                system = main.tutor_system_message(language, has_workbook_words=words)
+                self.assertNotIn("Subanen: never", system)
+                self.assertIn("never invent Subanen words", system)
+        self.assertNotIn(
+            'the one after "Subanen" in the list',
+            main.tutor_system_message("English", has_workbook_words=False),
+        )
+
+
 class TrimTest(unittest.TestCase):
     def test_a_long_unfinished_tail_is_kept(self) -> None:
         long_tail = "and then " + "you practise every word with a friend " * 8

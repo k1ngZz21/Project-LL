@@ -9,6 +9,7 @@ import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_loader.dart';
 import '../../widgets/learnlite_text_field.dart';
 import '../../core/vocabulary_context.dart';
 import '../auth/auth_models.dart';
@@ -94,6 +95,9 @@ class _TutorScreenState extends State<TutorScreen> {
 
   /// The language of the last reply, so "continue" keeps it.
   String _lastLanguage = 'English';
+
+  /// The Cebuano reliability note is shown once per conversation.
+  bool _cebuanoNoteShown = false;
 
   /// Workbook entries of the previous question, reused for a follow-up that
   /// names no word itself.
@@ -255,8 +259,12 @@ class _TutorScreenState extends State<TutorScreen> {
               for (final entry in related)
                 '${entry.subanen.trim()} = ${entry.english.trim()}',
             ],
+            note: replyNote(reply, cebuanoNoteShown: _cebuanoNoteShown),
           ),
         );
+        if (_displayedMessages.last.note == cebuanoReliabilityNote) {
+          _cebuanoNoteShown = true;
+        }
         _modelName = reply.model;
         _lastReplyTruncated = reply.truncated;
         _lastLanguage = reply.language ?? _lastLanguage;
@@ -311,6 +319,7 @@ class _TutorScreenState extends State<TutorScreen> {
       _modelName = null;
       _lastReplyTruncated = false;
       _lastRelated = const [];
+      _cebuanoNoteShown = false;
     });
   }
 
@@ -558,7 +567,11 @@ class _DisplayedMessage {
     required this.content,
     this.sharedEntries = const [],
     this.isNotice = false,
+    this.note,
   });
+
+  /// An honest note about the reply's language, shown under it.
+  final String? note;
 
   final TutorMessageRole role;
   final String content;
@@ -616,6 +629,15 @@ class _MessageBubble extends StatelessWidget {
                   height: 1.45,
                 ),
               ),
+              if (message.note case final note?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  note,
+                  key: const ValueKey('tutor-language-note'),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: AppColors.goldDeep),
+                ),
+              ],
               if (message.sharedEntries.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 const Divider(),
@@ -684,19 +706,11 @@ class TutorThinkingIndicator extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: AppColors.primary,
-                ),
-              ),
-              SizedBox(width: 10),
-              Flexible(child: Text('Waiting for the local Tutor service…')),
-            ],
+          // No delay: the message must show as soon as the question is sent.
+          const LearnLiteLoader.inline(
+            key: ValueKey('tutor-thinking-animation'),
+            message: 'Waiting for the local Tutor service…',
+            delay: Duration.zero,
           ),
           if (isSlow)
             Padding(

@@ -12,6 +12,7 @@ import 'package:learnlite/features/content/local_vocabulary.dart';
 import 'package:learnlite/features/tutor/learning_engine.dart';
 import 'package:learnlite/features/tutor/learning_room_screen.dart';
 import 'package:learnlite/features/tutor/practice_mode_screen.dart';
+import 'package:learnlite/features/tutor/tutor_conversation.dart';
 import 'package:learnlite/features/tutor/tutor_gateway.dart';
 import 'package:learnlite/features/tutor/tutor_home_screen.dart';
 import 'package:learnlite/features/tutor/tutor_learning_service.dart';
@@ -439,6 +440,44 @@ void main() {
       final last = (bodies.last['messages'] as List).last as Map;
       expect(last['content'], 'Palihug padayon sa imong tubag.');
       expect(find.byKey(const ValueKey('tutor-continue')), findsNothing);
+    });
+
+    testWidgets('language notes: the bridge note, and the Cebuano note once', (
+      tester,
+    ) async {
+      var turn = 0;
+      final tutor = OllamaTutorGateway(
+        apiBaseUrl: 'http://127.0.0.1:8000',
+        idTokenProvider: () async => 'token',
+        client: MockClient((request) async {
+          turn++;
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'response': 'Tubag $turn.',
+                'language': 'Cebuano',
+                if (turn == 3) 'language_note': 'Bridge note.',
+              }),
+            ),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      addTearDown(tutor.close);
+      await tester.pumpWidget(
+        MaterialApp(home: TutorScreen(isGuest: false, gateway: tutor)),
+      );
+
+      for (final question in ['Unsa ang kard?', 'Ngano?', 'Unsa pa?']) {
+        await ask(tester, question);
+        await tester.pumpAndSettle();
+      }
+      // The Cebuano note comes with the first Cebuano reply only; a note
+      // from the bridge is always shown.
+      expect(find.text(cebuanoReliabilityNote), findsOneWidget);
+      expect(find.text('Bridge note.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tutor-language-note')), findsNWidgets(2));
     });
 
     testWidgets('Stop ends a streaming reply without an error', (tester) async {

@@ -8,6 +8,7 @@ import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_loader.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/pressable.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
@@ -588,6 +589,10 @@ class ModuleDetailScreen extends StatefulWidget {
 class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
   late LearningModule _module;
   bool _isLoading = false;
+
+  /// True only while the lesson is being prepared, not while it is open,
+  /// so the loading overlay is gone before the lesson screen appears.
+  bool _isPreparingLesson = false;
   String? _errorMessage;
 
   @override
@@ -599,6 +604,7 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
   Future<void> _openLesson(ModuleLesson lesson) async {
     setState(() {
       _isLoading = true;
+      _isPreparingLesson = true;
       _errorMessage = null;
     });
     try {
@@ -607,7 +613,10 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
         lesson.index,
       );
       if (!mounted) return;
-      setState(() => _module = updated);
+      setState(() {
+        _module = updated;
+        _isPreparingLesson = false;
+      });
       final activeLesson = updated.lessons[lesson.index];
       final completedModule = await Navigator.of(context).push<LearningModule>(
         MaterialPageRoute(
@@ -625,7 +634,12 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
     } on AuthFailure catch (error) {
       if (mounted) setState(() => _errorMessage = error.message);
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isPreparingLesson = false;
+        });
+      }
     }
   }
 
@@ -643,49 +657,48 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
         ),
         bottom: weaveAppBarBottom,
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-        children: [
-          _ModuleHeroCard(module: _module),
-          if (widget.isGuest) ...[
+      body: LearnLiteLoadingOverlay(
+        isLoading: _isPreparingLesson,
+        message: LoadingMessages.openingLesson,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+          children: [
+            _ModuleHeroCard(module: _module),
+            if (widget.isGuest) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Guest quizzes and progress are stored on this device and are not linked to Firebase.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColors.inkSoft),
+              ),
+            ],
+            const SizedBox(height: 24),
+            const SectionHeader(title: 'Lessons'),
             const SizedBox(height: 12),
-            Text(
-              'Guest quizzes and progress are stored on this device and are not linked to Firebase.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColors.inkSoft),
-            ),
-          ],
-          const SizedBox(height: 24),
-          const SectionHeader(title: 'Lessons'),
-          const SizedBox(height: 12),
-          if (_errorMessage != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                _errorMessage!,
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w600,
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  _errorMessage!,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-          if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: LinearProgressIndicator(),
-            ),
-          for (final lesson in _module.lessons)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _LessonRow(
-                lesson: lesson,
-                isResume:
-                    !lesson.completed &&
-                    _module.lastLessonIndex == lesson.index,
-                onTap: _isLoading ? null : () => _openLesson(lesson),
+            for (final lesson in _module.lessons)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _LessonRow(
+                  lesson: lesson,
+                  isResume:
+                      !lesson.completed &&
+                      _module.lastLessonIndex == lesson.index,
+                  onTap: _isLoading ? null : () => _openLesson(lesson),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

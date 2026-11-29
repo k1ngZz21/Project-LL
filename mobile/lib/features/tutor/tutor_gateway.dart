@@ -29,6 +29,7 @@ class TutorReply {
     this.model,
     this.language,
     this.truncated = false,
+    this.languageNote,
   });
 
   final String content;
@@ -40,6 +41,10 @@ class TutorReply {
   /// The reply stopped at the Tutor's length limit; the learner can ask it
   /// to continue.
   final bool truncated;
+
+  /// An honest note from the bridge, in the reply language, when the reply
+  /// mixed in words of another language.
+  final String? languageNote;
 }
 
 /// Reply languages the Tutor bridge accepts.
@@ -424,6 +429,7 @@ class OllamaTutorGateway {
                       model: _text(event['model']) ?? model,
                       language: _language(event['language']) ?? language,
                       truncated: event['truncated'] == true,
+                      languageNote: _text(event['language_note']),
                     ),
                   );
                 }
@@ -517,6 +523,7 @@ class OllamaTutorGateway {
       model: _text(body['model']),
       language: _language(body['language']),
       truncated: body['truncated'] == true,
+      languageNote: _text(body['language_note']),
     );
   }
 
