@@ -323,8 +323,12 @@ void main() {
     await tester.tap(find.byTooltip('Open AI Tutor'));
     await tester.pumpAndSettle();
 
+    // The Tutor opens on its home with its three experiences.
     expect(find.text('AI Tutor'), findsOneWidget);
-    expect(find.text('Learn with the AI Tutor'), findsOneWidget);
+    expect(find.text('Learning Room'), findsOneWidget);
+    expect(find.text('Ask Your Tutor'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Practice Mode'), 120);
+    expect(find.text('Practice Mode'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();

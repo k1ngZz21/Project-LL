@@ -17,7 +17,8 @@ import '../features/modules/modules_screen.dart';
 import '../features/profile/avatar_screen.dart';
 import '../features/rewards/rewards_screen.dart';
 import '../features/tutor/tutor_gateway.dart';
-import '../features/tutor/tutor_screen.dart';
+import '../features/tutor/tutor_home_screen.dart';
+import '../features/tutor/tutor_learning_service.dart';
 import '../features/content/vocabulary_practice_screen.dart';
 import '../widgets/decorative_border.dart';
 import '../widgets/empty_state.dart';
@@ -433,10 +434,17 @@ class _AppShellState extends State<AppShell> {
         : null;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => TutorScreen(
+        builder: (_) => TutorHomeScreen(
+          service: TutorLearningService(
+            auth: gateway,
+            dictionary: gateway is DictionaryGateway
+                ? gateway as DictionaryGateway
+                : null,
+          ),
           isGuest: widget.isGuest,
           idTokenProvider: tokenProvider,
           onSignIn: widget.onSignIn,
+          onProgressChanged: _refreshProfileQuietly,
           vocabularyLookup: gateway is DictionaryGateway
               ? (question) async {
                   final catalog = await (gateway as DictionaryGateway)

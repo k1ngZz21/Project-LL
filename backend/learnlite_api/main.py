@@ -950,16 +950,57 @@ def detect_learner_language(text: str) -> str:
     return _marked_language(text) or "English"
 
 
+# Names a learner may use for each reply language.
+_LANGUAGE_NAMES = {
+    "english": "English", "ingles": "English", "inglés": "English",
+    "cebuano": "Cebuano", "bisaya": "Cebuano", "binisaya": "Cebuano",
+    "filipino": "Filipino", "tagalog": "Filipino", "pilipino": "Filipino",
+}
+# Verbs that turn "in Cebuano" into a request about the reply itself
+# ("explain it in Cebuano"), not a translation question ("how do I say
+# thank you in Cebuano?").
+_REPLY_VERBS = frozenset("""
+answer reply respond explain speak talk write use continue switch teach
+tubag tubaga itubag isulti ipasabot ipatin-aw gamita gamit sulti
+sagot sagutin ipaliwanag magsalita gamitin ituloy
+""".split())
+_LANGUAGE_REQUEST_FILLER = frozenset("""
+in sa na please pls po lang only now again ta nga ug og and mag
+""".split())
+
+
+def requested_language_switch(text: str) -> str | None:
+    """The language a learner explicitly asks the Tutor to reply in, if any.
+
+    "Please explain in Cebuano", "sa bisaya lang" or "English please" switch
+    the reply language on purpose. "How do I say thank you in Cebuano?" is a
+    question about a word, so it is not a request to switch.
+    """
+    words = re.findall(r"[a-zé][a-zé'-]*", text.lower())
+    names = [_LANGUAGE_NAMES[word] for word in words if word in _LANGUAGE_NAMES]
+    if len(set(names)) != 1:
+        return None
+    if any(word in _REPLY_VERBS for word in words):
+        return names[0]
+    # A short message that is only the language name and filler words.
+    rest = [w for w in words if w not in _LANGUAGE_NAMES and w not in _LANGUAGE_REQUEST_FILLER]
+    return names[0] if not rest and len(words) <= 5 else None
+
+
 def conversation_language(messages: list[dict[str, str]]) -> str:
     """The reply language for a chat: the newest learner message that shows one.
 
     A short follow-up such as "ok", "why?" or a quoted Subanen word has no
     marker words, so it keeps the language the learner was already using
-    instead of switching the Tutor back to English mid-conversation.
+    instead of switching the Tutor back to English mid-conversation. An
+    explicit request ("answer in Filipino") wins over the message's own
+    marker words, so a learner can change the language on purpose.
     """
     for message in reversed(messages):
         if message["role"] == "user":
-            language = _marked_language(message["content"])
+            language = requested_language_switch(message["content"]) or _marked_language(
+                message["content"]
+            )
             if language is not None:
                 return language
     return "English"
@@ -971,14 +1012,22 @@ hi hello hey hiya yo good morning afternoon evening night day bye goodbye
 thanks thank you ty ok okay k sure cool nice great awesome yes no yeah nope
 salamat kaayo daghang maraming po opo oo dili sige ayos maayo maayong buntag
 hapon gabii udto magandang umaga tanghali gabi kumusta kamusta musta ka kayo
+how are you doing what's up sir ma'am maam teacher everyone there
 """.split())
+# Greeting questions: small talk even though they end with "?".
+_GREETING_QUESTION = re.compile(r"\bhow are you\b|\bwhat'?s up\b|\bk[ua]mus?ta\b|\bmusta\b")
 
 
 def is_small_talk(text: str) -> bool:
-    """True for a short greeting, thanks or acknowledgement with no question."""
-    if "?" in text:
+    """True for a short greeting, thanks or acknowledgement with no question.
+
+    "How are you?" and "Kumusta?" count: they are greetings, not questions
+    about a lesson.
+    """
+    lowered = text.lower()
+    if "?" in text and not _GREETING_QUESTION.search(lowered):
         return False
-    words = re.findall(r"[a-z][a-z'-]*", text.lower())
+    words = re.findall(r"[a-z][a-z'-]*", lowered)
     return 0 < len(words) <= 5 and all(word in _SMALL_TALK_WORDS for word in words)
 
 
@@ -988,6 +1037,76 @@ SMALL_TALK_RULE = (
     "to ask about a lesson or a word. Do not give Subanen words and do not "
     "suggest the Dictionary."
 )
+
+# How much to explain at each learner level (the app works the level out from
+# the learner's own quiz results). Optional on every Tutor request.
+TUTOR_LEVELS = ("beginner", "intermediate", "advanced")
+LEVEL_RULES = {
+    "beginner": "The learner is a beginner: use very simple words, short "
+    "sentences and one easy example, and encourage them.",
+    "intermediate": "The learner is at an intermediate level: explain a little "
+    "more and give a practical example of when to use the words.",
+    "advanced": "The learner is advanced: be brief, skip the basics and end "
+    "with one question that makes them think.",
+}
+
+# Learning Room steps. The app teaches a workbook lesson one step at a time
+# and sends the step it is on; the workbook words of the lesson come as the
+# usual vocabulary context.
+LESSON_STEPS = (
+    "introduction", "explanation", "examples", "guided", "summary",
+    "question", "simpler", "example", "hint", "feedback",
+)
+LESSON_STEP_RULES = {
+    "introduction": "Introduce the lesson in two or three sentences: what it is "
+    "about and why the words are useful. Do not list every word yet.",
+    "explanation": "Explain the lesson's words one by one in a short list: each "
+    "Subanen word exactly as listed, its meaning, and when it is used.",
+    "examples": "Give two short, everyday situations where the learner would "
+    "use the lesson's words. Quote only listed Subanen words.",
+    "guided": "Ask the learner one simple practice question about a listed word. "
+    "Do not give the answer.",
+    "summary": "Summarise the lesson in at most four short points and remind "
+    "the learner to take the comprehension check.",
+    "question": "Answer the learner's question about this lesson. If it is not "
+    "about the lesson, answer briefly and invite them back to the lesson.",
+    "simpler": "Explain the same thing again in simpler words, as if to a "
+    "younger student, in at most three sentences.",
+    "example": "Give one new, different example using a listed word.",
+    "hint": "Give a small hint that helps the learner find the answer "
+    "themselves. Never say the answer.",
+    "feedback": "The learner answered a check question. Say kindly whether the "
+    "answer was right, explain why in one or two sentences, and do not "
+    "change which answer is correct.",
+}
+
+
+def lesson_rules(lesson: Any) -> tuple[str, str]:
+    """The Learning Room rule for an optional `lesson` object, and its title.
+
+    Raises HTTPException(422) for a malformed object. Returns ("", "") when
+    no lesson was sent.
+    """
+    if lesson is None:
+        return "", ""
+    if not isinstance(lesson, dict):
+        raise HTTPException(status_code=422, detail="The lesson must be an object.")
+    title = lesson.get("title")
+    if not isinstance(title, str) or not title.strip() or len(title) > 80:
+        raise HTTPException(status_code=422, detail="A lesson title must be 1 to 80 characters.")
+    # Quotes are removed so the title cannot close the quoted string.
+    title = " ".join(title.replace('"', "").split())
+    if not title:
+        raise HTTPException(status_code=422, detail="A lesson title must be 1 to 80 characters.")
+    step = lesson.get("step", "question")
+    if step not in LESSON_STEPS:
+        raise HTTPException(status_code=422, detail="Unknown lesson step.")
+    return (
+        f'\n\nLearning Room: you are the learner\'s personal teacher for the '
+        f'workbook lesson "{title}". Teach only this lesson\'s workbook words '
+        f"listed below. {LESSON_STEP_RULES[step]}",
+        title,
+    )
 
 
 # One short worked example per language, sent before the learner's
@@ -1098,24 +1217,66 @@ def _norm(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+# Everyday English words. A quote made only of these (with the words of the
+# learner's messages and the English workbook meanings) is plain language,
+# such as "thank you" or "a way to show respect", not a Subanen form, so the
+# guard keeps it.
+_PLAIN_ENGLISH = frozenset("""
+a an the and or but of to in on at for with by from as is are was were be been
+it this that these those there here i you he she we they me him her us them my
+your his its our their what who when where why how which not no yes do does did
+can could will would should may might must have has had say said says use used
+word words phrase sentence meaning means mean way show shows respect people
+person family friend friends day night morning afternoon evening good bad nice
+kind thank thanks please hello hi goodbye bye welcome sorry yes very much more
+less one two three first next last name names greeting greetings farewell
+farewells question answer example examples lesson lessons class teacher student
+students learn learning practice word card cards to-do help home school food
+water eat drink go come see look talk speak listen read write number numbers
+color colors colour colours animal animals body part parts time today tomorrow
+yesterday big small new old happy sad mother father brother sister child
+children man woman boy girl again all some many few each every other also only
+elder elders older younger parents grandparents grandmother grandfather culture
+community village tradition traditions polite politely greet greets meet
+meeting visit visitor visitors guest guests love care share sharing together
+""".split())
+
+
 def guard_subanen_words(
     reply: str,
     subanen_forms: set[str],
     other_allowed: set[str],
     learner_text: str,
     language: str,
+    plain_words: set[str] | frozenset[str] = frozenset(),
 ) -> str:
     """Drops sentences that quote a Subanen form the model was not given.
 
     The small model sometimes invents a Subanen word despite the rules. A
     sentence that mentions Subanen is removed when it quotes unknown text
     (not a workbook field sent with the question, not part of the learner's
-    message) and quotes no workbook Subanen form at all. If too little is
-    left, a fixed "no verified word" reply is used.
+    messages, not plain language) and quotes no workbook Subanen form at all.
+    If too little is left, a fixed "no verified word" reply is used.
+
+    Plain language is a quote whose words are all everyday English words,
+    or [plain_words] (words of the learner's messages, the English workbook
+    meanings and the lesson title), so
+    quoted examples and learner phrases are not cut out.
     """
     forms = {_norm(item) for item in subanen_forms if item.strip()}
     known = forms | {_norm(item) for item in other_allowed if item.strip()}
     learner = _norm(_straight_quotes(learner_text))
+    # English only: a Cebuano or Filipino phrase passed off as Subanen must
+    # still be caught (the learner's own words are allowed separately).
+    vocabulary = _PLAIN_ENGLISH | _ENGLISH_WORDS | {w.lower() for w in plain_words}
+    # Words of the workbook Subanen forms are never "plain", so a real form
+    # always counts as a Subanen quote.
+    form_words = {w for form in forms for w in re.findall(r"[a-z][a-z'-]*", form)}
+
+    def plain(quote: str) -> bool:
+        words = re.findall(r"[a-z][a-z'-]*", quote)
+        return bool(words) and all(w in vocabulary and w not in form_words for w in words)
+
     kept, dropped = [], False
     for sentence in _SENTENCE_BREAK.split(_straight_quotes(reply)):
         quoted = [_norm(item) for item in _QUOTED.findall(sentence)]
@@ -1125,7 +1286,7 @@ def guard_subanen_words(
             for item in _SUBANEN_LABEL.findall(sentence)
             if item.strip(" ,;()")
         ]
-        unknown = [q for q in quoted if q not in known and q not in learner]
+        unknown = [q for q in quoted if q not in known and q not in learner and not plain(q)]
         if "subanen" in sentence.lower() and unknown and not any(q in forms for q in quoted):
             dropped = True
             continue
@@ -1167,16 +1328,27 @@ def visible_partial_reply(raw: str) -> str:
 _SENTENCE_END = re.compile(r"[.!?…][\"'”’)\]]*")
 
 
-def trim_cut_off_reply(text: str) -> str:
-    """Trims a reply that hit the token limit back to its last full sentence.
+# The longest unfinished tail that is dropped from a cut-off reply. A longer
+# tail holds real content (a long list item, a paragraph with no full stop),
+# so it is kept and marked unfinished instead.
+MAX_DROPPED_TAIL = 200
 
-    A list line also counts as complete. If too little would be left, the
-    reply is kept and marked with "…" so it does not look finished.
+
+def trim_cut_off_reply(text: str) -> str:
+    """Tidies a reply that hit the token limit.
+
+    The unfinished last sentence is dropped, back to the last full sentence
+    or list line, but only when it is short (at most MAX_DROPPED_TAIL
+    characters), so trimming never removes a large part of the answer.
+    Otherwise, or if too little would be left, the reply is kept and marked
+    with "…" so it does not look finished. Either way the response says it
+    was cut off (`truncated`), and the app offers to continue.
     """
     ends = [match.end() for match in _SENTENCE_END.finditer(text)]
     cut = max(ends[-1] if ends else 0, text.rfind("\n"))
     trimmed = text[:cut].strip()
-    if len(trimmed) >= 20:
+    tail = text[cut:].strip()
+    if len(trimmed) >= 20 and len(tail) <= MAX_DROPPED_TAIL:
         return trimmed
     return text.rstrip() + "…"
 
@@ -1270,17 +1442,31 @@ class TutorChat:
     other_allowed: set[str]
     # Everything the learner wrote in the kept history.
     learner_text: str
+    # Plain words a quote may use (see guard_subanen_words).
+    plain_words: set[str] = field(default_factory=set)
+    # Set by finish(): the model stopped at the reply token limit.
+    truncated: bool = False
 
     def finish(self, raw: str, done_reason: Any = None) -> str:
         """The reply the learner sees: cleaned, trimmed if cut off, guarded."""
         content = clean_tutor_reply(raw)
         if not content:
             return ""
-        if done_reason == "length":
+        self.truncated = done_reason == "length"
+        if self.truncated:
             content = trim_cut_off_reply(content)
         return guard_subanen_words(
-            content, self.subanen_forms, self.other_allowed, self.learner_text, self.language
+            content,
+            self.subanen_forms,
+            self.other_allowed,
+            self.learner_text,
+            self.language,
+            plain_words=self.plain_words,
         )
+
+    def reply_fields(self) -> dict[str, Any]:
+        """Extra reply fields: `truncated` only when the reply was cut off."""
+        return {"truncated": True} if self.truncated else {}
 
 
 def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool) -> TutorChat:
@@ -1309,8 +1495,14 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     if requested_language is not None and requested_language not in TUTOR_LANGUAGES:
         raise HTTPException(status_code=422, detail="Language must be English, Cebuano or Filipino.")
     language = requested_language or conversation_language(safe_messages)
-    # Older app builds may still send the removed Classroom mode; the request
-    # is answered as a normal chat.
+    # Older app builds may still send the removed Classroom mode and topic;
+    # both are ignored and the request is answered as a normal chat.
+    # Optional learner level, worked out in the app from quiz results.
+    level = body.get("level")
+    if level is not None and level not in TUTOR_LEVELS:
+        raise HTTPException(status_code=422, detail="Level must be beginner, intermediate or advanced.")
+    # Optional Learning Room lesson: the Tutor teaches one workbook lesson.
+    lesson_rule, lesson_title = lesson_rules(body.get("lesson"))
     # Optional workbook rows the app found for the learner's question. They
     # come from the bundled workbook and are not verified, so the model may
     # quote them only with that label and must not add other Subanen forms.
@@ -1339,10 +1531,19 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
                     f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
                 )
     latest = safe_messages[-1]["content"]
-    small_talk = is_small_talk(latest) and not lines
+    # A greeting such as "good morning" can match a workbook entry; it is
+    # still small talk and gets a friendly reply, not a dictionary lesson,
+    # unless the learner mentions Subanen or is in a lesson.
+    small_talk = is_small_talk(latest) and "subanen" not in latest.lower() and not lesson_rule
+    if small_talk:
+        lines = []
+        subanen_forms, other_allowed = set(), set()
     system_message = tutor_system_message(language, has_workbook_words=bool(lines))
     if small_talk:
         system_message += SMALL_TALK_RULE
+    if level:
+        system_message += "\n" + LEVEL_RULES[level]
+    system_message += lesson_rule
     if lines:
         system_message += (
             "\n\nWorkbook vocabulary from the learner's device that may be relevant. "
@@ -1383,7 +1584,14 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
         },
     }
     learner_text = " ".join(m["content"] for m in safe_messages if m["role"] == "user")
-    return TutorChat(payload, language, subanen_forms, other_allowed, learner_text)
+    plain_words = {
+        word
+        for text in (lesson_title, *(item for item in other_allowed if item))
+        for word in re.findall(r"[a-z][a-z'-]*", text.lower())
+    }
+    return TutorChat(
+        payload, language, subanen_forms, other_allowed, learner_text, plain_words=plain_words
+    )
 
 
 def _ndjson(event: dict[str, Any]) -> bytes:
@@ -2467,7 +2675,12 @@ def _make_app(settings: Settings) -> FastAPI:
         content = chat.finish(content, done_reason) if isinstance(content, str) else ""
         if not content:
             raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
-        return {"response": content, "model": settings.ollama_model, "language": chat.language}
+        return {
+            "response": content,
+            "model": settings.ollama_model,
+            "language": chat.language,
+            **chat.reply_fields(),
+        }
 
     @app.post("/ai/chat/stream")
     async def ai_chat_stream(
@@ -2481,7 +2694,8 @@ def _make_app(settings: Settings) -> FastAPI:
         Events: {"type": "start", "model", "language"}, then any number of
         {"type": "delta", "text"} pieces, then {"type": "done", "response",
         "model", "language"} with the final checked reply, which replaces the
-        streamed text (the Subanen guard can only run on the whole reply).
+        streamed text (the Subanen guard can only run on the whole reply);
+        it also has "truncated": true when the reply hit the token limit.
         A failure after the stream began is {"type": "error", "detail"}.
         Failures before it began are ordinary HTTP errors, as for /ai/chat.
         """
@@ -2562,7 +2776,7 @@ def _make_app(settings: Settings) -> FastAPI:
                 if not final:
                     yield _ndjson({"type": "error", "detail": "Ollama returned an empty tutor response."})
                     return
-                yield _ndjson({"type": "done", "response": final, **meta})
+                yield _ndjson({"type": "done", "response": final, **meta, **chat.reply_fields()})
             except (httpx.TimeoutException, asyncio.TimeoutError):
                 yield _ndjson({"type": "error", "detail": "The local AI tutor timed out. Is Ollama running?"})
             except httpx.HTTPError:
