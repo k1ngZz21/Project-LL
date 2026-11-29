@@ -82,6 +82,7 @@ class BridgeModeTest(unittest.TestCase):
                 "/content/sync",
                 "/content/progress",
                 "/content/resources/{resource_id}",
+                "/learner/backup",
             },
         )
 

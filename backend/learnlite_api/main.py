@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import admin_security
+from . import admin_security, progress_backup
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -418,6 +418,11 @@ CREATE TABLE IF NOT EXISTS learner_reports (
     username TEXT NOT NULL DEFAULT '',
     report_json TEXT NOT NULL,
     reported_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learner_backups (
+    uid TEXT PRIMARY KEY,
+    backup_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_progress_user_date
     ON lesson_progress(uid, completed_at);
@@ -2644,6 +2649,57 @@ def _make_app(settings: Settings) -> FastAPI:
             )
         return {"received_at": received}
 
+    def _stored_backup(connection, uid: str) -> progress_backup.ProgressBackup | None:
+        row = connection.execute(
+            "SELECT backup_json FROM learner_backups WHERE uid = ?", (uid,)
+        ).fetchone()
+        if row is None:
+            return None
+        return progress_backup.ProgressBackup.model_validate_json(row["backup_json"])
+
+    @app.get("/learner/backup")
+    def get_learner_backup(
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """The signed-in learner's merged progress backup, or ``exists:
+        false``. A phone signing in on a fresh install restores from it."""
+        with db() as connection:
+            stored = _stored_backup(connection, uid)
+            row = connection.execute(
+                "SELECT updated_at FROM learner_backups WHERE uid = ?", (uid,)
+            ).fetchone()
+        if stored is None:
+            return {"exists": False, "backup": None, "updated_at": None}
+        return {"exists": True, "backup": progress_backup.dump(stored), "updated_at": row["updated_at"]}
+
+    @app.put("/learner/backup")
+    def put_learner_backup(
+        body: progress_backup.ProgressBackup,
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Merges one phone's snapshot into the learner's backup and returns
+        the result, which the phone then applies. Item-by-item merge (see
+        ``progress_backup``): a snapshot can add or update items but never
+        remove them, so an empty profile cannot erase a real one. The UID
+        comes from the token, never from the body."""
+        updated = iso_utc()
+        with db() as connection:
+            # BEGIN IMMEDIATE: two phones syncing at once merge in turn.
+            connection.execute("BEGIN IMMEDIATE")
+            merged = progress_backup.merge(_stored_backup(connection, uid), body)
+            if progress_backup.is_empty(merged):
+                connection.execute("ROLLBACK")
+                return {"exists": False, "backup": progress_backup.dump(merged), "updated_at": None}
+            connection.execute(
+                "INSERT INTO learner_backups(uid, backup_json, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(uid) DO UPDATE SET backup_json = excluded.backup_json, "
+                "updated_at = excluded.updated_at",
+                (uid, merged.model_dump_json(), updated),
+            )
+        return {"exists": True, "backup": progress_backup.dump(merged), "updated_at": updated}
+
     @app.get("/content/sync")
     def content_sync(
         _address: None = Depends(address_limit),
@@ -3387,6 +3443,7 @@ BRIDGE_PATHS = frozenset(
         "/content/sync",
         "/content/progress",
         "/content/resources/{resource_id}",
+        "/learner/backup",
     }
 )
 _FRAMEWORK_PATHS = frozenset(
