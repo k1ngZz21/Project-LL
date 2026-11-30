@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -6,20 +7,25 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import '../app/app_colors.dart';
 import '../core/startup/startup_progress.dart';
 import 'learnlite_brand_mark.dart';
-import 'learnlite_loader.dart';
+import 'learnlite_loader.dart' show LoadingMessages;
 
 /// The LearnLite startup screen, shared by the student (Android) and admin
-/// (web) builds: brand, the animated LearnLite book ([LearnLiteLoader]) and
-/// a progress bar together.
+/// (web) builds: the animated LearnLite logo, one steady message and a
+/// progress bar.
 ///
-/// With [progress] the bar, the percentage and "Step N of M" come from the
-/// real startup stages ([StartupProgress]); the animation shows that the
-/// current stage is running. Without [progress] (a load after startup, such
-/// as a profile after signing in) the bar is indeterminate and no number is
-/// shown, because none could be measured.
+/// With [progress] the bar follows the real startup stages
+/// ([StartupProgress]), but no step counter or percentage is shown and the
+/// message does not change per stage: startup reads as one load that then
+/// opens Login or Sign Up. Without [progress] (a load after startup, such as
+/// a profile after signing in) the bar is indeterminate and [status] is
+/// shown.
 ///
-/// Dark like the Android launch screen, so the hand-over is seamless.
-class StartupScreen extends StatelessWidget {
+/// The panel pops in once per app run; later startup screens (for example
+/// the auth gate's splash right after the app opens) appear without
+/// replaying the intro, so the hand-over is seamless.
+///
+/// Dark like the Android launch screen.
+class StartupScreen extends StatefulWidget {
   const StartupScreen({
     this.progress,
     this.status,
@@ -37,9 +43,49 @@ class StartupScreen extends StatelessWidget {
   final VoidCallback? onRetry;
   final String title;
 
+  /// Whether the pop-in intro already ran in this app run.
+  static bool _introShown = false;
+
+  @visibleForTesting
+  static void resetIntro() => _introShown = false;
+
+  @override
+  State<StartupScreen> createState() => _StartupScreenState();
+
+  static Duration _motion(BuildContext context, int ms) =>
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+      ? Duration.zero
+      : Duration(milliseconds: ms);
+}
+
+class _StartupScreenState extends State<StartupScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (StartupScreen._introShown || reduceMotion) {
+      _intro.value = 1;
+    } else if (!_intro.isAnimating && _intro.value == 0) {
+      StartupScreen._introShown = true;
+      _intro.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final p = progress;
+    final p = widget.progress;
     final body = p == null
         ? _content(context, null)
         : ListenableBuilder(
@@ -63,7 +109,13 @@ class StartupScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(24),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
-                      child: body,
+                      child: _PopIn(
+                        animation: CurvedAnimation(
+                          parent: _intro,
+                          curve: const Interval(0, 0.6),
+                        ),
+                        child: body,
+                      ),
                     ),
                   ),
                 ),
@@ -77,19 +129,45 @@ class StartupScreen extends StatelessWidget {
 
   Widget _content(BuildContext context, StartupProgress? p) {
     final failed = p?.failed ?? false;
-    final text = p?.status ?? status ?? 'Loading…';
+    final text = p != null
+        ? LoadingMessages.startup
+        : (widget.status ?? 'Loading…');
     return _GlassPanel(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const LearnLiteBrandMark(size: 64),
-          const SizedBox(height: 14),
+          // The logo pops in a beat after the panel, and its ring shows that
+          // work is running. Its space is kept when startup fails, so the
+          // panel does not jump.
+          SizedBox.square(
+            dimension: _logoArea,
+            child: failed
+                ? const Center(
+                    child: Icon(
+                      Icons.error_outline_rounded,
+                      color: AppColors.gold,
+                      size: 44,
+                    ),
+                  )
+                : _PopIn(
+                    animation: CurvedAnimation(
+                      parent: _intro,
+                      curve: const Interval(0.25, 1),
+                    ),
+                    from: 0.4,
+                    child: const _AnimatedLogo(
+                      key: ValueKey('startup-spinner'),
+                      size: _logoArea,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 18),
           Text(
-            title,
+            widget.title,
             style: const TextStyle(
-              fontSize: 26,
+              fontSize: 28,
               fontWeight: FontWeight.w800,
-              letterSpacing: -0.5,
+              letterSpacing: -0.6,
             ),
           ),
           const SizedBox(height: 4),
@@ -97,28 +175,9 @@ class StartupScreen extends StatelessWidget {
             'Learn the Subanen language',
             style: TextStyle(fontSize: 13, color: Color(0xB3FAF3E8)),
           ),
-          const SizedBox(height: 16),
-          // The animated book shows that the current stage is running. Its
-          // space is kept when startup fails, so the panel does not jump.
-          SizedBox(
-            height: _animationSize,
-            child: failed
-                ? const Center(
-                    child: Icon(
-                      Icons.error_outline_rounded,
-                      color: AppColors.gold,
-                      size: 40,
-                    ),
-                  )
-                : const LearnLiteLoader(
-                    key: ValueKey('startup-spinner'),
-                    size: _animationSize,
-                    onDark: true,
-                  ),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 22),
           AnimatedSwitcher(
-            duration: _motion(context, 220),
+            duration: StartupScreen._motion(context, 220),
             layoutBuilder: (current, previous) => Stack(
               alignment: Alignment.center,
               children: [...previous, ?current],
@@ -130,31 +189,8 @@ class StartupScreen extends StatelessWidget {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           _Bar(progress: p, failed: failed),
-          const SizedBox(height: 8),
-          if (p != null)
-            Row(
-              children: [
-                Text(
-                  'Step ${p.step} of ${p.total}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xB3FAF3E8),
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${p.percent}%',
-                  key: const ValueKey('startup-percent'),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
           if (p != null && p.slow && !failed) ...[
             const SizedBox(height: 14),
             const Text(
@@ -180,7 +216,7 @@ class StartupScreen extends StatelessWidget {
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 14, height: 1.4),
             ),
-            if (onRetry != null) ...[
+            if (widget.onRetry != null) ...[
               const SizedBox(height: 16),
               FilledButton.icon(
                 key: const ValueKey('startup-retry'),
@@ -189,7 +225,7 @@ class StartupScreen extends StatelessWidget {
                   foregroundColor: AppColors.white,
                   minimumSize: const Size(160, 46),
                 ),
-                onPressed: onRetry,
+                onPressed: widget.onRetry,
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Try again'),
               ),
@@ -200,12 +236,159 @@ class StartupScreen extends StatelessWidget {
     );
   }
 
-  static const _animationSize = 120.0;
+  static const _logoArea = 128.0;
+}
 
-  static Duration _motion(BuildContext context, int ms) =>
-      (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
-      ? Duration.zero
-      : Duration(milliseconds: ms);
+/// Fades [child] in while scaling it up from [from] with a slight overshoot.
+class _PopIn extends StatelessWidget {
+  const _PopIn({required this.animation, required this.child, this.from = 0.86});
+
+  final Animation<double> animation;
+  final Widget child;
+  final double from;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: animation,
+    child: child,
+    builder: (context, child) {
+      final t = animation.value;
+      final scale = from + (1 - from) * Curves.easeOutBack.transform(t);
+      return Opacity(
+        opacity: Curves.easeOut.transform(t.clamp(0, 1)),
+        child: Transform.scale(scale: scale, child: child),
+      );
+    },
+  );
+}
+
+/// The LearnLite brand mark with a soft breathing glow and a rotating
+/// red-to-gold ring around it, looping while it is on screen. Still when
+/// the system asks for reduced motion.
+class _AnimatedLogo extends StatefulWidget {
+  const _AnimatedLogo({required this.size, super.key});
+
+  final double size;
+
+  @override
+  State<_AnimatedLogo> createState() => _AnimatedLogoState();
+}
+
+class _AnimatedLogoState extends State<_AnimatedLogo>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _loop = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      _loop
+        ..stop()
+        ..value = 0;
+    } else if (!_loop.isAnimating) {
+      _loop.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loop.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.size;
+    final markSize = size * 0.56;
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _loop,
+        builder: (context, _) {
+          final t = _loop.value;
+          // 0..1..0 twice per loop, for the breathing glow and mark.
+          final breath = (1 - math.cos(t * 4 * math.pi)) / 2;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              // Soft halo.
+              Container(
+                width: markSize * (1.25 + 0.12 * breath),
+                height: markSize * (1.25 + 0.12 * breath),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(
+                        alpha: 0.30 + 0.20 * breath,
+                      ),
+                      blurRadius: 36,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+              ),
+              // Rotating ring.
+              Transform.rotate(
+                angle: t * 2 * math.pi,
+                child: CustomPaint(
+                  size: Size.square(size),
+                  painter: const _RingPainter(),
+                ),
+              ),
+              Transform.scale(
+                scale: 1 + 0.04 * breath,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(markSize * 0.19),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x66000000),
+                        blurRadius: 18,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: LearnLiteBrandMark(size: markSize),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// A thin arc that fades from transparent through brand red to gold.
+class _RingPainter extends CustomPainter {
+  const _RingPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 3.5;
+    final rect = (Offset.zero & size).deflate(stroke);
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = const Color(0x1FFAF3E8);
+    canvas.drawOval(rect, track);
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round
+      ..shader = const SweepGradient(
+        colors: [Color(0x00C8202A), AppColors.primary, AppColors.gold],
+        stops: [0, 0.6, 1],
+      ).createShader(rect);
+    canvas.drawArc(rect, 0, math.pi * 1.5, false, arc);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter oldDelegate) => false;
 }
 
 class _Bar extends StatelessWidget {
@@ -222,7 +405,7 @@ class _Bar extends StatelessWidget {
       borderRadius: BorderRadius.circular(6),
       child: LinearProgressIndicator(
         value: value,
-        minHeight: 6,
+        minHeight: 5,
         color: color,
         backgroundColor: track,
       ),
@@ -234,7 +417,7 @@ class _Bar extends StatelessWidget {
     final target = p.fraction;
     return Semantics(
       label: 'Startup progress',
-      value: '${p.percent} percent, step ${p.step} of ${p.total}',
+      value: '${p.percent} percent',
       child: StartupScreen._motion(context, 1) == Duration.zero
           ? bar(target)
           : TweenAnimationBuilder<double>(
@@ -253,14 +436,18 @@ class _GlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(24),
+    borderRadius: BorderRadius.circular(28),
     child: BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(28, 32, 28, 26),
+        padding: const EdgeInsets.fromLTRB(28, 32, 28, 28),
         decoration: BoxDecoration(
-          color: const Color(0x14FAF3E8),
-          borderRadius: BorderRadius.circular(24),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0x1FFAF3E8), Color(0x0AFAF3E8)],
+          ),
+          borderRadius: BorderRadius.circular(28),
           border: Border.all(color: const Color(0x29FAF3E8)),
         ),
         child: child,

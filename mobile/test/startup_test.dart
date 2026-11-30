@@ -12,8 +12,11 @@ StartupProgress _three() => StartupProgress(const [
       ('c', 'Starting sign-in'),
     ]);
 
-Finder get _percent => find.byKey(const ValueKey('startup-percent'));
-String _percentText(WidgetTester tester) => tester.widget<Text>(_percent).data!;
+const _steady = 'Preparing your learning experience…';
+
+/// The bar's value as a whole percent; no percentage is shown as text.
+String _percentText(WidgetTester tester) =>
+    '${((tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value ?? 0) * 100).floor()}%';
 
 void main() {
   group('StartupProgress', () {
@@ -79,7 +82,7 @@ void main() {
   });
 
   group('StartupScreen', () {
-    testWidgets('shows the spinner and the progress bar together, with real step and percent', (tester) async {
+    testWidgets('shows the animated logo and the progress bar, with no step counter or percent', (tester) async {
       final p = _three()
         ..complete('a')
         ..begin('b');
@@ -89,8 +92,10 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(1 / 3, 0.001));
       expect(_percentText(tester), '33%');
-      expect(find.text('Step 2 of 3'), findsOneWidget);
-      expect(find.text('Preparing lessons'), findsOneWidget);
+      expect(find.textContaining('Step'), findsNothing);
+      expect(find.textContaining('%'), findsNothing);
+      expect(find.text(_steady), findsOneWidget);
+      expect(find.text('Preparing lessons'), findsNothing, reason: 'one steady message, not one per stage');
       expect(find.text('LearnLite'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       p.dispose();
@@ -101,7 +106,7 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('startup-spinner')), findsOneWidget);
       expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, isNull);
-      expect(_percent, findsNothing);
+      expect(find.textContaining('%'), findsNothing);
       expect(find.text('Loading your profile…'), findsOneWidget);
     });
 
@@ -136,13 +141,13 @@ void main() {
       ));
       await tester.pump();
       expect(_percentText(tester), '0%');
-      expect(find.text('Opening the database'), findsOneWidget);
+      expect(find.text(_steady), findsOneWidget);
 
       gates[0].complete();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(_percentText(tester), '33%');
-      expect(find.text('Preparing lessons'), findsOneWidget);
+      expect(find.text(_steady), findsOneWidget);
 
       gates[1].complete();
       await tester.pump();
