@@ -120,6 +120,27 @@ class _AuthGateState extends State<AuthGate>
     ),
   );
 
+  /// Fades (with a very slight scale) from one sign-in state to the next,
+  /// e.g. Login to the profile splash to the dashboard, instead of a hard
+  /// cut. [kind] names the state: while it stays the same the screen is
+  /// updated in place, so its state (and the app shell's) is kept. Purely
+  /// visual: the screen shown is decided exactly as before.
+  Widget _screen(String kind, Widget child) => AnimatedSwitcher(
+    duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+        ? Duration.zero
+        : const Duration(milliseconds: 320),
+    switchInCurve: Curves.easeOutCubic,
+    switchOutCurve: Curves.easeInCubic,
+    transitionBuilder: (child, animation) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: animation.drive(Tween(begin: 0.985, end: 1)),
+        child: child,
+      ),
+    ),
+    child: KeyedSubtree(key: ValueKey(kind), child: child),
+  );
+
   @override
   void didUpdateWidget(covariant AuthGate oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -135,15 +156,18 @@ class _AuthGateState extends State<AuthGate>
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           _startup?.begin(StartupProgress.session);
-          return _splash('Restoring your sign-in');
+          return _screen('restoring', _splash('Restoring your sign-in'));
         }
         _startup?.complete(StartupProgress.session);
         if (snapshot.hasError) {
           _startup?.finishRemaining();
-          return LoginScreen(
-            authGateway: widget.gateway,
-            initialErrorMessage:
-                'Could not read your sign-in state. Please try again.',
+          return _screen(
+            'auth-error',
+            LoginScreen(
+              authGateway: widget.gateway,
+              initialErrorMessage:
+                  'Could not read your sign-in state. Please try again.',
+            ),
           );
         }
         if (snapshot.data == null) {
@@ -154,11 +178,14 @@ class _AuthGateState extends State<AuthGate>
           _profileFuture = null;
           _savedProfile = null;
           if (_showOfflineLearning) {
-            return AppShell(
-              profile: const LearnerProfile(username: '', fullName: ''),
-              authGateway: widget.gateway,
-              isGuest: true,
-              onSignIn: () => setState(() => _showOfflineLearning = false),
+            return _screen(
+              'guest',
+              AppShell(
+                profile: const LearnerProfile(username: '', fullName: ''),
+                authGateway: widget.gateway,
+                isGuest: true,
+                onSignIn: () => setState(() => _showOfflineLearning = false),
+              ),
             );
           }
         }
@@ -169,19 +196,22 @@ class _AuthGateState extends State<AuthGate>
               _verifiedUid != session.uid) {
             // Restricted until verified: no dashboard, no role check.
             _startup?.finishRemaining();
-            return EmailVerificationScreen(
-              email: session.email!,
-              authGateway: widget.gateway,
-              onSignOut: _signOut,
-              onVerified: () {
-                if (!mounted) return;
-                setState(() {
-                  _verifiedUid = session.uid;
-                  _profileUid = session.uid;
-                  _profileFuture = widget.gateway.fetchProfile();
-                  _savedProfile = null;
-                });
-              },
+            return _screen(
+              'verify:${session.uid}',
+              EmailVerificationScreen(
+                email: session.email!,
+                authGateway: widget.gateway,
+                onSignOut: _signOut,
+                onVerified: () {
+                  if (!mounted) return;
+                  setState(() {
+                    _verifiedUid = session.uid;
+                    _profileUid = session.uid;
+                    _profileFuture = widget.gateway.fetchProfile();
+                    _savedProfile = null;
+                  });
+                },
+              ),
             );
           }
           if (_profileUid != session.uid) {
@@ -189,73 +219,97 @@ class _AuthGateState extends State<AuthGate>
             _profileFuture = widget.gateway.fetchProfile();
             _savedProfile = null;
           }
-          return FutureBuilder<LearnerProfile>(
-            future: _profileFuture,
-            builder: (context, profileSnapshot) {
-              if (profileSnapshot.connectionState == ConnectionState.waiting) {
-                _startup?.begin(StartupProgress.profile);
-                return _splash('Loading your profile');
-              }
-              _startup?.complete(StartupProgress.profile);
-              if (profileSnapshot.hasError || !profileSnapshot.hasData) {
-                _startup?.finishRemaining();
-                return _ProfileLoadFailure(
-                  message: profileSnapshot.error is AuthFailure
-                      ? (profileSnapshot.error as AuthFailure).message
-                      : 'Could not load your learner profile.',
-                  onRetry: () {
-                    setState(() {
-                      _profileFuture = widget.gateway.fetchProfile();
-                      _savedProfile = null;
-                    });
-                  },
-                  onSignOut: _signOut,
+          return _screen(
+            'session:${session.uid}',
+            FutureBuilder<LearnerProfile>(
+              future: _profileFuture,
+              builder: (context, profileSnapshot) {
+                if (profileSnapshot.connectionState ==
+                    ConnectionState.waiting) {
+                  _startup?.begin(StartupProgress.profile);
+                  return _screen(
+                    'profile-loading',
+                    _splash('Loading your profile'),
+                  );
+                }
+                _startup?.complete(StartupProgress.profile);
+                if (profileSnapshot.hasError || !profileSnapshot.hasData) {
+                  _startup?.finishRemaining();
+                  return _screen(
+                    'profile-error',
+                    _ProfileLoadFailure(
+                      message: profileSnapshot.error is AuthFailure
+                          ? (profileSnapshot.error as AuthFailure).message
+                          : 'Could not load your learner profile.',
+                      onRetry: () {
+                        setState(() {
+                          _profileFuture = widget.gateway.fetchProfile();
+                          _savedProfile = null;
+                        });
+                      },
+                      onSignOut: _signOut,
+                    ),
+                  );
+                }
+                final profile = _savedProfile ?? profileSnapshot.data!;
+                if (!profile.avatarCompleted) {
+                  _startup?.finishRemaining();
+                  return _screen(
+                    'avatar',
+                    AvatarCreationScreen(
+                      profile: profile,
+                      authGateway: widget.gateway,
+                      onSaved: (updated) => setState(() {
+                        _savedProfile = updated;
+                      }),
+                      onSignOut: _signOut,
+                    ),
+                  );
+                }
+                return _screen(
+                  'app',
+                  RoleRouter(
+                    key: ValueKey('role:${session.uid}'),
+                    uid: session.uid,
+                    roleClient: _roleClient,
+                    adminStoreFactory: _adminStore,
+                    startup: _startup,
+                    learnerView: AppShell(
+                      profile: profile,
+                      authGateway: widget.gateway,
+                      onProfileUpdated: (updated) => setState(() {
+                        _savedProfile = updated;
+                      }),
+                      onSignOut: _signOut,
+                    ),
+                  ),
                 );
-              }
-              final profile = _savedProfile ?? profileSnapshot.data!;
-              if (!profile.avatarCompleted) {
-                _startup?.finishRemaining();
-                return AvatarCreationScreen(
-                  profile: profile,
-                  authGateway: widget.gateway,
-                  onSaved: (updated) => setState(() {
-                    _savedProfile = updated;
-                  }),
-                  onSignOut: _signOut,
-                );
-              }
-              return RoleRouter(
-                key: ValueKey('role:${session.uid}'),
-                uid: session.uid,
-                roleClient: _roleClient,
-                adminStoreFactory: _adminStore,
-                startup: _startup,
-                learnerView: AppShell(
-                  profile: profile,
-                  authGateway: widget.gateway,
-                  onProfileUpdated: (updated) => setState(() {
-                    _savedProfile = updated;
-                  }),
-                  onSignOut: _signOut,
-                ),
-              );
-            },
-          );
-        }
-        if (_showRegistration) {
-          return _authPanel(
-            RegistrationScreen(
-              authGateway: widget.gateway,
-              onLogin: () => _switchPanel(false),
+              },
             ),
           );
         }
-        return _authPanel(
-          LoginScreen(
-            authGateway: widget.gateway,
-            onCreateAccount: () => _switchPanel(true),
-            onContinueOffline: () =>
-                setState(() => _showOfflineLearning = true),
+        // Login and Sign Up share one key: they switch with their own glass
+        // edge transition in [_authPanel], not this fade.
+        if (_showRegistration) {
+          return _screen(
+            'auth',
+            _authPanel(
+              RegistrationScreen(
+                authGateway: widget.gateway,
+                onLogin: () => _switchPanel(false),
+              ),
+            ),
+          );
+        }
+        return _screen(
+          'auth',
+          _authPanel(
+            LoginScreen(
+              authGateway: widget.gateway,
+              onCreateAccount: () => _switchPanel(true),
+              onContinueOffline: () =>
+                  setState(() => _showOfflineLearning = true),
+            ),
           ),
         );
       },
@@ -270,13 +324,16 @@ class _AuthGateState extends State<AuthGate>
 
   /// The startup screen: with real stage progress during startup, or with
   /// only [status] and an indeterminate bar afterwards.
-  Widget _splash(String status) => StartupScreen(progress: _startup, status: '$status…');
+  Widget _splash(String status) =>
+      StartupScreen(progress: _startup, status: '$status…');
 
   AccountRoleClient? get _roleClient {
     final factory = widget.roleClientFactory;
     if (factory != null) return factory();
     final gateway = widget.gateway;
-    if (gateway is! FirebaseAuthGateway || gateway.firebaseAuth == null) return null;
+    if (gateway is! FirebaseAuthGateway || gateway.firebaseAuth == null) {
+      return null;
+    }
     final config = LearnLiteConfig.fromEnvironment();
     if (config.configurationError != null) return null;
     return AccountRoleClient(
