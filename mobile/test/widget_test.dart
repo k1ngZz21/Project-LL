@@ -1622,6 +1622,18 @@ class _FakeAuthGateway implements AuthGateway {
     lastNewPassword = newPassword;
   }
 
+  int deleteAccountAttempts = 0;
+  String? lastDeletePassword;
+  AuthFailure? deleteAccountFailure;
+
+  @override
+  Future<void> deleteAccount({required String currentPassword}) async {
+    deleteAccountAttempts++;
+    lastDeletePassword = currentPassword;
+    final failure = deleteAccountFailure;
+    if (failure != null) throw failure;
+  }
+
   @override
   Future<List<LearningModule>> fetchModules({String search = ''}) async =>
       modulesToReturn;

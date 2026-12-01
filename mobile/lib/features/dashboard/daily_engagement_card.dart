@@ -79,20 +79,32 @@ class DailyEngagementCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      Text(
-                        '${overview.streak} ${overview.streak == 1 ? 'day' : 'days'}',
-                        style: textTheme.titleLarge?.copyWith(
-                          color: AppColors.gold,
+                      const SizedBox(width: 8),
+                      // Flexible + scaleDown: with large system text on a
+                      // narrow phone the count shrinks instead of
+                      // overflowing the row.
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '${overview.streak} ${overview.streak == 1 ? 'day' : 'days'}',
+                            style: textTheme.titleLarge?.copyWith(
+                              color: AppColors.gold,
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
+                  // Each day gets an equal share of the width, so seven days
+                  // fit at 320 px and at 2× text (tester report: the streak
+                  // card broke on some phones).
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       for (final day in overview.calendar)
-                        _CalendarDay(day: day),
+                        Expanded(child: _CalendarDay(day: day)),
                     ],
                   ),
                 ],
@@ -239,42 +251,47 @@ class _CalendarDay extends StatelessWidget {
     return Semantics(
       label:
           '${day.weekday} $dateText${day.active ? ', learning activity recorded' : ''}',
-      child: Column(
-        children: [
-          Text(
-            day.weekday.length > 3 ? day.weekday.substring(0, 3) : day.weekday,
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
-          ),
-          const SizedBox(height: 6),
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: background,
-              shape: BoxShape.circle,
-              border: day.isToday
-                  ? Border.all(color: AppColors.gold, width: 1.5)
-                  : null,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          children: [
+            Text(
+              day.weekday.length > 3
+                  ? day.weekday.substring(0, 3)
+                  : day.weekday,
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
             ),
-            child: day.active
-                ? const Icon(
-                    Icons.local_fire_department_rounded,
-                    size: 16,
-                    color: AppColors.gold,
-                  )
-                : Text(
-                    dateText,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: foreground,
-                      fontWeight: day.isToday
-                          ? FontWeight.w800
-                          : FontWeight.w600,
+            const SizedBox(height: 6),
+            Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: background,
+                shape: BoxShape.circle,
+                border: day.isToday
+                    ? Border.all(color: AppColors.gold, width: 1.5)
+                    : null,
+              ),
+              child: day.active
+                  ? const Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 16,
+                      color: AppColors.gold,
+                    )
+                  : Text(
+                      dateText,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: foreground,
+                        fontWeight: day.isToday
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                      ),
                     ),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }

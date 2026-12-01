@@ -451,6 +451,26 @@ void main() {
       }),
     );
 
+    test('are off in this release unless the build opts in', () async {
+      expect(ServerContentSync.progressReportsEnabled, isFalse);
+
+      // The app wires no report when the flag is off: a sync sends nothing.
+      final sent = <http.Request>[];
+      await ServerContentSync(
+        database: database,
+        idTokenProvider: () async => 'id-token',
+        apiBaseUrl: 'http://192.168.1.20:8000',
+        releaseMode: false,
+        client: MockClient((request) async {
+          sent.add(request);
+          return http.Response(content, 200);
+        }),
+      ).sync();
+      expect(sent, isNotEmpty);
+      expect(sent.where((r) => r.url.path == '/content/progress'), isEmpty);
+      expect(sent.every((r) => r.method == 'GET'), isTrue);
+    });
+
     test('is sent with the Firebase token after a successful sync', () async {
       final sent = <http.Request>[];
       final result = await reporting(sent).sync();

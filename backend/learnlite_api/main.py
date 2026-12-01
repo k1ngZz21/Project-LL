@@ -140,6 +140,15 @@ class Settings:
         default_factory=lambda: os.getenv("LEARNLITE_ADMIN_ROUTES", "false").lower()
         in {"1", "true", "yes"}
     )
+    # Learner progress reports (decision D8, POST /content/progress). Off by
+    # default: learners may be children, and there is no privacy notice,
+    # guardian consent or learner-side deletion yet, so no learner progress
+    # leaves the phone in this release. When off, the route is not served
+    # (404); administrators still read rows stored earlier.
+    progress_reports: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_PROGRESS_REPORTS", "false").lower()
+        in {"1", "true", "yes"}
+    )
     # FastAPI's /docs, /redoc and /openapi.json describe the API to anyone on
     # the network (OWASP API9). Off unless explicitly enabled for development.
     api_docs: bool = field(
@@ -3303,6 +3312,12 @@ def _make_app(settings: Settings) -> FastAPI:
             if not _is_legacy_path(
                 getattr(route, "path", ""), admin_routes=settings.admin_routes
             )
+        ]
+    if not settings.progress_reports:
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", "") != "/content/progress"
         ]
     return app
 

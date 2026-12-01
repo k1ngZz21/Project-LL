@@ -74,6 +74,7 @@ class LearnerReportsTest(unittest.TestCase):
             firebase_admin_credentials=None,
             firebase_admin_uids=frozenset({ADMIN_UID}),
             legacy_routes=True,
+            progress_reports=True,
             ollama_base_url="http://ollama.test",
         )
         patcher = mock.patch.object(

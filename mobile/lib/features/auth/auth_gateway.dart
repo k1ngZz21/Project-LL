@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/pdf_fonts.dart';
 import '../../core/vocabulary_pdf.dart';
 
 import 'package:sqflite/sqflite.dart';
@@ -83,7 +84,10 @@ class FirebaseAuthGateway
   late final ServerContentSync contentSync = ServerContentSync(
     database: _database,
     idTokenProvider: tutorIdToken,
-    progressReport: _progressReport,
+    // Off by default: no learner progress leaves the phone in this release.
+    progressReport: ServerContentSync.progressReportsEnabled
+        ? _progressReport
+        : null,
   );
 
   /// The signed-in learner's summary for the classroom server (D8). Guests
@@ -478,6 +482,55 @@ class FirebaseAuthGateway
     }
   }
 
+  /// Deletes the signed-in Firebase account after checking its password,
+  /// then erases that account's records from this phone. Guest progress,
+  /// other accounts and the lessons stay. Needs internet; nothing is
+  /// erased locally unless Firebase deleted the account.
+  @override
+  Future<void> deleteAccount({required String currentPassword}) async {
+    final auth = firebaseAuth;
+    if (auth == null) throw AuthFailure(_configurationError);
+    final user = _requireUser();
+    final uid = user.uid;
+    final email = user.email;
+    if (email == null || email.isEmpty) {
+      throw const AuthFailure('This account does not have an email address.');
+    }
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: currentPassword),
+      );
+      await user.delete();
+    } on FirebaseAuthException catch (error) {
+      final code = _codeOf(error);
+      if (code == 'wrong-password' ||
+          code == 'invalid-credential' ||
+          code == 'invalid-login-credentials') {
+        throw const AuthFailure('Your password is incorrect.');
+      }
+      throw AuthFailure(
+        _firebaseErrorMessage(code),
+        isOffline: code == 'network-request-failed',
+      );
+    }
+    _previousActiveByUid.remove(uid);
+    try {
+      await _database.deleteLearnerData(uid);
+    } on Object catch (error) {
+      appLog('LearnLite: local data of a deleted account not erased '
+          '(${error.runtimeType})');
+      throw const AuthFailure(
+        'Your account was deleted, but some of its progress could not be '
+        'removed from this phone.',
+      );
+    } finally {
+      // Firebase normally signs a deleted user out; make sure of it.
+      try {
+        await auth.signOut();
+      } on Object catch (_) {}
+    }
+  }
+
   Future<LearnerProfile> _profileFromRow(
     Map<String, Object?> row,
     String uid,
@@ -726,7 +779,7 @@ class FirebaseAuthGateway
     if (certificate.isEmpty) {
       throw const AuthFailure('This certificate is not available locally.');
     }
-    final document = pw.Document();
+    final document = pw.Document(theme: await learnLitePdfTheme());
     document.addPage(
       pw.Page(
         build: (_) => pw.Center(
@@ -1373,6 +1426,10 @@ class UnavailableAuthGateway implements AuthGateway {
     required String currentPassword,
     required String newPassword,
   }) => Future.error(_failure);
+
+  @override
+  Future<void> deleteAccount({required String currentPassword}) =>
+      Future.error(_failure);
 
   @override
   Future<List<LearningModule>> fetchModules({String search = ''}) =>

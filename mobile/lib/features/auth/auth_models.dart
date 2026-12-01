@@ -545,6 +545,10 @@ abstract interface class AuthGateway {
     required String currentPassword,
     required String newPassword,
   });
+
+  /// Permanently deletes the signed-in account and its progress on this
+  /// phone. Needs the current password and an internet connection.
+  Future<void> deleteAccount({required String currentPassword});
   Future<List<LearningModule>> fetchModules({String search = ''});
   Future<LearningModule> fetchModule(int moduleId);
   Future<LearningModule> startModuleLesson(int moduleId, int lessonIndex);

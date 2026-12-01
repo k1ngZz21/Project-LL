@@ -91,6 +91,15 @@ class ServerContentSync {
   final bool _allowLanHttp;
   final http.Client _client;
 
+  /// Whether this build sends learner progress summaries (D8) at all.
+  /// Off unless built with `--dart-define=LEARNLITE_PROGRESS_REPORTS=true`:
+  /// learners may be children, and this release has no privacy notice,
+  /// guardian consent or learner-side deletion, so progress stays on the
+  /// phone. The server refuses reports unless it opts in too.
+  static const progressReportsEnabled = bool.fromEnvironment(
+    'LEARNLITE_PROGRESS_REPORTS',
+  );
+
   /// How long an automatic sync waits after the last successful one.
   static const autoSyncInterval = Duration(minutes: 30);
 
