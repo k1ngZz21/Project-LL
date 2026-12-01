@@ -213,31 +213,32 @@ class _AuthGateState extends State<AuthGate>
                 );
               }
               final profile = _savedProfile ?? profileSnapshot.data!;
-              if (!profile.avatarCompleted) {
-                _startup?.finishRemaining();
-                return AvatarCreationScreen(
-                  profile: profile,
-                  authGateway: widget.gateway,
-                  onSaved: (updated) => setState(() {
-                    _savedProfile = updated;
-                  }),
-                  onSignOut: _signOut,
-                );
-              }
+              // The role is checked before the avatar: administrators go
+              // straight to the admin dashboard. Only the learner view asks
+              // for a character first.
               return RoleRouter(
                 key: ValueKey('role:${session.uid}'),
                 uid: session.uid,
                 roleClient: _roleClient,
                 adminStoreFactory: _adminStore,
                 startup: _startup,
-                learnerView: AppShell(
-                  profile: profile,
-                  authGateway: widget.gateway,
-                  onProfileUpdated: (updated) => setState(() {
-                    _savedProfile = updated;
-                  }),
-                  onSignOut: _signOut,
-                ),
+                learnerView: profile.avatarCompleted
+                    ? AppShell(
+                        profile: profile,
+                        authGateway: widget.gateway,
+                        onProfileUpdated: (updated) => setState(() {
+                          _savedProfile = updated;
+                        }),
+                        onSignOut: _signOut,
+                      )
+                    : AvatarCreationScreen(
+                        profile: profile,
+                        authGateway: widget.gateway,
+                        onSaved: (updated) => setState(() {
+                          _savedProfile = updated;
+                        }),
+                        onSignOut: _signOut,
+                      ),
               );
             },
           );

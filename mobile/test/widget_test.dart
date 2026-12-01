@@ -7,6 +7,7 @@ import 'package:learnlite/widgets/startup_screen.dart';
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:learnlite/core/avatar_design.dart';
 import 'package:learnlite/core/learning_snapshot.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:learnlite/admin/data/admin_store.dart';
+import 'package:learnlite/admin/data/session_vault.dart';
+import 'package:learnlite/admin/learnlite/config.dart';
+import 'package:learnlite/admin/screens/admin_shell.dart';
+import 'package:learnlite/core/auth/account_role.dart';
+import 'package:learnlite/features/auth/auth_gate.dart';
 import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/auth/avatar_creation_screen.dart';
 import 'package:learnlite/features/content/content_gateway.dart';
@@ -24,6 +33,8 @@ import 'package:learnlite/features/profile/avatar_screen.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
 import 'package:learnlite/widgets/glass_edge_frame.dart';
+
+import 'admin/admin_console_test.dart' show FakeServer;
 
 void main() {
   test('auth sessions default to unverified', () {
@@ -473,6 +484,63 @@ void main() {
     expect(find.text('Welcome, River'), findsOneWidget);
     expect(gateway.savedProfile?.nickname, 'River');
     expect(gateway.savedProfile?.avatarCompleted, isTrue);
+  });
+
+  testWidgets('an administrator without an avatar opens the admin dashboard, not avatar creation', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _FakeAuthGateway(
+      authenticated: true,
+      avatarCompleted: false,
+    );
+    final server = FakeServer(roles: const ['ADMIN']);
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(AdminAccess.clear);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AuthGate(
+          gateway: gateway,
+          roleClientFactory: () => AccountRoleClient(
+            apiBaseUrl: 'http://learnlite.test:8000',
+            idToken: () async => 'id-token',
+            client: MockClient(
+              (_) async => http.Response(
+                jsonEncode({
+                  'uid': '',
+                  'is_admin': true,
+                  'status': 'active',
+                  'roles': ['ADMIN'],
+                  'permissions': <String>[],
+                }),
+                200,
+              ),
+            ),
+          ),
+          adminStoreFactory: () => AdminStore(
+            vault: MemorySessionVault(),
+            config: const LearnLiteConfig(
+              apiBaseUrl: 'http://learnlite.test:8000',
+            ),
+            httpClient: server.client,
+            identity: server.identity,
+          ),
+        ),
+      ),
+    );
+    // Every frame until the dashboard opens: the avatar screen never shows.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(AvatarCreationScreen), findsNothing);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(AdminShell), findsOneWidget);
+    expect(find.byType(AvatarCreationScreen), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('login screen starts with empty email and password fields', (
