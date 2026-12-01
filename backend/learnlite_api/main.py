@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import admin_security
+from .ollama_service import OllamaSupervisor
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,21 @@ class Settings:
     )
     ollama_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
+    )
+    # Start Ollama on this computer when the Tutor needs it and it is not
+    # running (ollama_service.py). Only for a 127.0.0.1/localhost
+    # OLLAMA_BASE_URL; the started Ollama listens on 127.0.0.1 only.
+    ollama_autostart: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OLLAMA_AUTOSTART", "true").lower()
+        in {"1", "true", "yes"}
+    )
+    # Full path to ollama(.exe); otherwise PATH and the installer's folder.
+    ollama_executable: str | None = field(
+        default_factory=lambda: os.getenv("OLLAMA_EXE") or None
+    )
+    # Longest wait for a started Ollama to answer.
+    ollama_start_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("LEARNLITE_OLLAMA_START_TIMEOUT", "30"))
     )
     reward_timezone: str = field(
         default_factory=lambda: os.getenv("REWARD_TIMEZONE", "UTC")
@@ -1782,6 +1798,15 @@ def _check_storage_paths(settings: Settings) -> None:
 
 
 def _make_app(settings: Settings) -> FastAPI:
+    ollama = OllamaSupervisor(
+        settings.ollama_base_url,
+        settings.ollama_model,
+        autostart=settings.ollama_autostart,
+        executable=settings.ollama_executable,
+        start_timeout=settings.ollama_start_timeout_seconds,
+        keep_alive=settings.ollama_keep_alive,
+    )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         _check_storage_paths(settings)
@@ -1796,7 +1821,11 @@ def _make_app(settings: Settings) -> FastAPI:
                 f"{settings.resource_dir}): {error}. Check LEARNLITE_DB_PATH "
                 "and LEARNLITE_RESOURCE_DIR."
             ) from error
-        yield
+        # Ollama is not started here: only when a learner opens the Tutor.
+        try:
+            yield
+        finally:
+            await ollama.shutdown()
 
     docs = settings.api_docs
     app = FastAPI(
@@ -1808,6 +1837,7 @@ def _make_app(settings: Settings) -> FastAPI:
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.ollama = ollama
 
     def body_limit_for(path: str) -> int:
         # Only the legacy resource upload (off by default) takes large files.
@@ -2626,6 +2656,33 @@ def _make_app(settings: Settings) -> FastAPI:
             headers={"Content-Length": str(len(payload)), "Cache-Control": "private, max-age=3600"},
         )
 
+    async def recover_ollama(error: httpx.ConnectError, deadline: float) -> None:
+        """After Ollama refused the connection: starts it when allowed and
+        returns once it answers, or raises the error for the learner."""
+        if not ollama.can_autostart:
+            raise error
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not await asyncio.wait_for(ollama.ensure_running(), timeout=remaining):
+            raise HTTPException(status_code=503, detail=ollama.failure_message())
+
+    @app.get("/ai/status")
+    async def ai_status(
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Whether the Tutor can answer now. Starts nothing."""
+        return (await ollama.status()).as_dict(settings.ollama_model)
+
+    @app.post("/ai/prepare")
+    async def ai_prepare(
+        _address: None = Depends(address_limit),
+        uid: str = Depends(user),
+    ) -> dict[str, Any]:
+        """Starts Ollama and loads the Tutor model when needed, in the
+        background, and answers at once with the current state. The app asks
+        again (with growing waits) until the state is ready or final."""
+        return (await ollama.status(prepare=True)).as_dict(settings.ollama_model)
+
     @app.post("/ai/chat")
     async def ai_chat(
         body: dict[str, Any],
@@ -2646,13 +2703,21 @@ def _make_app(settings: Settings) -> FastAPI:
             ) as client:
                 return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
 
+        deadline = time.monotonic() + settings.ollama_timeout_seconds
         try:
             # One deadline for waiting in the queue and generating, kept under
             # the app's own timeout so a learner never waits for a reply the
             # app has already given up on.
-            response = await asyncio.wait_for(
-                ask_ollama(), timeout=settings.ollama_timeout_seconds
-            )
+            try:
+                response = await asyncio.wait_for(
+                    ask_ollama(), timeout=settings.ollama_timeout_seconds
+                )
+            except httpx.ConnectError as error:
+                # Ollama is stopped: start it (when allowed) and ask once more.
+                await recover_ollama(error, deadline)
+                response = await asyncio.wait_for(
+                    ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
+                )
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
         except httpx.RequestError as error:
@@ -2717,7 +2782,16 @@ def _make_app(settings: Settings) -> FastAPI:
 
         try:
             # Waiting in the queue and the first byte share the one deadline.
-            response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+            try:
+                response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+            except httpx.ConnectError as error:
+                # Ollama is stopped: free the slot, start Ollama (when
+                # allowed) and ask once more. The stack is reused.
+                await stack.aclose()
+                await recover_ollama(error, deadline)
+                response = await asyncio.wait_for(
+                    open_stream(), timeout=max(0.1, deadline - time.monotonic())
+                )
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             await stack.aclose()
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
@@ -3240,6 +3314,8 @@ BRIDGE_PATHS = frozenset(
         "/",
         "/health",
         "/auth/role",
+        "/ai/status",
+        "/ai/prepare",
         "/ai/chat",
         "/ai/chat/stream",
         "/content/sync",

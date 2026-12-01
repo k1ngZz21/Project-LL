@@ -22,13 +22,16 @@ from learnlite_api import main
 MESSAGES = [{"role": "user", "content": "How do I greet someone in the morning?"}]
 
 
-def make_client(ollama_url: str, tmp: str, timeout: float = 90) -> TestClient:
+def make_client(
+    ollama_url: str, tmp: str, timeout: float = 90, autostart: bool = True
+) -> TestClient:
     settings = main.Settings(
         database_path=Path(tmp) / "learnlite.sqlite3",
         resource_dir=Path(tmp) / "resources",
         firebase_enabled=True,
         ollama_base_url=ollama_url,
         ollama_timeout_seconds=timeout,
+        ollama_autostart=autostart,
     )
     app = main._make_app(settings)
     app.dependency_overrides[main.get_current_uid] = lambda: "tutor-test-uid"
@@ -98,8 +101,9 @@ class AiChatBridgeTest(unittest.TestCase):
         self.assertEqual(not_text.status_code, 422)
 
     def test_stopped_ollama_gives_a_clear_503(self) -> None:
-        # Port 9 (discard) is closed on a normal machine.
-        with make_client("http://127.0.0.1:9", self.tmp, timeout=5) as client:
+        # Port 9 (discard) is closed on a normal machine. Autostart is off so
+        # the test never launches a real Ollama on this computer.
+        with make_client("http://127.0.0.1:9", self.tmp, timeout=5, autostart=False) as client:
             response = client.post("/ai/chat", json={"messages": MESSAGES})
         self.assertEqual(response.status_code, 503)
         self.assertIn("unavailable", response.json()["detail"])

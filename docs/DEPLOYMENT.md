@@ -11,9 +11,18 @@ LearnLite has three parts. Only Firebase Authentication is in the cloud.
 
 ## 1. Local classroom deployment (supported)
 
-1. On the classroom computer: start Ollama (it listens on `127.0.0.1:11434`;
-   never open that port), then
+1. On the classroom computer, once: install Ollama and run
+   `ollama pull qwen2.5:3b`. Then start the server:
    `powershell -ExecutionPolicy Bypass -File backend\start_admin_server.ps1 -Web`.
+   Ollama does not need to be started by hand: when a learner opens the AI
+   Tutor, the server reuses a running Ollama or starts `ollama serve` bound to
+   `127.0.0.1:11434` (never open that port), and loads the model. The app shows
+   "Checking AI availability", "Starting local AI service", "Loading Qwen
+   model", "AI Tutor ready" or "AI service unavailable" with Retry. Turn this
+   off with `LEARNLITE_OLLAMA_AUTOSTART=false`; set `OLLAMA_EXE` if
+   `ollama.exe` is not on `PATH` or in `%LOCALAPPDATA%\Programs\Ollama`. The
+   AI Tutor needs this computer on the same Wi-Fi; it does not run on the
+   phone.
 2. Windows: set the classroom Wi-Fi to **Private** and allow only the server
    port from the local subnet (README → "Windows Firewall").
 3. Build the phone APK with the computer's current address:

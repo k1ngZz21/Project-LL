@@ -34,11 +34,17 @@ void main() {
       apiBaseUrl: 'http://127.0.0.1:8000',
       idTokenProvider: () async => 'token',
       client: MockClient.streaming(
-        (request, body) async => http.StreamedResponse(
-          events.stream,
-          200,
-          headers: {'content-type': 'application/x-ndjson'},
-        ),
+        (request, body) async => request.url.path == '/ai/prepare'
+            // The screen's readiness check; the reply stream stays unread.
+            ? http.StreamedResponse(
+                Stream.value(utf8.encode(jsonEncode({'state': 'ready'}))),
+                200,
+              )
+            : http.StreamedResponse(
+                events.stream,
+                200,
+                headers: {'content-type': 'application/x-ndjson'},
+              ),
       ),
     );
     addTearDown(gateway.close);
@@ -93,6 +99,9 @@ void main() {
       apiBaseUrl: 'http://127.0.0.1:8000',
       idTokenProvider: () async => 'token',
       client: MockClient((request) async {
+        if (request.url.path == '/ai/prepare') {
+          return http.Response(jsonEncode({'state': 'ready'}), 200);
+        }
         sentContext.add((jsonDecode(request.body) as Map)['context']);
         return http.Response(jsonEncode({'response': 'Reply.'}), 200);
       }),

@@ -14,6 +14,7 @@ import '../../core/vocabulary_context.dart';
 import '../auth/auth_models.dart';
 import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
+import 'tutor_availability.dart';
 import 'tutor_conversation.dart';
 import 'tutor_gateway.dart';
 
@@ -108,10 +109,18 @@ class _TutorScreenState extends State<TutorScreen> {
           idTokenProvider: widget.idTokenProvider ?? () async => null,
           apiBaseUrl: widget.apiBaseUrl,
         );
+    // Gets the classroom computer's AI ready while this screen is open.
+    if (!widget.isGuest && _gateway.configurationMessage == null) {
+      _availability = TutorAvailabilityController.of(_gateway)..attach();
+    }
   }
+
+  /// Null for guests and an unconfigured Tutor (the notices say why).
+  TutorAvailabilityController? _availability;
 
   @override
   void dispose() {
+    _availability?.detach();
     _slowTimer?.cancel();
     _cancellation?.cancel();
     _inputController.dispose();
@@ -236,6 +245,7 @@ class _TutorScreenState extends State<TutorScreen> {
           _scrollToEnd();
         },
       );
+      _availability?.noteAnswered();
       if (!mounted) return;
       setState(() {
         _conversation
@@ -373,6 +383,11 @@ class _TutorScreenState extends State<TutorScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: _ServiceNotice(message: message),
+            ),
+          if (_availability case final availability?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: TutorAvailabilityBanner(controller: availability),
             ),
           Expanded(
             child: _displayedMessages.isEmpty

@@ -115,6 +115,51 @@ class TutorFailure implements Exception {
   String toString() => message;
 }
 
+/// How ready the classroom computer's AI service is (`/ai/prepare`).
+enum TutorServiceState {
+  /// The app is asking the classroom computer.
+  checking,
+
+  /// The classroom computer is starting Ollama.
+  starting,
+
+  /// Ollama is loading the Tutor model into memory.
+  loadingModel,
+  ready,
+
+  /// The Tutor model is not installed on the classroom computer.
+  modelMissing,
+  unavailable,
+
+  /// An older classroom server without `/ai/prepare`: questions are sent as
+  /// before and any problem is reported then.
+  unknown,
+}
+
+class TutorAvailability {
+  const TutorAvailability(
+    this.state, {
+    this.message,
+    this.model,
+    this.retryable = false,
+  });
+
+  final TutorServiceState state;
+
+  /// The problem may clear by itself (Wi-Fi, a busy or starting computer),
+  /// so the app may ask again after a short wait.
+  final bool retryable;
+
+  /// Learner-friendly text from the app or the classroom server.
+  final String? message;
+  final String? model;
+
+  bool get isFinal =>
+      state != TutorServiceState.checking &&
+      state != TutorServiceState.starting &&
+      state != TutorServiceState.loadingModel;
+}
+
 class OllamaTutorGateway {
   OllamaTutorGateway({
     required this.idTokenProvider,
@@ -307,6 +352,89 @@ class OllamaTutorGateway {
       throw networkFailure(error);
     }
     return _parseReply(response);
+  }
+
+  /// Asks the classroom computer to get the AI Tutor ready: it starts Ollama
+  /// and loads the model when needed, and answers at once with how far it
+  /// got. Call again for progress. Never throws.
+  Future<TutorAvailability> prepare({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    if (configurationMessage case final message?) {
+      return TutorAvailability(TutorServiceState.unavailable, message: message);
+    }
+    String? token;
+    try {
+      token = await idTokenProvider();
+    } on Object {
+      token = null;
+    }
+    if (token == null || token.trim().isEmpty) {
+      return const TutorAvailability(
+        TutorServiceState.unavailable,
+        message:
+            'Sign in with a verified LearnLite account to use the AI Tutor.',
+      );
+    }
+    late final http.Response response;
+    try {
+      response = await _client
+          .post(
+            _endpoint('ai/prepare'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(timeout);
+    } on TimeoutException {
+      return const TutorAvailability(
+        TutorServiceState.unavailable,
+        message:
+            'Connecting to the Tutor computer took too long. Check that you '
+            'are on the same Wi-Fi network and try again.',
+        retryable: true,
+      );
+    } on Exception catch (error) {
+      appLog('LearnLite: Tutor status check failed (${error.runtimeType})');
+      return TutorAvailability(
+        TutorServiceState.unavailable,
+        message: networkFailure(error).message,
+        retryable: true,
+      );
+    }
+    final body = _jsonMap(response.body);
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      final detail = body?['detail'];
+      if (detail == null ||
+          detail == 'Not Found' ||
+          detail == 'Method Not Allowed') {
+        return const TutorAvailability(TutorServiceState.unknown);
+      }
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final detail = body?['detail'];
+      return TutorAvailability(
+        TutorServiceState.unavailable,
+        message: detail is String && detail.trim().isNotEmpty
+            ? detail
+            : httpStatusFailure(response.statusCode).message,
+        retryable: response.statusCode == 429 || response.statusCode >= 500,
+      );
+    }
+    final state = switch (body?['state']) {
+      'ready' => TutorServiceState.ready,
+      'starting' => TutorServiceState.starting,
+      'loading_model' => TutorServiceState.loadingModel,
+      'model_missing' => TutorServiceState.modelMissing,
+      'unavailable' => TutorServiceState.unavailable,
+      _ => TutorServiceState.unknown,
+    };
+    return TutorAvailability(
+      state,
+      message: _text(body?['message']),
+      model: _text(body?['model']),
+      // The classroom computer could not start Ollama yet; it may on a
+      // later try (it waits a minute between attempts).
+      retryable: state == TutorServiceState.unavailable,
+    );
   }
 
   Uri _endpoint(String route) {
