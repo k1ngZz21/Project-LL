@@ -80,10 +80,19 @@ class BridgeModeTest(unittest.TestCase):
                 "/ai/chat",
                 "/ai/chat/stream",
                 "/content/sync",
-                "/content/progress",
                 "/content/resources/{resource_id}",
             },
         )
+
+    def test_progress_reports_are_off_by_default(self) -> None:
+        # No learner progress leaves the phone in this release (privacy):
+        # the route is not served unless LEARNLITE_PROGRESS_REPORTS is set.
+        with self._client() as client:
+            self.assertEqual(client.post("/content/progress", json={}).status_code, 404)
+        with self._client(legacy_routes=True) as client:
+            self.assertEqual(client.post("/content/progress", json={}).status_code, 404)
+        with self._client(progress_reports=True) as client:
+            self.assertNotEqual(client.post("/content/progress", json={}).status_code, 404)
 
     def test_legacy_routes_return_when_enabled(self) -> None:
         with self._client(legacy_routes=True) as client:

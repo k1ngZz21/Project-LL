@@ -519,9 +519,12 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
           if (configProblem == null) ...[
             const SizedBox(height: 10),
             Text(
-              'Syncing also shares a progress summary with your teacher: '
-              'lessons finished, quiz scores and words you often miss. '
-              'Your individual quiz answers and dictionary searches are not shared.',
+              ServerContentSync.progressReportsEnabled
+                  ? 'Syncing also shares a progress summary with your teacher: '
+                        'lessons finished, quiz scores and words you often miss. '
+                        'Your individual quiz answers and dictionary searches are not shared.'
+                  : 'Syncing only downloads lessons and dictionary entries. '
+                        'Your progress stays on this phone and is not sent anywhere.',
               key: const ValueKey('progress-sharing-note'),
               style: theme.textTheme.bodySmall?.copyWith(color: AppColors.gray),
             ),

@@ -83,7 +83,10 @@ class FirebaseAuthGateway
   late final ServerContentSync contentSync = ServerContentSync(
     database: _database,
     idTokenProvider: tutorIdToken,
-    progressReport: _progressReport,
+    // Off by default: no learner progress leaves the phone in this release.
+    progressReport: ServerContentSync.progressReportsEnabled
+        ? _progressReport
+        : null,
   );
 
   /// The signed-in learner's summary for the classroom server (D8). Guests
