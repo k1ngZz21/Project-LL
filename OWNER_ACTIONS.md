@@ -243,3 +243,32 @@ accounts were created and no passwords were chosen. For each address:
 3. The owner signs in on the phone (or the web admin): the app opens the
    admin dashboard with the role "Admin". Check that Security → Roles and
    Security settings cannot be changed (Super Admin only).
+
+## 13. Remove learner data stored on servers before this release
+
+This release sends no learner progress to any server: progress reports
+(`POST /content/progress`) are off on the phone and on the server, and the
+progress backup (`/learner/backup`, branch `fix/tester-priority-1` only) is
+not included. Data that servers received **before** this release is still
+stored there until you remove it:
+
+| Table | Written by | Holds |
+|---|---|---|
+| `learner_reports` | Progress reports (D8), any server since 2026-11-28 | UID, email, display name, username, progress summary, most-missed words |
+| `learner_backups` | Progress backup, only servers run from `fix/tester-priority-1` (for example a Vercel deployment of that branch) | UID, full name, nickname, avatar, lessons, quizzes, word progress |
+
+For each server you ran (the classroom PC, and any Vercel or other
+deployment), with that server stopped:
+
+1. Back up the database file first (the path is `LEARNLITE_DB_PATH`; on the
+   classroom PC the default is `backend\data\learnlite.sqlite3`).
+2. Delete the rows (needs `sqlite3`, or Python's `sqlite3` module):
+   ```powershell
+   py -3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); [c.execute(f'DELETE FROM {t}') for t in ('learner_reports','learner_backups') if c.execute('SELECT 1 FROM sqlite_master WHERE name=?',(t,)).fetchone()]; c.commit(); print('done')" backend\data\learnlite.sqlite3
+   ```
+3. Redeploy hosted servers from the release branch, so `/learner/backup`
+   is gone and `/content/progress` answers 404. Do not set
+   `LEARNLITE_PROGRESS_REPORTS=true`.
+4. Delete the backup copy from step 1 once you no longer need it.
+
+This cannot be undone. The admin Learners page will be empty afterwards.

@@ -230,12 +230,14 @@ as the Tutor.
   fails to download, nothing on the phone changes.
 - Guests do not sync, but they see content that a signed-in account on the
   same phone already synced.
-- **Progress reports (D8):** after each successful sync, a signed-in
-  learner's phone sends a progress summary to `POST /content/progress`:
-  lessons finished per module, best quiz scores and the most-missed
-  vocabulary words. Individual quiz answers and dictionary searches are not
-  sent. Guests never report. Administrators with `learners.view` see the
-  Learners page and class report in the admin interface.
+- **Progress reports (D8) are off in this release.** Sync only downloads;
+  no learner progress is sent. Learners may be children, and there is no
+  privacy notice, guardian consent or learner-side deletion for server data
+  yet. Turning reports back on needs both
+  `--dart-define=LEARNLITE_PROGRESS_REPORTS=true` in the app build and
+  `LEARNLITE_PROGRESS_REPORTS=true` on the server; until then the server does
+  not serve `POST /content/progress` (404). The admin Learners page shows only
+  reports stored before this change.
 
 ## Admin interface (web)
 
@@ -325,11 +327,29 @@ cd backend
 
 ## Data and privacy
 
-- Learning progress stays on the phone in SQLite. Nothing is synced to a cloud
-  database. Signing out does not erase it; each account and the guest profile
-  keep separate progress.
-- The Tutor receives only the chat messages and the matching workbook entries.
-  It does not receive learner records.
+- **Learning progress stays on the phone** in SQLite: profile, avatar, XP,
+  streaks, lessons, quiz results, word progress, history and dictionary
+  searches. The app sends none of it to any server, and there is no cloud
+  database or progress backup. Signing out does not erase it; each account
+  and the guest profile keep separate progress.
+- **Android backup is off** (`allowBackup="false"` and data extraction rules),
+  so Android does not copy this data to a cloud backup or to a new phone.
+  Reinstalling the app or changing phones starts with empty progress.
+- **Firebase Authentication** (Google) holds the account: email address,
+  password hash, display name and sign-in times. Guests have no account.
+- **AI Tutor** (optional): the classroom server receives the learner's
+  question, the matching workbook entries and the Firebase sign-in token,
+  which identifies the account (user ID and email). It does not receive
+  progress records.
+- **Content sync** (optional): the phone sends only its sign-in token and
+  downloads published lessons and dictionary entries.
+- **Delete account:** Settings > Security > Delete account (password and
+  internet needed) deletes the Firebase account and erases that account's
+  records from the phone. Guest progress, other accounts on the phone and
+  the lessons stay. Data a classroom server stored earlier (progress reports
+  made before this release) must be removed by its administrator.
+- The privacy notice is a draft awaiting review:
+  [docs/PRIVACY_NOTICE_DRAFT.md](docs/PRIVACY_NOTICE_DRAFT.md).
 
 ## Limitations
 
@@ -341,7 +361,9 @@ cd backend
 - Admin edits made inside the app change a single device's database. Edits made
   on the classroom server reach phones through content sync, and the next sync
   overwrites in-app edits to server-synced modules.
-- Android only (no web or iOS build is maintained).
+- The learner app is built for Android. The web build serves the admin
+  interface at `/admin` and the learner app at other paths, with progress
+  stored in that browser only. No iOS build is maintained.
 - The application ID is `com.innobytes.learnlite` (changed from
   `com.example.learnlite`). Android builds need the `google-services.json` of
   the matching Firebase Android app registration (OWNER_ACTIONS.md §2).
