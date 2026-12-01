@@ -92,6 +92,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         [...catalog.vocabulary, ...catalog.starterList],
         moduleTitle: _module.title,
         lessonTitle: _lesson.title,
+        stillNeeded: catalog.stillNeeded,
       );
     } on Exception {
       return const [];

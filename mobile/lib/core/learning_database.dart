@@ -972,7 +972,7 @@ class LearningDatabase {
     final seeds = buildWorkbookModules([
       ...catalog.vocabulary,
       ...catalog.starterList,
-    ]);
+    ], stillNeeded: catalog.stillNeeded);
     await seedWorkbookModules(seeds, fingerprint: fingerprint);
     return true;
   }
