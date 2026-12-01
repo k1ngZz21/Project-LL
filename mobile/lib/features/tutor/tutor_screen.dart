@@ -25,9 +25,7 @@ import 'tutor_gateway.dart';
 /// to continue a reply that was cut off.
 class TutorScreen extends StatefulWidget {
   const TutorScreen({
-    required this.isGuest,
     this.idTokenProvider,
-    this.onSignIn,
     this.apiBaseUrl,
     this.vocabularyLookup,
     this.gateway,
@@ -37,9 +35,7 @@ class TutorScreen extends StatefulWidget {
     super.key,
   });
 
-  final bool isGuest;
   final Future<String?> Function()? idTokenProvider;
-  final VoidCallback? onSignIn;
   final String? apiBaseUrl;
 
   /// Returns workbook entries related to a question. They are sent to the
@@ -110,12 +106,12 @@ class _TutorScreenState extends State<TutorScreen> {
           apiBaseUrl: widget.apiBaseUrl,
         );
     // Gets the classroom computer's AI ready while this screen is open.
-    if (!widget.isGuest && _gateway.configurationMessage == null) {
+    if (_gateway.configurationMessage == null) {
       _availability = TutorAvailabilityController.of(_gateway)..attach();
     }
   }
 
-  /// Null for guests and an unconfigured Tutor (the notices say why).
+  /// Null for an unconfigured Tutor (the notices say why).
   TutorAvailabilityController? _availability;
 
   @override
@@ -130,7 +126,7 @@ class _TutorScreenState extends State<TutorScreen> {
   }
 
   bool get _canAsk =>
-      !_isSending && !widget.isGuest && _gateway.configurationMessage == null;
+      !_isSending && _gateway.configurationMessage == null;
 
   Future<void> _send() async {
     final prompt = _inputController.text.trim();
@@ -476,7 +472,7 @@ class _TutorScreenState extends State<TutorScreen> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
-            if (!widget.isGuest) ...[
+            ...[
               const SizedBox(height: 18),
               Wrap(
                 alignment: WrapAlignment.center,
@@ -491,20 +487,6 @@ class _TutorScreenState extends State<TutorScreen> {
                     ),
                 ],
               ),
-            ],
-            if (widget.isGuest) ...[
-              const SizedBox(height: 18),
-              const Text(
-                'Sign in with a verified LearnLite account to use the AI Tutor.',
-                textAlign: TextAlign.center,
-              ),
-              if (widget.onSignIn != null) ...[
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: widget.onSignIn,
-                  child: const Text('Sign in'),
-                ),
-              ],
             ],
           ],
         ),
@@ -529,12 +511,9 @@ class _TutorScreenState extends State<TutorScreen> {
                 key: const ValueKey('tutor-message-input'),
                 controller: _inputController,
                 label: 'Ask a question',
-                hint: widget.isGuest
-                    ? 'Sign in to use the AI Tutor'
-                    : 'English, Cebuano or Filipino',
+                hint: 'English, Cebuano or Filipino',
                 // Stays usable while the Tutor thinks, so the next question
                 // can be typed; the send button blocks a second send.
-                enabled: !widget.isGuest,
                 maxLines: 3,
                 maxLength: 4000,
                 textInputAction: TextInputAction.newline,
@@ -547,8 +526,7 @@ class _TutorScreenState extends State<TutorScreen> {
               // Disabled while the Tutor is unavailable, so the button never
               // looks usable when it cannot work.
               onPressed:
-                  widget.isGuest ||
-                      _isSending ||
+                  _isSending ||
                       _gateway.configurationMessage != null
                   ? null
                   : _send,

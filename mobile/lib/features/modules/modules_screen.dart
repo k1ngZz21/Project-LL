@@ -69,7 +69,6 @@ class ModulesScreen extends StatefulWidget {
   const ModulesScreen({
     required this.gateway,
     required this.onProgressChanged,
-    this.isGuest = false,
     this.onModuleSelected,
     this.onOpenDictionary,
     this.onOpenDownloads,
@@ -78,7 +77,6 @@ class ModulesScreen extends StatefulWidget {
 
   final AuthGateway gateway;
   final VoidCallback onProgressChanged;
-  final bool isGuest;
   final ValueChanged<LearningModule>? onModuleSelected;
 
   /// Opens the Dictionary. When null, the tool card is hidden.
@@ -157,12 +155,11 @@ class _ModulesScreenState extends State<ModulesScreen> {
           builder: (_) => ModuleDetailScreen(
             gateway: widget.gateway,
             module: detail,
-            isGuest: widget.isGuest,
           ),
         ),
       );
       if (updated != null) {
-        if (!widget.isGuest) widget.onProgressChanged();
+        widget.onProgressChanged();
         await _refresh();
       }
     } on AuthFailure catch (error) {
@@ -216,15 +213,6 @@ class _ModulesScreenState extends State<ModulesScreen> {
                               ),
                             ],
                           ),
-                          if (widget.isGuest)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Text(
-                                'Offline guest progress stays on this device and is not linked to Firebase.',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: AppColors.inkSoft),
-                              ),
-                            ),
                           FutureBuilder<String?>(
                             future: _syncNoticeFuture,
                             builder: (context, notice) {
@@ -351,7 +339,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
                                 child: _ModuleCard(
                                   number: index + 1,
                                   module: snapshot.data![index],
-                                  showProgress: !widget.isGuest,
+                                  showProgress: true,
                                   onTap: () =>
                                       _openModule(snapshot.data![index]),
                                 ),
@@ -573,13 +561,11 @@ class ModuleDetailScreen extends StatefulWidget {
   const ModuleDetailScreen({
     required this.gateway,
     required this.module,
-    this.isGuest = false,
     super.key,
   });
 
   final AuthGateway gateway;
   final LearningModule module;
-  final bool isGuest;
 
   @override
   State<ModuleDetailScreen> createState() => _ModuleDetailScreenState();
@@ -615,7 +601,6 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
             gateway: widget.gateway,
             module: updated,
             lesson: activeLesson,
-            isGuest: widget.isGuest,
           ),
         ),
       );
@@ -647,14 +632,6 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
           _ModuleHeroCard(module: _module),
-          if (widget.isGuest) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Guest quizzes and progress are stored on this device and are not linked to Firebase.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColors.inkSoft),
-            ),
-          ],
           const SizedBox(height: 24),
           const SectionHeader(title: 'Lessons'),
           const SizedBox(height: 12),

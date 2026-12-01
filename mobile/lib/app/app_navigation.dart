@@ -33,8 +33,6 @@ class AppShell extends StatefulWidget {
     required this.authGateway,
     this.onProfileUpdated,
     this.onSignOut,
-    this.onSignIn,
-    this.isGuest = false,
     super.key,
   });
 
@@ -42,8 +40,6 @@ class AppShell extends StatefulWidget {
   final AuthGateway authGateway;
   final ValueChanged<LearnerProfile>? onProfileUpdated;
   final Future<void> Function()? onSignOut;
-  final VoidCallback? onSignIn;
-  final bool isGuest;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -57,11 +53,9 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _destination = widget.isGuest ? AppDestination.learn : AppDestination.home;
+    _destination = AppDestination.home;
     _profile = widget.profile;
-    // Guests start from an empty placeholder; load their saved progress.
-    if (widget.isGuest) _refreshProfileQuietly();
-    if (!widget.isGuest) _syncServerContentQuietly();
+    _syncServerContentQuietly();
   }
 
   /// Bumped after a server sync changed content, so the open tab reloads.
@@ -113,9 +107,8 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// The tab a learner starts on: Home, or Lessons for offline guests.
-  AppDestination get _rootDestination =>
-      widget.isGuest ? AppDestination.learn : AppDestination.home;
+  /// The tab a learner starts on.
+  AppDestination get _rootDestination => AppDestination.home;
 
   @override
   Widget build(BuildContext context) {
@@ -162,12 +155,6 @@ class _AppShellState extends State<AppShell> {
               icon: const Icon(Icons.auto_awesome_rounded),
             ),
           ),
-          if (widget.isGuest)
-            TextButton(
-              onPressed: widget.onSignIn,
-              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-              child: const Text('Sign in'),
-            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -227,7 +214,6 @@ class _AppShellState extends State<AppShell> {
         key: const ValueKey(AppDestination.learn),
         gateway: widget.authGateway,
         onProgressChanged: _reloadProfile,
-        isGuest: widget.isGuest,
         onOpenDictionary: _openDictionary,
         onOpenDownloads: _openDownloads,
       ),
@@ -270,22 +256,6 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _buildProfile() {
-    if (widget.isGuest) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: EmptyState(
-            icon: Icons.person_outline,
-            title: 'Guest learner',
-            message: 'Your offline lessons and progress stay on this device. Sign in to manage your learner profile.',
-            action: FilledButton(
-              onPressed: widget.onSignIn,
-              child: const Text('Sign in'),
-            ),
-          ),
-        ),
-      );
-    }
     return AvatarScreen(
       key: const ValueKey(AppDestination.profile),
       profile: _profile,
@@ -380,17 +350,10 @@ class _AppShellState extends State<AppShell> {
             gateway: widget.authGateway,
             module: startedModule,
             lesson: startedModule.lessons[lessonIndex],
-            isGuest: widget.isGuest,
           ),
         ),
       );
-      if (updatedModule != null && mounted) {
-        if (widget.isGuest) {
-          await _refreshProfileQuietly();
-        } else {
-          await _reloadProfile();
-        }
-      }
+      if (updatedModule != null && mounted) await _reloadProfile();
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -441,9 +404,7 @@ class _AppShellState extends State<AppShell> {
                 ? gateway as DictionaryGateway
                 : null,
           ),
-          isGuest: widget.isGuest,
           idTokenProvider: tokenProvider,
-          onSignIn: widget.onSignIn,
           onProgressChanged: _refreshProfileQuietly,
           vocabularyLookup: gateway is DictionaryGateway
               ? (question) async {

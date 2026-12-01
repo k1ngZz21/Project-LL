@@ -290,7 +290,7 @@ void main() {
       );
       addTearDown(gateway.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: gateway)),
+        MaterialApp(home: TutorScreen(gateway: gateway)),
       );
       return gateway;
     }

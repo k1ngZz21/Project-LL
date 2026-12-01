@@ -42,10 +42,16 @@ class FirebaseAuthGateway
     this.firebaseAuth,
     LearningDatabase? database,
     this.initializationError,
+    @visibleForTesting this.testOwnerUid,
   }) : _database = database ?? LearningDatabase.instance,
        super();
 
   final FirebaseAuth? firebaseAuth;
+
+  /// Tests only: the local learner that owns progress when no Firebase user
+  /// is signed in. The app never sets it, so without a signed-in account
+  /// nothing is read or saved (there is no guest mode).
+  final String? testOwnerUid;
   final LearningDatabase _database;
 
   /// Each learner's `last_login` as it was when this app session first read
@@ -173,8 +179,8 @@ class FirebaseAuthGateway
     final (:auth, error: authError) = await LearnLiteFirebase.initializeAuth();
     progress?.complete(StartupProgress.firebase);
     if (authError != null) {
-      // Optional for offline learning: the app still opens.
-      progress?.note('Sign-in is unavailable right now. You can still use the lessons without an account.');
+      // The app still opens, on the login screen with this error.
+      progress?.note('Sign-in is unavailable right now.');
     }
     timer
       ..lap('firebase init')
@@ -417,9 +423,8 @@ class FirebaseAuthGateway
   Future<LearnerProfile> fetchProfile() async {
     final user = firebaseAuth?.currentUser;
     if (user == null) {
-      // Offline guest: the same local profile that owns guest progress.
+      // No guest mode: a profile exists only for a signed-in account.
       final uid = await _ownerUid();
-      // Guests also get a last-active time, for the dashboard message.
       await _capturePreviousActive(uid);
       await _database.recordLearnerLogin(uid: uid, email: '');
       final row = await _database.learner(uid);
@@ -1146,12 +1151,11 @@ class FirebaseAuthGateway
       );
       return user.uid;
     }
-    await _database.ensureLearner(
-      uid: 'offline-guest',
-      email: '',
-      fullName: 'Offline learner',
-    );
-    return 'offline-guest';
+    // No guest mode: nothing is read or saved without a signed-in account.
+    final testUid = testOwnerUid;
+    if (testUid == null) throw const AuthFailure('Sign in to continue.');
+    await _database.ensureLearner(uid: testUid, email: '', fullName: '');
+    return testUid;
   }
 
   Future<int> _currentStreak(String uid) async {

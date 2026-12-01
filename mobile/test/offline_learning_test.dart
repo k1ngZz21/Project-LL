@@ -27,7 +27,6 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: TutorScreen(
-          isGuest: false,
           apiBaseUrl: '', // offline: no classroom computer configured
         ),
       ),

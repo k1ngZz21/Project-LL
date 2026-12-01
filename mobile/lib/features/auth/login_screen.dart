@@ -13,14 +13,12 @@ class LoginScreen extends StatefulWidget {
   const LoginScreen({
     this.authGateway,
     this.onCreateAccount,
-    this.onContinueOffline,
     this.initialErrorMessage,
     super.key,
   });
 
   final AuthGateway? authGateway;
   final VoidCallback? onCreateAccount;
-  final VoidCallback? onContinueOffline;
   final String? initialErrorMessage;
 
   @override
@@ -226,17 +224,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                               ),
                                     variant: LearnLiteButtonVariant.outlined,
                                   ),
-                                  if (widget.onContinueOffline != null) ...[
-                                    const SizedBox(height: 8),
-                                    TextButton.icon(
-                                      key: const ValueKey('continue-offline'),
-                                      onPressed: widget.onContinueOffline,
-                                      icon: const Icon(Icons.school_outlined),
-                                      label: const Text(
-                                        'Try the lessons without an account',
-                                      ),
-                                    ),
-                                  ],
                                   const SizedBox(height: 16),
                                   const Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
@@ -249,7 +236,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                       SizedBox(width: 7),
                                       Flexible(
                                         child: Text(
-                                          'Lessons work offline. Creating an account or logging in needs Internet.',
+                                          'Creating an account or logging in needs Internet. After you sign in, lessons work offline.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                             color: AppColors.gray,

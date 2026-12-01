@@ -27,7 +27,7 @@ void main() {
   tearDown(() => database.close());
 
   test('a fresh guest has no learning activity', () async {
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     final activity = await gateway.fetchLearnerActivity();
 
     expect(activity.hasLearningActivity, isFalse);
@@ -41,7 +41,7 @@ void main() {
   });
 
   test('lessons, quiz scores and streak are read from SQLite', () async {
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     final module = (await gateway.fetchModules()).first;
     await gateway.startModuleLesson(module.id, 0);
     // The bundled lesson's single question has answer 0 (see the guest quiz
@@ -59,7 +59,7 @@ void main() {
   });
 
   test('a newer vocabulary quiz is the latest quiz', () async {
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     await gateway.saveVocabularyQuizAttempt(
       category: 'Everyday',
       responses: const [
@@ -83,14 +83,14 @@ void main() {
 
   test('the previous visit is kept although every profile load '
       'refreshes last_login', () async {
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     await gateway.fetchProfile(); // creates the guest profile
     final db = await database.database;
     final longAgo = DateTime.utc(2026, 1, 1).toIso8601String();
     await db.update('learners', {'last_login': longAgo});
 
     // A new app session: the first read sees the stored time…
-    final session = FirebaseAuthGateway(database: database);
+    final session = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     await session.fetchProfile();
     final row = await database.learner('offline-guest');
     expect(row!['last_login'], isNot(longAgo), reason: 'last active updated');
@@ -102,14 +102,14 @@ void main() {
   });
 
   test('the shown message is remembered across app restarts', () async {
-    final first = FirebaseAuthGateway(database: database);
+    final first = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     await first.fetchLearnerActivity();
     await first.rememberDashboardMessage('returning.1');
 
     // Same session: kept as the session's message.
     expect((await first.fetchLearnerActivity()).sessionMessageId, 'returning.1');
 
-    final restarted = FirebaseAuthGateway(database: database);
+    final restarted = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     final activity = await restarted.fetchLearnerActivity();
     expect(activity.lastShownMessageId, 'returning.1');
     expect(activity.sessionMessageId, isNull);

@@ -104,7 +104,7 @@ void main() {
   group('Tutor screen connection states', () {
     Future<void> open(WidgetTester tester, OllamaTutorGateway gateway) async {
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: gateway)),
+        MaterialApp(home: TutorScreen(gateway: gateway)),
       );
       await tester.pump();
     }

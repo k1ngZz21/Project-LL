@@ -48,7 +48,7 @@ void main() {
     );
     addTearDown(database.close);
     await database.seedVocabularyIfChanged(LocalVocabularyRepository());
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
 
     var packs = await gateway.availableContentPacks();
     final offered = packs.singleWhere((pack) => pack.id == vocabularyPdfPackId);

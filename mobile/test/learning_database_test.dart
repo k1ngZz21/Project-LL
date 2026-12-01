@@ -427,7 +427,7 @@ void main() {
       key: bundledOfflineModuleKey,
       module: bundledOfflineModule,
     );
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     final module = (await gateway.fetchModules()).single;
 
     await gateway.startModuleLesson(module.id, 0);
@@ -449,7 +449,7 @@ void main() {
       key: bundledOfflineModuleKey,
       module: bundledOfflineModule,
     );
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
 
     final fresh = await gateway.fetchProfile();
     expect(fresh.xp, 0);
@@ -491,7 +491,7 @@ void main() {
       ];
 
       try {
-        final firstGateway = FirebaseAuthGateway(database: firstOpen);
+        final firstGateway = FirebaseAuthGateway(database: firstOpen, testOwnerUid: 'offline-guest');
         final attempt = await firstGateway.saveVocabularyQuizAttempt(
           category: 'Everyday',
           responses: responses,
@@ -504,7 +504,7 @@ void main() {
           databasePath: path,
         );
         try {
-          final history = await FirebaseAuthGateway(database: reopened)
+          final history = await FirebaseAuthGateway(database: reopened, testOwnerUid: 'offline-guest')
               .fetchVocabularyQuizAttempts();
           expect(history, hasLength(1));
           expect(history.single.category, 'Everyday');
@@ -547,7 +547,7 @@ void main() {
       });
     }
 
-    final rewards = await FirebaseAuthGateway(database: database)
+    final rewards = await FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest')
         .fetchRewards();
 
     expect(rewards.streak, 0);
@@ -624,7 +624,7 @@ void main() {
   group('Phase 1 regressions', () {
     test('dictionary search returns pending entries, labelled and ranked after verified ones', () async {
       await database.seedVocabulary(await LocalVocabularyRepository().load());
-      final gateway = FirebaseAuthGateway(database: database);
+      final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
 
       final pending = await gateway.searchDictionary('gempya');
       expect(pending, isNotEmpty);
@@ -726,7 +726,7 @@ void main() {
         await clocked.completeLesson('offline-guest', moduleId, 1);
         now = DateTime(2026, 11, 19, 9);
 
-        final rewards = await FirebaseAuthGateway(database: clocked)
+        final rewards = await FirebaseAuthGateway(database: clocked, testOwnerUid: 'offline-guest')
             .fetchRewards();
 
         expect(rewards.today, DateTime.utc(2026, 11, 19));

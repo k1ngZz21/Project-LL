@@ -562,11 +562,13 @@ void main() {
     expect(find.text('Forgot password?'), findsOneWidget);
     expect(
       find.text(
-        'Lessons work offline. Creating an account or logging in needs Internet.',
+        'Creating an account or logging in needs Internet. After you sign in, lessons work offline.',
       ),
       findsOneWidget,
     );
     expect(find.text('Create an account'), findsOneWidget);
+    // No guest mode: nothing opens without an account.
+    expect(find.text('Try the lessons without an account'), findsNothing);
     expect(find.byType(TextFormField), findsNWidgets(2));
     expect(
       tester

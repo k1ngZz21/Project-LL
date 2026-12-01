@@ -26,14 +26,12 @@ class ModuleLessonScreen extends StatefulWidget {
     required this.gateway,
     required this.module,
     required this.lesson,
-    this.isGuest = false,
     super.key,
   });
 
   final AuthGateway gateway;
   final LearningModule module;
   final ModuleLesson lesson;
-  final bool isGuest;
 
   @override
   State<ModuleLessonScreen> createState() => _ModuleLessonScreenState();

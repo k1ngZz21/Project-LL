@@ -28,7 +28,6 @@ class LearningRoomScreen extends StatelessWidget {
     required this.gateway,
     required this.level,
     this.tutorUnavailable,
-    this.onSignIn,
     this.initialLesson,
     super.key,
   });
@@ -40,7 +39,6 @@ class LearningRoomScreen extends StatelessWidget {
 
   /// Why the AI Tutor cannot be used, or null.
   final String? tutorUnavailable;
-  final VoidCallback? onSignIn;
 
   /// Opened straight away (from a recommendation).
   final TutorLessonRef? initialLesson;

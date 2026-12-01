@@ -53,7 +53,7 @@ void main() {
       final repository = LocalVocabularyRepository();
       await database.seedVocabularyIfChanged(repository);
       await database.seedWorkbookModulesIfChanged(repository);
-      gateway = FirebaseAuthGateway(database: database);
+      gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
       service = TutorLearningService(auth: gateway, dictionary: gateway);
     });
     addTearDown(() => tester.runAsync(database.close));
@@ -73,7 +73,7 @@ void main() {
     addTearDown(tutor.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+        home: TutorHomeScreen(service: service, gateway: tutor),
       ),
     );
     await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
@@ -118,7 +118,7 @@ void main() {
     addTearDown(tutor.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+        home: TutorHomeScreen(service: service, gateway: tutor),
       ),
     );
     await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
@@ -310,7 +310,7 @@ void main() {
     addTearDown(tutor.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+        home: TutorHomeScreen(service: service, gateway: tutor),
       ),
     );
     await settle(tester, until: find.byKey(const ValueKey('tutor-resume')));
@@ -419,7 +419,6 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: TutorScreen(
-            isGuest: false,
             gateway: tutor,
             level: LearnerLevel.beginner,
             vocabularyLookup: (question) async {
@@ -462,7 +461,7 @@ void main() {
       );
       addTearDown(tutor.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: tutor)),
+        MaterialApp(home: TutorScreen(gateway: tutor)),
       );
 
       await ask(tester, 'Unsa ang flashcard?');
@@ -497,7 +496,7 @@ void main() {
       addTearDown(tutor.close);
       addTearDown(events.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: tutor)),
+        MaterialApp(home: TutorScreen(gateway: tutor)),
       );
 
       await ask(tester, 'Tell me a long story about greetings');

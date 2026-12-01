@@ -49,7 +49,7 @@ void main() {
     );
     addTearDown(gateway.close);
     await tester.pumpWidget(
-      MaterialApp(home: TutorScreen(isGuest: false, gateway: gateway)),
+      MaterialApp(home: TutorScreen(gateway: gateway)),
     );
 
     await ask(tester, 'What is a greeting?');
@@ -110,7 +110,6 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: TutorScreen(
-          isGuest: false,
           gateway: gateway,
           vocabularyLookup: (question) async {
             lookups.add(question);

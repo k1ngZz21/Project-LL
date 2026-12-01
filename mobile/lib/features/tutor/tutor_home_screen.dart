@@ -23,9 +23,7 @@ import 'tutor_screen.dart';
 class TutorHomeScreen extends StatefulWidget {
   const TutorHomeScreen({
     required this.service,
-    required this.isGuest,
     this.idTokenProvider,
-    this.onSignIn,
     this.apiBaseUrl,
     this.vocabularyLookup,
     this.gateway,
@@ -34,9 +32,7 @@ class TutorHomeScreen extends StatefulWidget {
   });
 
   final TutorLearningService service;
-  final bool isGuest;
   final Future<String?> Function()? idTokenProvider;
-  final VoidCallback? onSignIn;
   final String? apiBaseUrl;
   final Future<List<LocalVocabularyEntry>> Function(String question)?
   vocabularyLookup;
@@ -67,12 +63,12 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
     _snapshot = widget.service.load();
     // The AI is got ready only when the learner opens the Tutor, never at
     // app start.
-    if (!widget.isGuest && _gateway.configurationMessage == null) {
+    if (_gateway.configurationMessage == null) {
       _availability = TutorAvailabilityController.of(_gateway)..attach();
     }
   }
 
-  /// Null for guests and an unconfigured Tutor (the notice says why).
+  /// Null for an unconfigured Tutor (the notice says why).
   TutorAvailabilityController? _availability;
 
   @override
@@ -114,13 +110,7 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   }
 
   /// Why the AI parts cannot be used, or null when they can be tried.
-  String? get _tutorUnavailable {
-    if (widget.isGuest) {
-      return 'Sign in with a verified LearnLite account for the AI Tutor\'s '
-          'explanations. Lessons, practice and checks work without it.';
-    }
-    return _gateway.configurationMessage;
-  }
+  String? get _tutorUnavailable => _gateway.configurationMessage;
 
   Future<void> _open(Widget screen) async {
     await Navigator.of(
@@ -138,7 +128,6 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
         gateway: _gateway,
         level: level,
         tutorUnavailable: _tutorUnavailable,
-        onSignIn: widget.onSignIn,
         initialLesson: lesson,
       ),
     );
@@ -166,8 +155,6 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
   void _openAsk(LearnerLevel level) {
     _open(
       TutorScreen(
-        isGuest: widget.isGuest,
-        onSignIn: widget.onSignIn,
         gateway: _gateway,
         vocabularyLookup: widget.vocabularyLookup,
         level: level,
@@ -251,12 +238,6 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
                   'AI explanations come from the classroom computer. '
                       'Lessons, practice and your progress work offline.',
               warning: _tutorUnavailable != null,
-              action: widget.isGuest && widget.onSignIn != null
-                  ? TextButton(
-                      onPressed: widget.onSignIn,
-                      child: const Text('Sign in'),
-                    )
-                  : null,
             ),
             if (_availability case final availability?) ...[
               const SizedBox(height: 8),
@@ -375,11 +356,10 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
 }
 
 class _Notice extends StatelessWidget {
-  const _Notice({required this.message, required this.warning, this.action});
+  const _Notice({required this.message, required this.warning});
 
   final String message;
   final bool warning;
-  final Widget? action;
 
   @override
   Widget build(BuildContext context) => LearnLiteCard(
@@ -395,7 +375,6 @@ class _Notice extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Expanded(child: Text(message)),
-        ?action,
       ],
     ),
   );

@@ -48,7 +48,6 @@ class _AuthGateState extends State<AuthGate>
   /// 0 = corners closed around the panel, 1 = corners open.
   late final AnimationController _edges = AnimationController(vsync: this);
   bool _switchingPanel = false;
-  bool _showOfflineLearning = false;
   String? _profileUid;
   String? _verifiedUid;
   Future<LearnerProfile>? _profileFuture;
@@ -147,20 +146,13 @@ class _AuthGateState extends State<AuthGate>
           );
         }
         if (snapshot.data == null) {
-          // Signed out: no profile or role to load. Login or guest opens.
+          // Signed out: no profile or role to load. Login opens; the app
+          // has no guest mode, so nothing opens without an account.
           _startup?.finishRemaining();
           _profileUid = null;
           _verifiedUid = null;
           _profileFuture = null;
           _savedProfile = null;
-          if (_showOfflineLearning) {
-            return AppShell(
-              profile: const LearnerProfile(username: '', fullName: ''),
-              authGateway: widget.gateway,
-              isGuest: true,
-              onSignIn: () => setState(() => _showOfflineLearning = false),
-            );
-          }
         }
         if (snapshot.data != null) {
           final session = snapshot.data!;
@@ -255,8 +247,6 @@ class _AuthGateState extends State<AuthGate>
           LoginScreen(
             authGateway: widget.gateway,
             onCreateAccount: () => _switchPanel(true),
-            onContinueOffline: () =>
-                setState(() => _showOfflineLearning = true),
           ),
         );
       },
@@ -298,10 +288,7 @@ class _AuthGateState extends State<AuthGate>
       await widget.gateway.signOut();
       if (mounted) {
         _edges.value = 0;
-        setState(() {
-          _showRegistration = false;
-          _showOfflineLearning = false;
-        });
+        setState(() => _showRegistration = false);
       }
     } on AuthFailure catch (error) {
       if (mounted) {
