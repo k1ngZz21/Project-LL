@@ -9,6 +9,7 @@ import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
 import 'learning_room_screen.dart';
 import 'practice_mode_screen.dart';
+import 'tutor_availability.dart';
 import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart';
@@ -64,10 +65,19 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
           apiBaseUrl: widget.apiBaseUrl,
         );
     _snapshot = widget.service.load();
+    // The AI is got ready only when the learner opens the Tutor, never at
+    // app start.
+    if (!widget.isGuest && _gateway.configurationMessage == null) {
+      _availability = TutorAvailabilityController.of(_gateway)..attach();
+    }
   }
+
+  /// Null for guests and an unconfigured Tutor (the notice says why).
+  TutorAvailabilityController? _availability;
 
   @override
   void dispose() {
+    _availability?.detach();
     if (widget.gateway == null) _gateway.close();
     super.dispose();
   }
@@ -248,6 +258,10 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
                     )
                   : null,
             ),
+            if (_availability case final availability?) ...[
+              const SizedBox(height: 8),
+              TutorAvailabilityBanner(controller: availability),
+            ],
             if (resume != null) ...[
               const SizedBox(height: 16),
               LearnLiteCard(

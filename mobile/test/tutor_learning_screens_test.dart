@@ -82,6 +82,9 @@ void main() {
     expect(find.byKey(const ValueKey('tutor-ask')), findsOneWidget);
     expect(find.byKey(const ValueKey('tutor-practice')), findsOneWidget);
     expect(find.byKey(const ValueKey('tutor-progress')), findsOneWidget);
+    // The Tutor opens directly: no learner-facing classroom entry.
+    expect(find.byKey(const ValueKey('tutor-enter-classroom')), findsNothing);
+    expect(find.textContaining('Enter the Classroom'), findsNothing);
     expect(find.textContaining('Start "'), findsOneWidget);
     // It says honestly that the AI is not available, and what still works.
     expect(find.textContaining('not configured'), findsOneWidget);
@@ -98,6 +101,37 @@ void main() {
     await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
+  });
+
+  testWidgets('lessons and practice stay usable while the AI is unreachable', (
+    tester,
+  ) async {
+    await setUpData(tester);
+    final tutor = OllamaTutorGateway(
+      apiBaseUrl: 'http://127.0.0.1:8000',
+      idTokenProvider: () async => 'token',
+      client: MockClient(
+        (request) async =>
+            throw http.ClientException('Connection refused', request.url),
+      ),
+    );
+    addTearDown(tutor.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+      ),
+    );
+    await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
+
+    expect(find.text('AI service unavailable.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-service-retry')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-practice')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('tutor-practice')));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Practice'), findsWidgets);
   });
 
   testWidgets('Practice Mode checks answers offline and saves the round', (
@@ -447,11 +481,17 @@ void main() {
         apiBaseUrl: 'http://127.0.0.1:8000',
         idTokenProvider: () async => 'token',
         client: MockClient.streaming(
-          (request, body) async => http.StreamedResponse(
-            events.stream,
-            200,
-            headers: {'content-type': 'application/x-ndjson'},
-          ),
+          (request, body) async => request.url.path == '/ai/prepare'
+              // The screen's readiness check; the reply stream stays unread.
+              ? http.StreamedResponse(
+                  Stream.value(utf8.encode(jsonEncode({'state': 'ready'}))),
+                  200,
+                )
+              : http.StreamedResponse(
+                  events.stream,
+                  200,
+                  headers: {'content-type': 'application/x-ndjson'},
+                ),
         ),
       );
       addTearDown(tutor.close);

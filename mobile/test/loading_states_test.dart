@@ -280,7 +280,13 @@ void main() {
       final gateway = OllamaTutorGateway(
         apiBaseUrl: 'http://127.0.0.1:8000',
         idTokenProvider: () async => 'token',
-        client: MockClient(handler),
+        // The screen's readiness check is answered "ready", so only the
+        // chat requests reach [handler].
+        client: MockClient(
+          (request) async => request.url.path == '/ai/prepare'
+              ? http.Response(jsonEncode({'state': 'ready'}), 200)
+              : handler(request),
+        ),
       );
       addTearDown(gateway.close);
       await tester.pumpWidget(

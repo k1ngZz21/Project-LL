@@ -77,6 +77,8 @@ class BridgeModeTest(unittest.TestCase):
             {
                 "/health",
                 "/auth/role",
+                "/ai/status",
+                "/ai/prepare",
                 "/ai/chat",
                 "/ai/chat/stream",
                 "/content/sync",
