@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../features/content/local_vocabulary.dart';
+import 'pdf_fonts.dart';
 
 /// The offline word-list PDF (learnlite.mdc Module A, "Dictionary PDF").
 ///
@@ -48,6 +49,7 @@ Future<Uint8List> buildVocabularyPdf(
       .length;
 
   final document = pw.Document(
+    theme: await learnLitePdfTheme(),
     title: 'LearnLite Subanen word list',
     author: 'LearnLite',
     subject: 'Workbook vocabulary, pending review',

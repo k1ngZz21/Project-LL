@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/pdf_fonts.dart';
 import '../../core/vocabulary_pdf.dart';
 
 import 'package:sqflite/sqflite.dart';
@@ -778,7 +779,7 @@ class FirebaseAuthGateway
     if (certificate.isEmpty) {
       throw const AuthFailure('This certificate is not available locally.');
     }
-    final document = pw.Document();
+    final document = pw.Document(theme: await learnLitePdfTheme());
     document.addPage(
       pw.Page(
         build: (_) => pw.Center(
