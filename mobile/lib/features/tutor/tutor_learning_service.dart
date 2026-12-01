@@ -140,10 +140,12 @@ class TutorLearningService {
 
     final dictionary = this.dictionary;
     var vocabulary = const <LocalVocabularyEntry>[];
+    var stillNeeded = const <LocalVocabularyEntry>[];
     var vocabularyAttempts = const <VocabularyQuizAttempt>[];
     if (dictionary != null) {
       final catalog = await dictionary.localVocabulary();
       vocabulary = [...catalog.vocabulary, ...catalog.starterList];
+      stillNeeded = catalog.stillNeeded;
       vocabularyAttempts = await dictionary.fetchVocabularyQuizAttempts();
     }
 
@@ -156,11 +158,14 @@ class TutorLearningService {
     for (final module in modules) {
       final all = <LocalVocabularyEntry>[];
       for (final lesson in module.lessons) {
+        // The Tutor drills Subanen forms, so rows still waiting for one
+        // ("Words still needed" lessons) give it no words.
         final entries = workbookLessonEntries(
           vocabulary,
           moduleTitle: module.title,
           lessonTitle: lesson.title,
-        );
+          stillNeeded: stillNeeded,
+        ).where((entry) => !entry.needsSubanenForm).toList();
         all.addAll(entries);
         final ref = TutorLessonRef(
           moduleId: module.id,

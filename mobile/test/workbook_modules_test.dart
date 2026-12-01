@@ -11,11 +11,13 @@ void main() {
   sqfliteFfiInit();
 
   late List<LocalVocabularyEntry> workbook;
+  late List<LocalVocabularyEntry> stillNeeded;
 
   setUpAll(() async {
     final catalog = await LocalVocabularyRepository().load();
     // The main workbook and the starter list, as the app seeds them.
     workbook = [...catalog.vocabulary, ...catalog.starterList];
+    stillNeeded = catalog.stillNeeded;
   });
 
   group('workbook module generation', () {
@@ -193,6 +195,91 @@ void main() {
     });
   });
 
+  group('still-needed lessons', () {
+    test('every still-needed row is listed in its module, with no quiz', () {
+      final seeds = buildWorkbookModules(workbook, stillNeeded: stillNeeded);
+      expect(seeds, hasLength(6), reason: 'no new modules');
+      var listed = 0;
+      var stillNeededLessons = 0;
+      for (final seed in seeds) {
+        final moduleTitle = seed.module['title'] as String;
+        for (final lesson in (seed.module['lessons'] as List).cast<Map>()) {
+          final title = lesson['title'] as String;
+          if (!title.startsWith(stillNeededTopic)) continue;
+          stillNeededLessons++;
+          final rows = workbookLessonEntries(
+            workbook,
+            moduleTitle: moduleTitle,
+            lessonTitle: title,
+            stillNeeded: stillNeeded,
+          );
+          expect(rows, isNotEmpty, reason: title);
+          expect(rows.length, lessThanOrEqualTo(workbookLessonWordLimit));
+          expect(rows.every((row) => row.needsSubanenForm), isTrue);
+          for (final row in rows) {
+            expect(workbookModuleName(row.module), moduleTitle);
+          }
+          expect(lesson['quiz'], isEmpty, reason: title);
+          expect(lesson['content'], contains('no Subanen form'));
+          listed += rows.length;
+        }
+      }
+      expect(stillNeededLessons, 10);
+      expect(listed, stillNeeded.length, reason: 'no still-needed row is lost');
+      final total = seeds.fold<int>(
+        0,
+        (sum, seed) => sum + (seed.module['lessons'] as List).length,
+      );
+      expect(total, 52, reason: '42 lessons + 10 still-needed lessons');
+    });
+
+    test('still-needed lessons come after the module\'s topic lessons', () {
+      final greetings = buildWorkbookModules(workbook, stillNeeded: stillNeeded)
+          .first
+          .module;
+      final titles = [
+        for (final lesson in greetings['lessons'] as List)
+          lesson['title'] as String,
+      ];
+      expect(titles.sublist(titles.length - 2), [
+        '$stillNeededTopic (part 1 of 2)',
+        '$stillNeededTopic (part 2 of 2)',
+      ]);
+      expect(greetings['description'], contains('14 more words are still'));
+    });
+
+    test('a still-needed row given a Subanen form is taught with a quiz', () {
+      LocalVocabularyEntry row(int n, String subanen) => LocalVocabularyEntry(
+        english: 'word $n',
+        bisaya: 'pulong $n',
+        subanen: subanen,
+        module: '1 · Basic Greetings',
+        topic: '',
+        variety: '',
+        alternateForms: '',
+        source: '',
+        reviewStatus: 'Needs Subanen form',
+        notes: '',
+        sourceFile: workbookSourceFile,
+        sourceRow: 100 + n,
+      );
+      final seeds = buildWorkbookModules(
+        workbook,
+        stillNeeded: [row(1, 'filled-one'), row(2, ''), row(3, 'filled-two')],
+      );
+      final lessons = (seeds.first.module['lessons'] as List).cast<Map>();
+      final more = lessons.singleWhere(
+        (l) => l['title'] == stillNeededFilledTopic,
+      );
+      expect(more['quiz'], isNotEmpty);
+      final waiting = lessons.singleWhere(
+        (l) => l['title'] == stillNeededTopic,
+      );
+      expect(waiting['quiz'], isEmpty);
+      expect(lessons.last, waiting);
+    });
+  });
+
   group('workbook module seeding', () {
     late LearningDatabase database;
 
@@ -213,7 +300,8 @@ void main() {
       expect(modules.length, 6);
       expect(
         modules.fold<int>(0, (sum, m) => sum + (m['lesson_count'] as int)),
-        42,
+        52,
+        reason: '42 lessons + 10 still-needed lessons',
       );
 
       expect(await database.seedWorkbookModulesIfChanged(repository), isFalse);

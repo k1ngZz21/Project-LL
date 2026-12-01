@@ -8,7 +8,11 @@ import '../features/content/local_vocabulary.dart';
 /// learning module and each of its topics becomes one or more lessons of at
 /// most [workbookLessonWordLimit] words, so no lesson is a wall of words. The
 /// starter list becomes one more module, "Starter Vocabulary", with a lesson
-/// per starter topic. Every quiz question is made from that lesson's own rows:
+/// per starter topic. Rows of the workbook's "Still needed" sheet join their
+/// numbered module at the end: rows a speaker has given a Subanen form are
+/// taught in "More words" lessons, and rows still waiting for one are listed
+/// in "Words still needed" lessons (English and Cebuano/Bisaya only, no
+/// quiz), so learners see what the module still lacks. Every quiz question is made from that lesson's own rows:
 /// the prompt is the row's English meaning, the right answer is the row's
 /// Subanen form, and the other choices are Subanen forms from other rows of
 /// the same module. The only added text is fixed, factual wording built from
@@ -22,7 +26,9 @@ import '../features/content/local_vocabulary.dart';
 /// devices regenerate the modules even if the workbook is unchanged.
 /// 3: topics split into lessons of at most 8 words; starter-list module;
 /// lesson introductions.
-const workbookModulesGeneratorVersion = 3;
+/// 4: "Still needed" rows join their module as "More words" and "Words still
+/// needed" lessons.
+const workbookModulesGeneratorVersion = 4;
 
 /// Words per lesson, at most. Larger topics are split into parts.
 const workbookLessonWordLimit = 8;
@@ -42,6 +48,12 @@ const starterSourceFile = 'Subanen_Vocabulary_Starter_List.xlsx';
 /// Title and key of the module built from the starter list.
 const starterModuleTitle = 'Starter Vocabulary';
 const starterModuleKey = 'workbook-module-starter';
+
+/// Lesson topic for "Still needed" rows that now have a Subanen form.
+const stillNeededFilledTopic = 'More words';
+
+/// Lesson topic for "Still needed" rows still waiting for a Subanen form.
+const stillNeededTopic = 'Words still needed';
 
 /// A generated module and the stable key that identifies it on a device.
 class WorkbookModuleSeed {
@@ -75,13 +87,15 @@ String workbookLessonTitle(String topic, int part, int parts) =>
 
 /// The rows taught by the lesson [lessonTitle] of the module [moduleTitle],
 /// found by planning the modules from [entries] exactly as
-/// [buildWorkbookModules] does. Empty when no such lesson exists.
+/// [buildWorkbookModules] does; pass the same [stillNeeded] rows too. Empty
+/// when no such lesson exists.
 List<LocalVocabularyEntry> workbookLessonEntries(
   List<LocalVocabularyEntry> entries, {
   required String moduleTitle,
   required String lessonTitle,
+  List<LocalVocabularyEntry> stillNeeded = const [],
 }) {
-  for (final module in _planModules(entries)) {
+  for (final module in _planModules(entries, stillNeeded)) {
     if (module.title != moduleTitle.trim()) continue;
     for (final lesson in module.lessons) {
       if (lesson.title == lessonTitle.trim()) return lesson.rows;
@@ -94,11 +108,14 @@ List<LocalVocabularyEntry> workbookLessonEntries(
 /// then the starter-list module. [entries] may contain rows from any file;
 /// rows from the main workbook without a numbered module or a topic, and
 /// rows without both an English and a Subanen form, are left to the
-/// dictionary and practice screens.
+/// dictionary and practice screens. [stillNeeded] are the rows of the
+/// workbook's "Still needed" sheet; each joins its numbered module (rows
+/// without a numbered module or an English meaning are left out).
 List<WorkbookModuleSeed> buildWorkbookModules(
-  List<LocalVocabularyEntry> entries,
-) => [
-  for (final module in _planModules(entries))
+  List<LocalVocabularyEntry> entries, {
+  List<LocalVocabularyEntry> stillNeeded = const [],
+}) => [
+  for (final module in _planModules(entries, stillNeeded))
     WorkbookModuleSeed(key: module.key, module: _buildModule(module)),
 ];
 
@@ -111,6 +128,9 @@ class _LessonPlan {
   final List<LocalVocabularyEntry> rows;
 
   String get title => workbookLessonTitle(topic, part, parts);
+
+  /// A lesson listing "Still needed" rows that have no Subanen form yet.
+  bool get isStillNeeded => topic == stillNeededTopic;
 }
 
 class _ModulePlan {
@@ -120,18 +140,34 @@ class _ModulePlan {
   final String title;
   final bool isStarter;
   final Map<String, List<LocalVocabularyEntry>> topics = {};
+  final List<LocalVocabularyEntry> stillNeededFilled = [];
+  final List<LocalVocabularyEntry> stillNeeded = [];
   final List<_LessonPlan> lessons = [];
 
   List<LocalVocabularyEntry> get all => [
     for (final rows in topics.values) ...rows,
+    ...stillNeededFilled,
+    ...stillNeeded,
   ];
 }
 
 bool _teachable(LocalVocabularyEntry entry) =>
     entry.english.trim().isNotEmpty && entry.subanen.trim().isNotEmpty;
 
-List<_ModulePlan> _planModules(List<LocalVocabularyEntry> entries) {
+List<_ModulePlan> _planModules(
+  List<LocalVocabularyEntry> entries,
+  List<LocalVocabularyEntry> stillNeeded,
+) {
   final numbered = <int, _ModulePlan>{};
+  _ModulePlan numberedModule(int number, String rawModule) =>
+      numbered.putIfAbsent(
+        number,
+        () => _ModulePlan(
+          'workbook-module-$number',
+          workbookModuleName(rawModule),
+          isStarter: false,
+        ),
+      );
   final starter = _ModulePlan(
     starterModuleKey,
     starterModuleTitle,
@@ -143,16 +179,7 @@ List<_ModulePlan> _planModules(List<LocalVocabularyEntry> entries) {
       final number = workbookModuleNumber(entry.module);
       final topic = entry.topic.trim();
       if (number == null || topic.isEmpty) continue;
-      numbered
-          .putIfAbsent(
-            number,
-            () => _ModulePlan(
-              'workbook-module-$number',
-              workbookModuleName(entry.module),
-              isStarter: false,
-            ),
-          )
-          .topics
+      numberedModule(number, entry.module).topics
           .putIfAbsent(topic, () => [])
           .add(entry);
     } else if (entry.sourceFile == starterSourceFile) {
@@ -164,20 +191,34 @@ List<_ModulePlan> _planModules(List<LocalVocabularyEntry> entries) {
       starter.topics.putIfAbsent(topic, () => []).add(entry);
     }
   }
+  for (final entry in stillNeeded) {
+    if (entry.english.trim().isEmpty) continue;
+    final number = workbookModuleNumber(entry.module);
+    if (number == null) continue;
+    final module = numberedModule(number, entry.module);
+    (_teachable(entry) ? module.stillNeededFilled : module.stillNeeded).add(
+      entry,
+    );
+  }
 
   final modules = [
     for (final number in numbered.keys.toList()..sort()) numbered[number]!,
     if (starter.topics.isNotEmpty) starter,
   ];
   for (final module in modules) {
-    for (final topic in module.topics.entries) {
-      final parts = _split(topic.value);
+    void addLessons(String topic, List<LocalVocabularyEntry> rows) {
+      if (rows.isEmpty) return;
+      final parts = _split(rows);
       for (var i = 0; i < parts.length; i++) {
-        module.lessons.add(
-          _LessonPlan(topic.key, i + 1, parts.length, parts[i]),
-        );
+        module.lessons.add(_LessonPlan(topic, i + 1, parts.length, parts[i]));
       }
     }
+
+    for (final topic in module.topics.entries) {
+      addLessons(topic.key, topic.value);
+    }
+    addLessons(stillNeededFilledTopic, module.stillNeededFilled);
+    addLessons(stillNeededTopic, module.stillNeeded);
   }
   return modules;
 }
@@ -202,8 +243,14 @@ String _sourceName(bool isStarter) =>
     isStarter ? 'LearnLite starter list' : 'LearnLite workbook';
 
 Map<String, dynamic> _buildModule(_ModulePlan module) {
-  final entryCount = module.all.length;
-  final topicCount = module.topics.length;
+  final entryCount = module.all.length - module.stillNeeded.length;
+  final topicCount =
+      module.topics.length + (module.stillNeededFilled.isEmpty ? 0 : 1);
+  final waiting = module.stillNeeded.length;
+  final waitingNote = waiting == 0
+      ? ''
+      : ' $waiting more ${waiting == 1 ? 'word is' : 'words are'} still '
+            'waiting for a Subanen form.';
   final lessons = <Map<String, dynamic>>[
     for (var i = 0; i < module.lessons.length; i++)
       _buildLesson(i, module.lessons[i], module),
@@ -218,7 +265,7 @@ Map<String, dynamic> _buildModule(_ModulePlan module) {
               'review by a fluent Subanen speaker.'
         : '$entryCount workbook $entries across $topicCount $topics, in '
               '${lessons.length} short lessons. Pending review by a fluent '
-              'Subanen speaker.',
+              'Subanen speaker.$waitingNote',
     'is_published': true,
     'lessons': lessons,
   };
@@ -241,6 +288,26 @@ Map<String, dynamic> _buildLesson(
       ? 'Part ${lesson.part} of ${lesson.parts} of "${lesson.topic}", '
             'in the ${module.title} module.'
       : '"${lesson.topic}", in the ${module.title} module.';
+  if (lesson.isStillNeeded) {
+    final them = count == 1 ? 'it' : 'them';
+    return {
+      'index': index,
+      'title': lesson.title,
+      'content':
+          'Topic: $where\n\n'
+          'These $count ${count == 1 ? 'word or phrase belongs' : 'words and phrases belong'} '
+          'to this module, but the workbook has no Subanen form for $them '
+          'yet: ${meanings.join(', ')}.\n\n'
+          'How to study: read the English and Cebuano/Bisaya meanings on '
+          'each word card. If you know a fluent Subanen speaker, ask how '
+          'they say $them.\n\n'
+          'Source: the "Still needed" sheet of the LearnLite workbook. This '
+          'lesson has no quiz until a fluent Subanen speaker gives the '
+          'Subanen forms.',
+      'keywords': meanings,
+      'quiz': const <Map<String, dynamic>>[],
+    };
+  }
   return {
     'index': index,
     'title': lesson.title,
