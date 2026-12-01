@@ -81,6 +81,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _deleteAccount() async {
+    final deleted = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DeleteAccountDialog(gateway: widget.gateway),
+    );
+    if (deleted != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final signOut = widget.onSignOut;
+    // The account is gone; leave Settings for the login screen.
+    if (signOut != null) {
+      try {
+        await signOut();
+      } on AuthFailure catch (_) {}
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('Your account has been deleted.')),
+      );
+  }
+
   Future<void> _signOut() async {
     final signOut = widget.onSignOut;
     if (signOut == null || _isSigningOut) return;
@@ -179,6 +200,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? null
                           : _sendPasswordReset,
                     ),
+                    if (widget.accountEmail != null) ...[
+                      const Divider(indent: 70),
+                      _SettingsRow(
+                        key: const ValueKey('settings-delete-account'),
+                        icon: Icons.person_remove_outlined,
+                        label: 'Delete account',
+                        onTap: _deleteAccount,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -430,6 +460,122 @@ class _StorageSummary {
 
   final int downloadedPacks;
   final int bytes;
+}
+
+/// Asks twice before deleting: a checkbox that the learner understands it
+/// cannot be undone, then the current password.
+class _DeleteAccountDialog extends StatefulWidget {
+  const _DeleteAccountDialog({required this.gateway});
+
+  final AuthGateway gateway;
+
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _password = TextEditingController();
+  bool _understood = false;
+  bool _isDeleting = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _delete() async {
+    if (!_understood || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _isDeleting = true;
+      _errorMessage = null;
+    });
+    try {
+      await widget.gateway.deleteAccount(currentPassword: _password.text);
+      if (mounted) Navigator.of(context).pop(true);
+    } on AuthFailure catch (error) {
+      if (mounted) setState(() => _errorMessage = error.message);
+    } finally {
+      if (mounted) setState(() => _isDeleting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Delete account?'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This permanently deletes your LearnLite account and removes '
+              'its progress, quiz results, avatar and history from this phone. '
+              'It cannot be undone. Lessons, the dictionary and guest '
+              'progress stay. You need internet for this.',
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              key: const ValueKey('delete-account-understood'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _understood,
+              onChanged: _isDeleting
+                  ? null
+                  : (value) => setState(() => _understood = value ?? false),
+              title: const Text('I understand this cannot be undone.'),
+            ),
+            const SizedBox(height: 4),
+            TextFormField(
+              key: const ValueKey('delete-account-password'),
+              controller: _password,
+              obscureText: true,
+              enabled: !_isDeleting,
+              decoration: const InputDecoration(
+                labelText: 'Current password',
+                prefixIcon: Icon(Icons.lock_outline_rounded),
+              ),
+              validator: (value) => value == null || value.isEmpty
+                  ? 'Enter your current password.'
+                  : null,
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                key: const ValueKey('delete-account-error'),
+                style: const TextStyle(color: AppColors.primary),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _isDeleting ? null : () => Navigator.of(context).pop(false),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        key: const ValueKey('delete-account-confirm'),
+        style: FilledButton.styleFrom(backgroundColor: AppColors.redDark),
+        onPressed: _isDeleting || !_understood ? null : _delete,
+        child: _isDeleting
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  semanticsLabel: 'Deleting account',
+                ),
+              )
+            : const Text('Delete account'),
+      ),
+    ],
+  );
 }
 
 class _ChangePasswordDialog extends StatefulWidget {
