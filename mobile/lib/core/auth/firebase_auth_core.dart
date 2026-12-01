@@ -80,8 +80,7 @@ abstract final class LearnLiteFirebase {
 /// Learner- and admin-facing messages for Firebase Auth error codes.
 abstract final class FirebaseAuthErrors {
   static String signInMessage(String code) => switch (code) {
-    'network-request-failed' =>
-      'Could not reach Firebase. Check your Internet connection. Previously signed-in learners can continue with saved offline content.',
+    'network-request-failed' => 'Check your internet connection.',
     'email-already-in-use' =>
       'An account already uses this email address. Try signing in instead.',
     'invalid-email' => 'Enter a valid email address.',
@@ -109,8 +108,7 @@ abstract final class FirebaseAuthErrors {
   }
 
   static String verificationMessage(String code) => switch (code) {
-    'network-request-failed' =>
-      'Could not reach Firebase. Check your Internet connection and try again.',
+    'network-request-failed' => 'Check your internet connection.',
     'expired-action-code' =>
       'This verification link has expired. Request a new verification email.',
     'invalid-action-code' =>

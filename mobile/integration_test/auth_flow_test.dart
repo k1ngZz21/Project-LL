@@ -291,7 +291,7 @@ void main() {
         isA<AuthFailure>()
             .having((failure) => failure.isOffline, 'isOffline', isTrue)
             .having((failure) => failure.message, 'message',
-                contains('Could not reach Firebase')),
+                contains('Check your internet connection')),
       ),
     );
     await offlineApp.delete();

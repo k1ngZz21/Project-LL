@@ -925,7 +925,7 @@ void main() {
       email: 'learner@example.com',
       emailVerified: false,
       verificationFailure: const AuthFailure(
-        'Could not reach Firebase. Check your Internet connection and try again.',
+        'Check your internet connection.',
         isOffline: true,
       ),
     );
@@ -942,7 +942,7 @@ void main() {
     expect(gateway.resendAttempts, 1);
     expect(
       find.text(
-        'Could not reach Firebase. Check your Internet connection and try again.',
+        'Check your internet connection.',
       ),
       findsOneWidget,
     );
