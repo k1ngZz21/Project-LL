@@ -45,6 +45,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
     'LearnLite vocabulary',
     'Starter list',
     'Still needed',
+    LocalVocabularyCatalog.dictionarySource,
   ];
 
   late Future<LocalVocabularyCatalog> _catalogFuture;

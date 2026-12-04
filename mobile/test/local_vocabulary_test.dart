@@ -54,4 +54,33 @@ void main() {
     );
     expect(result.single.sourceFile, 'Subanen_Vocabulary_Starter_List.xlsx');
   });
+
+  test('loads the categorized Subanen Dictionary A–Z', () {
+    expect(catalog.dictionary, hasLength(15049));
+    expect(catalog.sourceRowCounts['dictionary'], 15049);
+
+    final result = catalog.search(
+      'kamut',
+      source: LocalVocabularyCatalog.dictionarySource,
+    );
+    final aLot = result.firstWhere((entry) => entry.english == 'a lot');
+    expect(aLot.bisaya, 'daghan');
+    expect(aLot.category, 'Numbers and amounts');
+    expect(aLot.notes, contains('Pronunciation: kah-moot.'));
+    expect(aLot.sourceFile, 'Subanen_Dictionary_A-Z.xlsx');
+    expect(aLot.module, isEmpty, reason: 'dictionary rows are not lessons');
+
+    // Every category listed has words; filtering by one returns matches.
+    for (final category in catalog.categories) {
+      expect(catalog.search('', category: category), isNotEmpty);
+    }
+  });
+
+  test('lesson building can skip the large dictionary file', () async {
+    final lessonCatalog = await LocalVocabularyRepository().load(
+      includeDictionary: false,
+    );
+    expect(lessonCatalog.dictionary, isEmpty);
+    expect(lessonCatalog.vocabulary, hasLength(169));
+  });
 }

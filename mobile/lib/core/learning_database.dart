@@ -309,13 +309,18 @@ class LearningDatabase {
   }) async {
     final db = await database;
     await db.transaction((txn) async {
+      // One batch per dataset: the dictionary alone has about 15,000 rows,
+      // and a database round trip per row made the first import slow. Each
+      // row is an UPDATE (no-op for a new row) followed by an INSERT that is
+      // ignored when the row already exists (unique `source_key`).
       Future<void> upsertRows(
         List<LocalVocabularyEntry> entries,
         String dataset,
       ) async {
+        final batch = txn.batch();
         for (final entry in entries) {
           final sourceKey = '$dataset:${entry.sourceFile}:${entry.sourceRow}';
-          final updated = await txn.rawUpdate(
+          batch.rawUpdate(
             'UPDATE vocabulary SET source_file = ?, source_row = ?, '
             'english = ?, bisaya = ?, subanen = ?, module = ?, topic = ?, '
             'variety = ?, alternate_forms = ?, source = ?, notes = ?, '
@@ -337,8 +342,7 @@ class LearningDatabase {
               sourceKey,
             ],
           );
-          if (updated > 0) continue;
-          await txn.insert('vocabulary', {
+          batch.insert('vocabulary', {
             'source_key': sourceKey,
             'source_file': entry.sourceFile,
             'source_row': entry.sourceRow,
@@ -354,11 +358,13 @@ class LearningDatabase {
             'notes': entry.notes,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
+        await batch.commit(noResult: true);
       }
 
       await upsertRows(catalog.vocabulary, 'vocabulary');
       await upsertRows(catalog.stillNeeded, 'still-needed');
       await upsertRows(catalog.starterList, 'starter-list');
+      await upsertRows(catalog.dictionary, 'dictionary');
       await txn.insert('app_metadata', {
         'key': 'vocabulary_source_row_counts_v1',
         'value': jsonEncode(catalog.sourceRowCounts),
@@ -391,6 +397,7 @@ class LearningDatabase {
     final vocabulary = <LocalVocabularyEntry>[];
     final stillNeeded = <LocalVocabularyEntry>[];
     final starterList = <LocalVocabularyEntry>[];
+    final dictionary = <LocalVocabularyEntry>[];
     for (final row in rows) {
       // Entries an admin deactivated are hidden everywhere learners look.
       if (row['is_active'] == 0) continue;
@@ -429,6 +436,8 @@ class LearningDatabase {
           stillNeeded.add(entry);
         case 'starter-list':
           starterList.add(entry);
+        case 'dictionary':
+          dictionary.add(entry);
       }
     }
 
@@ -446,12 +455,14 @@ class LearningDatabase {
       vocabulary: vocabulary,
       starterList: starterList,
       stillNeeded: stillNeeded,
+      dictionary: dictionary,
       sourceRowCounts: {
         'vocabulary': decodedCounts['vocabulary'] as int? ?? vocabulary.length,
         'still_needed':
             decodedCounts['still_needed'] as int? ?? stillNeeded.length,
         'starter_list':
             decodedCounts['starter_list'] as int? ?? starterList.length,
+        'dictionary': decodedCounts['dictionary'] as int? ?? dictionary.length,
       },
     );
   }
@@ -968,7 +979,7 @@ class LearningDatabase {
     if (stored.isNotEmpty && stored.single['value'] == fingerprint) {
       return false;
     }
-    final catalog = await repository.load();
+    final catalog = await repository.load(includeDictionary: false);
     final seeds = buildWorkbookModules([
       ...catalog.vocabulary,
       ...catalog.starterList,

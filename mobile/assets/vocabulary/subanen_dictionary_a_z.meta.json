@@ -1,0 +1,33 @@
+{
+  "source_file": "Subanen_Dictionary_A-Z.xlsx",
+  "rows": 15049,
+  "sha256": "a68dbcf059f193cd4c705da010c03866a4e3641fd89dfd8e09b44cb727c44be4",
+  "categories": {
+    "Greetings and expressions": 26,
+    "Questions and pronouns": 129,
+    "Grammar words": 183,
+    "Numbers and amounts": 117,
+    "Colors": 13,
+    "Family and relatives": 85,
+    "People and roles": 375,
+    "Body and health": 813,
+    "Animals": 562,
+    "Plants and trees": 337,
+    "Food and cooking": 284,
+    "Nature and weather": 650,
+    "Places and land": 180,
+    "Home and objects": 1214,
+    "Clothing": 117,
+    "Time and seasons": 238,
+    "Feelings and character": 205,
+    "Thinking and learning": 717,
+    "Speaking and language": 920,
+    "Beliefs and rituals": 225,
+    "Community and work": 726,
+    "Money and trade": 405,
+    "Movement and travel": 719,
+    "Everyday actions": 2312,
+    "Describing words": 2720,
+    "Other words": 777
+  }
+}

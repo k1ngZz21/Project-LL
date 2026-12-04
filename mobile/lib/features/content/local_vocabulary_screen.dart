@@ -38,6 +38,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
     'LearnLite vocabulary',
     'Starter list',
     'Still needed',
+    LocalVocabularyCatalog.dictionarySource,
   ];
 
   @override

@@ -257,14 +257,22 @@ void main() {
       hasLength(
         catalog.vocabulary.length +
             catalog.stillNeeded.length +
-            catalog.starterList.length,
+            catalog.starterList.length +
+            catalog.dictionary.length,
       ),
     );
     expect(catalog.sourceRowCounts, {
       'vocabulary': 169,
       'still_needed': 68,
       'starter_list': 82,
+      'dictionary': 15049,
     });
+    // Every dictionary row has a category, and no category is empty.
+    expect(catalog.dictionary.every((e) => e.category.isNotEmpty), isTrue);
+    expect(
+      catalog.categories.toSet(),
+      containsAll(catalog.dictionary.map((e) => e.category).toSet()),
+    );
     expect(
       rows.where((row) => row['review_status'] == 'Pending review'),
       isNotEmpty,
@@ -283,7 +291,8 @@ void main() {
       hasLength(
         catalog.vocabulary.length +
             catalog.stillNeeded.length +
-            catalog.starterList.length,
+            catalog.starterList.length +
+            catalog.dictionary.length,
       ),
     );
   });
@@ -1163,6 +1172,20 @@ Map<String, String> _vocabularyFiles({
         'D': 'Maayo',
         'E': starterEnglish,
       },
+    }),
+    LocalVocabularyRepository.dictionaryPath: file({
+      'row': 2,
+      'cells': {
+        'B': 'kamut',
+        'C': 'kah-moot',
+        'E': 'a lot',
+        'F': 'many or much',
+        'G': 'daghan',
+        'K': 'Numbers and amounts',
+      },
+    }),
+    LocalVocabularyRepository.dictionaryMetaPath: jsonEncode({
+      'sha256': english,
     }),
   };
 }
