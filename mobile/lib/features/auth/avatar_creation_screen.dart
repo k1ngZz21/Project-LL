@@ -213,6 +213,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
           constraints.maxWidth,
         );
         return SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.fromLTRB(padding, 16, padding, 28),
           child: Center(
             child: ConstrainedBox(

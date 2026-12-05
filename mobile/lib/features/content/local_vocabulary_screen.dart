@@ -7,6 +7,7 @@ import '../../app/app_colors.dart';
 import '../../widgets/async_states.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/skeleton.dart';
 import '../auth/auth_gateway.dart';
@@ -145,6 +146,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
           : catalog.search(_searchQuery, source: _source, category: _category);
       return ListView.builder(
         key: const ValueKey('vocabulary-list'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(20, 26, 20, 32),
         itemCount: 1 + entries.length,
         itemBuilder: (context, index) {
@@ -199,15 +201,14 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
         ),
       ),
       const SizedBox(height: 16),
-      TextField(
+      LearnLiteSearchField(
         controller: _queryController,
-        textInputAction: TextInputAction.search,
+        hint: 'Search words and meanings',
         onChanged: _handleSearchChanged,
-        decoration: const InputDecoration(
-          labelText: 'Search words and meanings',
-          prefixIcon: Icon(Icons.search),
-          border: OutlineInputBorder(),
-        ),
+        onCleared: () {
+          _searchDebounce?.cancel();
+          setState(() => _searchQuery = '');
+        },
       ),
       const SizedBox(height: 12),
       SingleChildScrollView(

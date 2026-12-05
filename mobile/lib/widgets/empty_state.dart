@@ -51,7 +51,10 @@ class EmptyState extends StatelessWidget {
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: AppColors.inkSoft),
             ),
-            if (action != null) ...[const SizedBox(height: AppSpace.lg), action!],
+            if (action != null) ...[
+              const SizedBox(height: AppSpace.lg),
+              action!,
+            ],
           ],
         ),
       ),

@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:learnlite/features/auth/auth_gateway.dart';
-import 'package:learnlite/features/auth/auth_models.dart';
 import 'package:learnlite/features/tutor/tutor_gateway.dart';
 
 const _messages = [
@@ -56,8 +55,7 @@ class _Bridge {
       if (r.url.path.startsWith('/ai/chat')) r,
   ];
 
-  int _next() =>
-      statuses[(questions.length - 1).clamp(0, statuses.length - 1)];
+  int _next() => statuses[(questions.length - 1).clamp(0, statuses.length - 1)];
 
   late final client = MockClient.streaming((request, body) async {
     requests.add(request);
@@ -114,30 +112,31 @@ void main() {
       );
     }
 
-    test('plain reply: 401 then success, same request ID, fresh token',
-        () async {
-      final bridge = _Bridge([401, 200]);
-      final reply = await gatewayFor(bridge).sendMessages(_messages);
-      expect(reply.content, 'Tubig.');
-      expect(bridge.questions, hasLength(2));
-      expect(refreshCalls, ['refresh']);
-      final first = bridge.questions[0].headers;
-      final second = bridge.questions[1].headers;
-      expect(first['Authorization'], 'Bearer old-token');
-      expect(second['Authorization'], 'Bearer new-token');
-      expect(
-        second[OllamaTutorGateway.requestIdHeader],
-        first[OllamaTutorGateway.requestIdHeader],
-      );
-      expect(first[OllamaTutorGateway.requestIdHeader], isNotEmpty);
-    });
+    test(
+      'plain reply: 401 then success, same request ID, fresh token',
+      () async {
+        final bridge = _Bridge([401, 200]);
+        final reply = await gatewayFor(bridge).sendMessages(_messages);
+        expect(reply.content, 'Tubig.');
+        expect(bridge.questions, hasLength(2));
+        expect(refreshCalls, ['refresh']);
+        final first = bridge.questions[0].headers;
+        final second = bridge.questions[1].headers;
+        expect(first['Authorization'], 'Bearer old-token');
+        expect(second['Authorization'], 'Bearer new-token');
+        expect(
+          second[OllamaTutorGateway.requestIdHeader],
+          first[OllamaTutorGateway.requestIdHeader],
+        );
+        expect(first[OllamaTutorGateway.requestIdHeader], isNotEmpty);
+      },
+    );
 
     test('streamed reply: 401 before the stream, then the stream', () async {
       final bridge = _Bridge([401, 200], stream: true);
       final partials = <String>[];
-      final reply = await gatewayFor(
-        bridge,
-      ).sendMessages(_messages, onPartial: partials.add);
+      final reply = await gatewayFor(bridge)
+          .sendMessages(_messages, onPartial: partials.add);
       expect(reply.content, 'Tubig.');
       expect(bridge.questions.map((r) => r.url.path), [
         '/ai/chat/stream',
@@ -207,8 +206,10 @@ void main() {
       await expectLater(
         gatewayFor(
           bridge,
-          refresh: () async =>
-              throw const AuthFailure('Check your internet connection.', isOffline: true),
+          refresh: () async => throw const AuthFailure(
+            'Check your internet connection.',
+            isOffline: true,
+          ),
         ).sendMessages(_messages),
         throwsA(isA<AuthFailure>()),
       );
@@ -250,14 +251,16 @@ void main() {
   });
 
   group('Gap A: FirebaseAuthGateway.tutorIdToken(forceRefresh)', () {
-    test('uses the cached token by default and a new one when forced',
-        () async {
-      final user = _FakeUser();
-      final gateway = FirebaseAuthGateway(firebaseAuth: _FakeAuth(user));
-      expect(await gateway.tutorIdToken(), _token('cached'));
-      expect(await gateway.tutorIdToken(forceRefresh: true), _token('fresh'));
-      expect(user.refreshes, [false, true]);
-    });
+    test(
+      'uses the cached token by default and a new one when forced',
+      () async {
+        final user = _FakeUser();
+        final gateway = FirebaseAuthGateway(firebaseAuth: _FakeAuth(user));
+        expect(await gateway.tutorIdToken(), _token('cached'));
+        expect(await gateway.tutorIdToken(forceRefresh: true), _token('fresh'));
+        expect(user.refreshes, [false, true]);
+      },
+    );
   });
 
   group('Gap B: prepare() keeps the sign-in problem', () {

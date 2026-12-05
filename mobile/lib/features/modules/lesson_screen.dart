@@ -20,6 +20,7 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
+import '../../widgets/formatted_text.dart';
 
 enum _LessonView { lesson, quiz, results }
 
@@ -391,7 +392,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             children: [
               Text('About this lesson', style: textTheme.titleMedium),
               const SizedBox(height: AppSpace.md),
-              SelectableText(
+              FormattedText(
                 _lesson.content,
                 style: textTheme.bodyLarge?.copyWith(height: 1.7),
               ),
@@ -973,7 +974,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
               ),
             if (question.explanation != null) ...[
               const SizedBox(height: 8),
-              Text(question.explanation!),
+              FormattedText(question.explanation!, selectable: false),
             ],
           ],
         ),

@@ -16,6 +16,7 @@ import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart' show TutorThinkingIndicator;
 import 'tutor_state.dart';
+import '../../widgets/formatted_text.dart';
 
 /// The Learning Room: choose a workbook lesson and be taught it step by
 /// step. It replaces the old Tutor Classroom and keeps what was useful from
@@ -68,6 +69,8 @@ class LearningRoomScreen extends StatelessWidget {
                 ),
               )
             : ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   for (final MapEntry(key: module, value: lessons)
@@ -230,7 +233,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
   late int _section = widget.initialPosition?.section ?? 0;
 
   /// Sections opened so far (saved, and shown as done in the bar).
-  late final Set<int> _reached = {...?widget.initialPosition?.reached, _section};
+  late final Set<int> _reached = {
+    ...?widget.initialPosition?.reached,
+    _section,
+  };
 
   // Guided practice (workbook data only).
   PracticeQuestion? _guided;
@@ -403,7 +409,9 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       });
     } on Object {
       if (mounted) {
-        setState(() => _checkError = 'The lesson could not be saved. Try again.');
+        setState(
+          () => _checkError = 'The lesson could not be saved. Try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -452,7 +460,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             _tutor?.level = _level;
           }),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'easier', child: Text('Explain more simply')),
+            const PopupMenuItem(
+              value: 'easier',
+              child: Text('Explain more simply'),
+            ),
             const PopupMenuItem(value: 'harder', child: Text('Make it harder')),
             const PopupMenuDivider(),
             for (final language in tutorLanguages)
@@ -482,6 +493,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       ),
       Expanded(
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           children: [
             Text(
@@ -562,14 +574,16 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                 ),
               ] else ...[
                 const SizedBox(height: 10),
-                Text(lesson.lesson.content),
+                FormattedText(lesson.lesson.content, selectable: false),
               ],
             ],
           ),
         );
       case LessonSection.explanation:
         if (words.isEmpty) {
-          return LearnLiteCard(child: Text(lesson.lesson.content));
+          return LearnLiteCard(
+            child: FormattedText(lesson.lesson.content, selectable: false),
+          );
         }
         return Column(
           children: [
@@ -623,8 +637,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               ),
               const SizedBox(height: 8),
               for (final word in words.take(6))
-                Text('• "${word.subanen.trim()}" — when you mean '
-                    '"${word.english.trim()}".'),
+                Text(
+                  '• "${word.subanen.trim()}" — when you mean '
+                  '"${word.english.trim()}".',
+                ),
               for (final word in noted)
                 Text('• ${word.subanen.trim()}: ${word.notes.trim()}'),
               const SizedBox(height: 8),
@@ -646,7 +662,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (words.isEmpty)
-                Text(lesson.lesson.content)
+                FormattedText(lesson.lesson.content, selectable: false)
               else
                 for (final word in words)
                   Text('• ${word.subanen.trim()} = ${word.english.trim()}'),
@@ -792,7 +808,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
           ),
         if (_checkError case final error?)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error)),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(error),
+          ),
         FilledButton(
           key: const ValueKey('check-submit'),
           onPressed: _submitting || _answers.any((answer) => answer == null)
@@ -813,10 +832,14 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
     );
     final recommendation = after?.next;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       key: const ValueKey('lesson-complete'),
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Lesson complete', style: Theme.of(context).textTheme.headlineSmall),
+        Text(
+          'Lesson complete',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
         const SizedBox(height: 8),
         if (result != null) ...[
           Text(
@@ -872,8 +895,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
         ],
         if (topic != null)
-          Text('Topic status: ${topic.status.label}. '
-              '${topic.masteredWords} of ${topic.words.length} words known.'),
+          Text(
+            'Topic status: ${topic.status.label}. '
+            '${topic.masteredWords} of ${topic.words.length} words known.',
+          ),
         const SizedBox(height: 12),
         if (recommendation != null)
           LearnLiteCard(
@@ -966,7 +991,9 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                entry.fromLearner ? 'You: ${entry.text}' : entry.text,
+                entry.fromLearner
+                    ? 'You: ${entry.text}'
+                    : formattedPlain(entry.text),
                 style: entry.isNotice
                     ? Theme.of(context).textTheme.bodySmall
                           ?.copyWith(fontStyle: FontStyle.italic)

@@ -1243,7 +1243,7 @@ class FirebaseAuthGateway
     final auth = firebaseAuth;
     if (auth == null) throw AuthFailure(_configurationError);
     if (!await isUsernameAvailable(username)) {
-      throw const AuthFailure('That username is already used on this device.');
+      throw const AuthFailure('That username is already used on this phone.');
     }
     try {
       final credential = await auth.createUserWithEmailAndPassword(
@@ -1255,6 +1255,8 @@ class FirebaseAuthGateway
         throw const AuthFailure('Firebase did not return the new account.');
       }
       await user.updateDisplayName(fullName.trim());
+      // A sign-up abandoned on this phone must not keep the name reserved.
+      await _database.releaseAbandonedUsername(username);
       await _database.createLearner(
         uid: user.uid,
         email: email.trim().toLowerCase(),
@@ -1297,11 +1299,21 @@ class FirebaseAuthGateway
   }) async {
     final auth = firebaseAuth;
     if (auth == null) throw AuthFailure(_configurationError);
-    final email = username.trim().toLowerCase();
-    if (!email.contains('@')) {
-      throw const AuthFailure(
-        'Sign in with the email address on your account.',
-      );
+    final identifier = username.trim();
+    String email;
+    if (identifier.contains('@')) {
+      email = identifier.toLowerCase();
+    } else {
+      // Usernames are kept on the phone, not in Firebase: only an account
+      // already used here can log in with its username.
+      final saved = await _database.emailForUsername(identifier);
+      if (saved == null) {
+        throw const AuthFailure(
+          'That username is not saved on this phone. Log in with your '
+          'email this time; after that, your username works too.',
+        );
+      }
+      email = saved.toLowerCase();
     }
     try {
       final credential = await auth.signInWithEmailAndPassword(

@@ -17,6 +17,7 @@ import 'tutor_conversation.dart';
 import 'tutor_chat_store.dart';
 import 'tutor_gateway.dart';
 import 'tutor_knowledge.dart';
+import '../../widgets/formatted_text.dart';
 
 /// Ask Your Tutor: a free conversation with the AI Tutor.
 ///
@@ -651,16 +652,25 @@ class _TutorScreenState extends State<TutorScreen> {
       bottom: weaveAppBarBottom,
     ),
     body: SafeArea(
-      child: Column(
-        children: [
-          Expanded(
-            child: _displayedMessages.isEmpty
-                ? _buildWelcome(context)
-                : _buildConversation(context),
-          ),
-          _buildNotices(),
-          _buildComposer(context),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) => Column(
+          children: [
+            Expanded(
+              child: _displayedMessages.isEmpty
+                  ? _buildWelcome(context)
+                  : _buildConversation(context),
+            ),
+            // With the keyboard open on a small phone, or with large text,
+            // the notices scroll instead of pushing the composer off screen.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.3,
+              ),
+              child: SingleChildScrollView(child: _buildNotices()),
+            ),
+            _buildComposer(context),
+          ],
+        ),
       ),
     ),
   );
@@ -1089,7 +1099,7 @@ class _MessageView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText(message.content, style: body),
+          FormattedText(message.content, style: body),
           for (final source in _sources(message))
             Padding(
               padding: const EdgeInsets.only(top: AppSpace.sm),

@@ -188,6 +188,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
                       controller: _search,
                       hint: 'Search Subanen or English',
                       icon: Icons.search_rounded,
+                      clearable: true,
                       onChanged: _onSearch,
                       onSubmitted: (v) {
                         _debounce?.cancel();

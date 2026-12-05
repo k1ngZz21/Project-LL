@@ -65,7 +65,9 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
   LearnerLevel? _levelAfter;
 
   bool get _finished =>
-      _questions.isNotEmpty && _checks.length == _questions.length && _current == null;
+      _questions.isNotEmpty &&
+      _checks.length == _questions.length &&
+      _current == null;
 
   @override
   void initState() {
@@ -166,7 +168,9 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(_lesson == null ? 'Practice Mode' : 'Practice: ${_lesson!.title}'),
+      title: Text(
+        _lesson == null ? 'Practice Mode' : 'Practice: ${_lesson!.title}',
+      ),
       actions: [
         PopupMenuButton<LearnerLevel>(
           key: const ValueKey('practice-level'),
@@ -219,11 +223,10 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
       return const Center(child: Text('No workbook lessons to practise yet.'));
     }
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          'Choose a lesson. Level: ${_level.label} — ${_level.description}',
-        ),
+        Text('Choose a lesson. Level: ${_level.label} — ${_level.description}'),
         const SizedBox(height: 12),
         for (final lesson in lessons)
           Padding(
@@ -262,6 +265,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
     final question = _questions[_index];
     final check = _current;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.all(16),
       children: [
         Text(
@@ -387,6 +391,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
     ];
     final levelAfter = _levelAfter;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       key: const ValueKey('practice-results'),
       padding: const EdgeInsets.all(16),
       children: [
@@ -444,7 +449,11 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
             FilledButton(
               key: const ValueKey('practice-retry'),
               onPressed: () => setState(
-                () => _start(_lesson!, skill: _focusSkill, focusWords: _focusWords),
+                () => _start(
+                  _lesson!,
+                  skill: _focusSkill,
+                  focusWords: _focusWords,
+                ),
               ),
               child: const Text('Try again'),
             ),

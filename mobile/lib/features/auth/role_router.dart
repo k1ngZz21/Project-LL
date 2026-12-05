@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../admin/data/admin_store.dart';
 import '../../admin/glassy/glassy.dart';
 import '../../admin/screens/admin_shell.dart';
+import '../../core/app_log.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/startup/startup_progress.dart';
 import '../../widgets/startup_screen.dart';
@@ -77,7 +78,9 @@ class _RoleRouterState extends State<RoleRouter> {
       final role = await client.fetch();
       if (!mounted) return;
       if (role.uid.isNotEmpty && role.uid != widget.uid) {
-        throw const AccountRoleFailure('The role answer was for another account.');
+        throw const AccountRoleFailure(
+          'The role answer was for another account.',
+        );
       }
       _role = role;
       AdminAccess.role.value = role;
@@ -105,11 +108,17 @@ class _RoleRouterState extends State<RoleRouter> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _mode = _Mode.learner);
+      appLog('LearnLite: admin dashboard did not open: $error');
       // After the learner view (and its Scaffold) is built.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('The admin dashboard could not be opened. $error')),
+          const SnackBar(
+            content: Text(
+              'The admin dashboard could not be opened. Check your '
+              'connection and try again.',
+            ),
+          ),
         );
       });
     }
@@ -118,7 +127,8 @@ class _RoleRouterState extends State<RoleRouter> {
   void _onStore() {
     final store = _store;
     if (store == null || !mounted) return;
-    if (_mode == _Mode.admin && store.authState != AdminAuthState.authenticated) {
+    if (_mode == _Mode.admin &&
+        store.authState != AdminAuthState.authenticated) {
       setState(() => _mode = _Mode.learner);
     }
   }
@@ -138,7 +148,9 @@ class _RoleRouterState extends State<RoleRouter> {
         final startup = widget.startup;
         return StartupScreen(
           progress: startup == null || startup.finished ? null : startup,
-          status: _mode == _Mode.openingAdmin ? 'Opening the admin dashboard…' : 'Checking your account…',
+          status: _mode == _Mode.openingAdmin
+              ? 'Opening the admin dashboard…'
+              : 'Checking your account…',
         );
       case _Mode.admin:
         return Theme(
@@ -163,30 +175,34 @@ class _AdminBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: GlassTokens.panel,
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-            child: Row(
-              children: [
-                const Icon(Icons.admin_panel_settings_rounded, size: 18, color: GlassTokens.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Admin dashboard · ${role?.label ?? 'Administrator'}',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: onLearnerView,
-                  icon: const Icon(Icons.school_rounded, size: 18),
-                  label: const Text('Learner view'),
-                ),
-              ],
+    color: GlassTokens.panel,
+    child: SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.admin_panel_settings_rounded,
+              size: 18,
+              color: GlassTokens.accent,
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Admin dashboard · ${role?.label ?? 'Administrator'}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: onLearnerView,
+              icon: const Icon(Icons.school_rounded, size: 18),
+              label: const Text('Learner view'),
+            ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }

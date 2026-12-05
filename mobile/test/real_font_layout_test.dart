@@ -102,7 +102,7 @@ void main() {
         MaterialApp(theme: AppTheme.light, home: const RegistrationScreen()),
       );
       await tester.pump();
-      final hint = find.textContaining('you log in with your email');
+      final hint = find.textContaining('or with your email anywhere');
       expect(hint, findsOneWidget);
       expect(
         tester.renderObject<RenderParagraph>(hint).didExceedMaxLines,

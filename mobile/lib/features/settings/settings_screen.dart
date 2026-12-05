@@ -105,6 +105,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _signOut() async {
     final signOut = widget.onSignOut;
     if (signOut == null || _isSigningOut) return;
+    // Logging back in needs Internet, so a stray tap offline would lock the
+    // learner out of lessons they already have.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'Your progress stays saved. You will need Internet to log in again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-sign-out-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _isSigningOut = true);
     try {
       await signOut();
@@ -129,6 +152,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) => ListView(
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
     padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
     children: [
       Center(

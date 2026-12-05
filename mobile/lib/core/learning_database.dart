@@ -639,15 +639,59 @@ class LearningDatabase {
     return rows.isEmpty ? null : rows.first;
   }
 
+  /// A profile left by a sign-up that was never used: no avatar, no XP and
+  /// no finished lesson. Its username is not held against new accounts.
+  static const _abandonedProfile =
+      'avatar_completed = 0 AND xp = 0 AND NOT EXISTS ('
+      'SELECT 1 FROM lesson_completions c WHERE c.uid = learners.uid)';
+
   Future<bool> usernameAvailable(String username) async {
     final rows = await (await database).query(
       'learners',
       columns: ['uid'],
-      where: 'username = ? COLLATE NOCASE',
+      where: 'username = ? COLLATE NOCASE AND NOT ($_abandonedProfile)',
       whereArgs: [username.trim()],
       limit: 1,
     );
     return rows.isEmpty;
+  }
+
+  /// Renames a never-used profile that holds [username], so a new account
+  /// on this phone can take it. The old profile keeps its data and gets a
+  /// placeholder name; nothing is deleted.
+  Future<void> releaseAbandonedUsername(String username) async {
+    final db = await database;
+    final rows = await db.query(
+      'learners',
+      columns: ['uid'],
+      where: 'username = ? COLLATE NOCASE AND $_abandonedProfile',
+      whereArgs: [username.trim()],
+    );
+    for (final row in rows) {
+      final uid = row['uid']! as String;
+      await db.update(
+        'learners',
+        {
+          'username': 'learner_$uid',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'uid = ?',
+        whereArgs: [uid],
+      );
+    }
+  }
+
+  /// The email of the account that uses [username] on this phone, so
+  /// learners can log in with either. Null when no such profile is saved.
+  Future<String?> emailForUsername(String username) async {
+    final rows = await (await database).query(
+      'learners',
+      columns: ['email'],
+      where: "username = ? COLLATE NOCASE AND email != ''",
+      whereArgs: [username.trim()],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['email'] as String?;
   }
 
   Future<void> createLearner({
@@ -1511,21 +1555,28 @@ class LearningDatabase {
       whereArgs: [uid],
     )).firstOrNull;
 
-    int count(List<Map<String, Object?>> rows) => (rows.first['n'] as int?) ?? 0;
-    final lessonsCompleted = count(await db.rawQuery(
-      'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
-      [uid],
-    ));
-    final quizAttempts = count(await db.rawQuery(
-      'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
-      [uid],
-    ));
+    int count(List<Map<String, Object?>> rows) =>
+        (rows.first['n'] as int?) ?? 0;
+    final lessonsCompleted = count(
+      await db.rawQuery(
+        'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
+        [uid],
+      ),
+    );
+    final quizAttempts = count(
+      await db.rawQuery(
+        'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
+        [uid],
+      ),
+    );
     // Average of each lesson's best score: what the learner can do now.
-    final average = (await db.rawQuery(
-      'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
-      'WHERE uid = ? GROUP BY module_id, lesson_index)',
-      [uid],
-    )).first['avg'] as num?;
+    final average =
+        (await db.rawQuery(
+              'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
+              'WHERE uid = ? GROUP BY module_id, lesson_index)',
+              [uid],
+            )).first['avg']
+            as num?;
 
     final serverIdByLocal = <int, int>{};
     for (final row in await db.query(
@@ -1537,7 +1588,9 @@ class LearningDatabase {
         (row['key']! as String).substring(serverModuleKeyPrefix.length),
       );
       final localId = int.tryParse(row['value']! as String);
-      if (serverId != null && localId != null) serverIdByLocal[localId] = serverId;
+      if (serverId != null && localId != null) {
+        serverIdByLocal[localId] = serverId;
+      }
     }
     final modules = await db.rawQuery(
       'SELECT m.id, m.title, '
@@ -1566,20 +1619,31 @@ class LearningDatabase {
       if (responses is! List) continue;
       for (final r in responses) {
         if (r is! Map) continue;
-        final word = r['english'], selected = r['selected_answer'], correct = r['correct_answer'];
-        if (word is! String || word.trim().isEmpty || correct is! String) continue;
+        final word = r['english'],
+            selected = r['selected_answer'],
+            correct = r['correct_answer'];
+        if (word is! String || word.trim().isEmpty || correct is! String) {
+          continue;
+        }
         if (selected == correct) continue;
         final key = (_clip(word, 120), _clip(correct, 120));
         misses[key] = (misses[key] ?? 0) + 1;
       }
     }
     final topMissed = misses.entries.toList()
-      ..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.$1.compareTo(b.key.$1));
+      ..sort(
+        (a, b) => b.value != a.value
+            ? b.value - a.value
+            : a.key.$1.compareTo(b.key.$1),
+      );
 
-    final lastActive = (await db.rawQuery(
-      'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
-      [uid],
-    )).first['at'] as String? ?? learner?['last_login'] as String?;
+    final lastActive =
+        (await db.rawQuery(
+              'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
+              [uid],
+            )).first['at']
+            as String? ??
+        learner?['last_login'] as String?;
 
     return {
       'display_name': _clip((learner?['full_name'] as String?) ?? '', 120),
@@ -1592,7 +1656,10 @@ class LearningDatabase {
       'vocabulary_quizzes': vocabularyQuizzes.length,
       'last_active_at': lastActive,
       'modules': [
-        for (final m in modules.where((m) => (m['title']! as String).trim().isNotEmpty).take(200))
+        for (final m
+            in modules
+                .where((m) => (m['title']! as String).trim().isNotEmpty)
+                .take(200))
           {
             'title': _clip(m['title']! as String, 160),
             'server_module_id': serverIdByLocal[m['id']! as int],

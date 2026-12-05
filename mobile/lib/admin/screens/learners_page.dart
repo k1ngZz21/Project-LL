@@ -134,6 +134,7 @@ class _LearnersPageState extends State<LearnersPage> {
                         child: GlassTextField(
                           hint: 'Search learners',
                           icon: Icons.search_rounded,
+                          clearable: true,
                           onChanged: (v) => setState(() => _query = v),
                         ),
                       ),

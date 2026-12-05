@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
@@ -88,8 +89,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       setState(() {
         _usernameAvailable = available;
         _usernameMessage = available
-            ? 'Username is available on this device.'
-            : 'That username is already used on this device.';
+            ? 'Username is available.'
+            : 'That username is taken on this phone. Try another.';
       });
     } on AuthFailure catch (error) {
       if (!mounted || username != _usernameController.text.trim()) return;
@@ -129,14 +130,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       if (!available) {
         setState(() {
           _usernameAvailable = false;
-          _usernameMessage = 'That username is already used on this device.';
+          _usernameMessage =
+              'That username is taken on this phone. Try another.';
           _errorMessage = 'Choose a different username.';
         });
         return;
       }
       setState(() {
         _usernameAvailable = true;
-        _usernameMessage = 'Username is available on this device.';
+        _usernameMessage = 'Username is available.';
       });
       await _gateway.register(
         fullName: _fullNameController.text.trim(),
@@ -172,7 +174,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           children: [
             LearnLiteBrandMark(size: 30),
             SizedBox(width: 8),
-            Text('LearnLite'),
+            Flexible(child: Text('LearnLite', overflow: TextOverflow.ellipsis)),
           ],
         ),
         backgroundColor: AppColors.darkBackground,
@@ -193,6 +195,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               constraints.maxWidth,
             );
             return SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(padding, 22, padding, 28),
               child: Center(
                 child: ConstrainedBox(
@@ -224,6 +227,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 hint: 'Enter your full name',
                                 prefixIcon: Icons.person_outline,
                                 textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.name],
                                 validator: (value) =>
                                     value == null || value.trim().isEmpty
                                     ? 'Enter your full name.'
@@ -237,6 +242,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 hint: 'Enter your email address',
                                 prefixIcon: Icons.email_outlined,
                                 keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
+                                autofillHints: const [AutofillHints.email],
                                 validator: _validateEmail,
                               ),
                               const SizedBox(height: 14),
@@ -247,6 +255,19 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 hint: 'Choose a username',
                                 helperText: _usernameHelpText,
                                 prefixIcon: Icons.alternate_email,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
+                                autofillHints: const [
+                                  AutofillHints.newUsername,
+                                ],
+                                maxLength: 30,
+                                // Spaces and symbols are refused as typed, so
+                                // the rule never has to be learned by error.
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.allow(
+                                    RegExp(r'[A-Za-z0-9_]'),
+                                  ),
+                                ],
                                 onChanged: _usernameChanged,
                                 validator: (value) {
                                   if (value == null || value.trim().isEmpty) {
@@ -281,6 +302,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 hint: 'Create a password',
                                 prefixIcon: Icons.lock_outline,
                                 obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [
+                                  AutofillHints.newPassword,
+                                ],
                                 suffixIcon: IconButton(
                                   key: const ValueKey(
                                     'toggle-registration-password-visibility',
@@ -309,6 +334,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 hint: 'Re-enter your password',
                                 prefixIcon: Icons.lock_reset_outlined,
                                 obscureText: _obscureConfirmPassword,
+                                textInputAction: TextInputAction.done,
                                 suffixIcon: IconButton(
                                   key: const ValueKey(
                                     'toggle-confirm-password-visibility',
@@ -370,10 +396,26 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                           }),
                                     activeColor: AppColors.primary,
                                   ),
-                                  const Expanded(
-                                    child: Text(
-                                      'I agree to the Terms and Conditions',
-                                      style: TextStyle(fontSize: 13),
+                                  Expanded(
+                                    // The sentence toggles the box too: the
+                                    // checkbox alone is a small target.
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: _isSubmitting
+                                          ? null
+                                          : () => setState(() {
+                                              _termsAccepted = !_termsAccepted;
+                                              _errorMessage = null;
+                                            }),
+                                      child: const Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        child: Text(
+                                          'I agree to the Terms and Conditions',
+                                          style: TextStyle(fontSize: 13),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   TextButton(
@@ -429,9 +471,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   }
 
   String get _usernameHelpText {
-    if (_checkingUsername) return 'Checking on-device username availability…';
-    return '3–30 letters, numbers, or underscores. Shown on your profile; '
-        'you log in with your email.';
+    if (_checkingUsername) return 'Checking username…';
+    return '3–30 letters, numbers, or underscores. You can log in with it '
+        'on this phone, or with your email anywhere.';
   }
 
   void _returnToLogin() {

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'dart:ui' show Tristate;
+
 import 'package:learnlite/app/app_colors.dart';
 import 'package:learnlite/app/app_navigation.dart';
 import 'package:learnlite/app/app_theme.dart';
@@ -75,9 +78,9 @@ void main() {
     final lessons = tester.getSemantics(
       find.bySemanticsLabel(RegExp('^Lessons')),
     );
-    expect(lessons.flagsCollection.isSelected, isTrue);
+    expect(lessons.flagsCollection.isSelected, Tristate.isTrue);
     final home = tester.getSemantics(find.bySemanticsLabel(RegExp('^Home')));
-    expect(home.flagsCollection.isSelected, isFalse);
+    expect(home.flagsCollection.isSelected, isNot(Tristate.isTrue));
     handle.dispose();
   });
 

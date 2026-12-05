@@ -135,6 +135,7 @@ class _ModulesPageState extends State<ModulesPage> {
                     child: GlassTextField(
                       hint: 'Search modules',
                       icon: Icons.search_rounded,
+                      clearable: true,
                       onChanged: (v) => setState(() => _query = v),
                     ),
                   ),

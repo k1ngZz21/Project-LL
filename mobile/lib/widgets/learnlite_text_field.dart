@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class LearnLiteTextField extends StatelessWidget {
   const LearnLiteTextField({
@@ -16,7 +17,11 @@ class LearnLiteTextField extends StatelessWidget {
     this.textInputAction,
     this.enabled = true,
     this.onChanged,
+    this.onFieldSubmitted,
     this.validator,
+    this.autofillHints,
+    this.inputFormatters,
+    this.autocorrect = true,
     super.key,
   });
 
@@ -34,7 +39,14 @@ class LearnLiteTextField extends StatelessWidget {
   final TextInputAction? textInputAction;
   final bool enabled;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onFieldSubmitted;
   final FormFieldValidator<String>? validator;
+  final Iterable<String>? autofillHints;
+  final List<TextInputFormatter>? inputFormatters;
+
+  /// Off for emails, usernames and passwords: keyboard suggestions there
+  /// add spaces and capitals the field does not accept.
+  final bool autocorrect;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +66,14 @@ class LearnLiteTextField extends StatelessWidget {
               : Text('$currentLength/$maxLength'),
       enabled: enabled,
       onChanged: onChanged,
+      onFieldSubmitted: onFieldSubmitted,
       validator: validator,
+      autofillHints: enabled ? autofillHints : null,
+      inputFormatters: inputFormatters,
+      autocorrect: autocorrect && !obscureText,
+      enableSuggestions: autocorrect && !obscureText,
+      // Tapping anywhere else closes the keyboard.
+      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,

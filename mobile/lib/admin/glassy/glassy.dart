@@ -353,6 +353,7 @@ class GlassTextField extends StatefulWidget {
     this.textInputAction,
     this.focusNode,
     this.autofocus = false,
+    this.clearable = false,
   });
 
   final TextEditingController? controller;
@@ -373,12 +374,50 @@ class GlassTextField extends StatefulWidget {
   final FocusNode? focusNode;
   final bool autofocus;
 
+  /// Shows a clear button while the field has text (for search boxes).
+  /// Clearing reports an empty [onChanged] and closes the keyboard.
+  final bool clearable;
+
   @override
   State<GlassTextField> createState() => _GlassTextFieldState();
 }
 
 class _GlassTextFieldState extends State<GlassTextField> {
   bool _revealed = false;
+  TextEditingController? _ownController;
+
+  TextEditingController get _controller =>
+      widget.controller ?? (_ownController ??= TextEditingController());
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.clearable) _controller.addListener(_onText);
+  }
+
+  @override
+  void didUpdateWidget(GlassTextField old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller && widget.clearable) {
+      (old.controller ?? _ownController)?.removeListener(_onText);
+      _controller.addListener(_onText);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.clearable) _controller.removeListener(_onText);
+    _ownController?.dispose();
+    super.dispose();
+  }
+
+  void _onText() => setState(() {});
+
+  void _clear() {
+    _controller.clear();
+    widget.onChanged?.call('');
+    FocusScope.of(context).unfocus();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -389,7 +428,7 @@ class _GlassTextFieldState extends State<GlassTextField> {
         );
     final hidden = w.obscure && !_revealed;
     return TextFormField(
-      controller: w.controller,
+      controller: w.clearable ? _controller : w.controller,
       focusNode: w.focusNode,
       autofocus: w.autofocus,
       obscureText: hidden,
@@ -427,7 +466,13 @@ class _GlassTextFieldState extends State<GlassTextField> {
                 ),
                 onPressed: () => setState(() => _revealed = !_revealed),
               )
-            : null,
+            : w.clearable && _controller.text.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Clear search',
+                    icon: const Icon(Icons.close_rounded, color: GlassTokens.textMuted, size: 19),
+                    onPressed: _clear,
+                  )
+                : null,
         filled: true,
         fillColor: AppColors.white,
         hoverColor: AppColors.ink.withValues(alpha: 0.02),

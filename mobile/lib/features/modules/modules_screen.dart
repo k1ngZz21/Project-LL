@@ -10,6 +10,7 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/info_note.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/section_header.dart';
@@ -135,6 +136,8 @@ class _ModulesScreenState extends State<ModulesScreen> {
             return RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.fromLTRB(
                   horizontalPadding,
                   26,
@@ -179,23 +182,10 @@ class _ModulesScreenState extends State<ModulesScreen> {
                             },
                           ),
                           const SizedBox(height: AppSpace.lg),
-                          TextField(
+                          LearnLiteSearchField(
                             controller: _searchController,
+                            hint: 'Search modules',
                             onChanged: _searchChanged,
-                            decoration: InputDecoration(
-                              hintText: 'Search modules',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: _searchController.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        _searchChanged('');
-                                      },
-                                      icon: const Icon(Icons.close),
-                                    ),
-                            ),
                           ),
                           const SizedBox(height: AppSpace.lg),
                           if (snapshot.connectionState ==

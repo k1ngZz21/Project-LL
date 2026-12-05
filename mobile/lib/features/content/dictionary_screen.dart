@@ -7,6 +7,7 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
@@ -121,6 +122,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 26, 20, 32),
       children: [
         Center(
@@ -212,14 +214,16 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      TextField(
+                      LearnLiteSearchField(
                         controller: _queryController,
-                        textInputAction: TextInputAction.search,
+                        hint: 'Enter a word or phrase',
                         onSubmitted: (_) => _search(),
-                        decoration: const InputDecoration(
-                          hintText: 'Enter a word or phrase',
-                          prefixIcon: Icon(Icons.search_rounded),
-                        ),
+                        // Clearing ends the search: back to the start view.
+                        onCleared: () => setState(() {
+                          _hasSearched = false;
+                          _results = const [];
+                          _errorMessage = null;
+                        }),
                       ),
                       const SizedBox(height: 14),
                       LearnLiteButton(
