@@ -102,4 +102,13 @@ if ($Web) {
     $env:CORS_ORIGINS = ""
 }
 
-& $python -m uvicorn learnlite_api.main:app --host $BindHost --port $Port
+# uvicorn writes its normal log ("INFO: Started server process") to stderr.
+# In Windows PowerShell 5.1, with "Stop" above and the output redirected (as
+# the start-up task does into server.log), the first stderr line becomes a
+# fatal NativeCommandError and the server is killed at once. So: errors are
+# not fatal here, stderr lines are logged as plain text, and uvicorn's own
+# exit code is passed on, so the task still sees a real failure.
+$ErrorActionPreference = "Continue"
+& $python -m uvicorn learnlite_api.main:app --host $BindHost --port $Port 2>&1 |
+    ForEach-Object { "$_" }
+exit $LASTEXITCODE
