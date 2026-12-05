@@ -9,7 +9,6 @@ import '../../core/user_message.dart';
 import '../../core/workbook_modules.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/answer_option_tile.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -596,11 +595,11 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                         segments: const [
                           ButtonSegment(
                             value: false,
-                            label: Text('English → Subanen'),
+                            label: Text('English to Subanen'),
                           ),
                           ButtonSegment(
                             value: true,
-                            label: Text('Subanen → English'),
+                            label: Text('Subanen to English'),
                           ),
                         ],
                         selected: {_identify},
@@ -917,7 +916,6 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                   ],
                 ),
               ),
-              const DecorativeBorder(height: 8),
             ],
           ),
         ),
@@ -954,11 +952,11 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                 children: [
                   Icon(
                     selectedIsCorrect
-                        ? Icons.celebration_rounded
+                        ? Icons.check_circle_rounded
                         : Icons.lightbulb_outline_rounded,
                     color: selectedIsCorrect
                         ? AppColors.success
-                        : AppColors.primary,
+                        : AppColors.danger,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -1057,7 +1055,9 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               response.isCorrect
-                                  ? '${response.english}: ${response.selectedAnswer} ✓'
+                                  // Words, not "✓": Noto Sans has no check
+                                  // mark glyph, and TalkBack reads the word.
+                                  ? '${response.english}: ${response.selectedAnswer} (correct)'
                                   : '${response.english}: ${response.selectedAnswer} '
                                         '(correct: ${response.correctAnswer})',
                             ),
@@ -1172,13 +1172,11 @@ class _FlashcardFace extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     return LearnLiteCard(
       backgroundColor: dark ? AppColors.charcoal : AppColors.white,
-      borderRadius: 24,
       elevated: true,
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (dark) const DecorativeBorder(height: 8),
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 200),
             child: Padding(
@@ -1231,7 +1229,6 @@ class _FlashcardFace extends StatelessWidget {
               ),
             ),
           ),
-          if (!dark) const DecorativeBorder(height: 8),
         ],
       ),
     );

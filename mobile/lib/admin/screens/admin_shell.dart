@@ -408,15 +408,17 @@ class _Sidebar extends StatelessWidget {
     for (final item in items) {
       groups.putIfAbsent(item.group, () => []).add(item);
     }
+    // Black like the learner app's top bar; text and icons switch to the
+    // on-dark colours for everything inside.
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: GlassTokens.panel.withValues(alpha: 0.88),
-        border: const Border(right: BorderSide(color: GlassTokens.hairline)),
-      ),
-      child: Column(
+      decoration: const BoxDecoration(color: GlassTokens.sidebar),
+      child: IconTheme.merge(
+        data: const IconThemeData(color: GlassTokens.onDark),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: GlassTokens.onDark),
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const WovenBand(height: 3),
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 22, 20, 8),
             child: Row(
@@ -432,7 +434,15 @@ class _Sidebar extends StatelessWidget {
                         style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
                       ),
                       SizedBox(height: 2),
-                      Text('ADMIN CONSOLE', style: GlassTokens.overline),
+                      Text(
+                        'ADMIN CONSOLE',
+                        style: TextStyle(
+                          color: GlassTokens.goldOnDark,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.4,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -449,8 +459,8 @@ class _Sidebar extends StatelessWidget {
                     child: Text(
                       entry.key.toUpperCase(),
                       style: GlassTokens.overline.copyWith(
-                        color: GlassTokens.textMuted.withValues(alpha: 0.55),
-                        fontSize: 10.5,
+                        color: GlassTokens.onDarkMuted,
+                        fontSize: 11,
                       ),
                     ),
                   ),
@@ -470,7 +480,9 @@ class _Sidebar extends StatelessWidget {
           ),
           Container(
             padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: GlassTokens.hairline))),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: GlassTokens.onDark.withValues(alpha: 0.12))),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -493,7 +505,7 @@ class _Sidebar extends StatelessWidget {
                             Text(
                               identity.rolesLabel,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11.5, color: GlassTokens.accent),
+                              style: const TextStyle(fontSize: 12, color: GlassTokens.goldOnDark),
                             ),
                         ],
                       ),
@@ -510,6 +522,8 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+        ),
       ),
     );
   }
@@ -530,12 +544,11 @@ class _Avatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: GlassTokens.accentGradient,
-        border: Border.all(color: GlassTokens.accent.withValues(alpha: 0.6)),
+        color: GlassTokens.accent2,
       ),
       child: Text(
         letter,
-        style: TextStyle(fontWeight: FontWeight.w800, color: GlassTokens.accent, fontSize: size * 0.4),
+        style: TextStyle(fontWeight: FontWeight.w700, color: Colors.white, fontSize: size * 0.4),
       ),
     );
   }
@@ -564,7 +577,6 @@ class _ServerPill extends StatelessWidget {
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,
-            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 6)],
           ),
         ),
         const SizedBox(width: 9),
@@ -575,7 +587,7 @@ class _ServerPill extends StatelessWidget {
             store.config.normalizedBaseUrl.replaceFirst(RegExp('^https?://'), ''),
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 11, color: GlassTokens.textMuted),
+            style: const TextStyle(fontSize: 12, color: GlassTokens.onDarkMuted),
           ),
         ),
       ],
@@ -621,12 +633,11 @@ class _NavTileState extends State<_NavTile> {
             padding: const EdgeInsets.fromLTRB(0, 10, 12, 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-              gradient: selected
-                  ? LinearGradient(
-                      colors: [GlassTokens.accent.withValues(alpha: 0.14), GlassTokens.accent.withValues(alpha: 0.02)],
-                    )
+              color: selected
+                  ? GlassTokens.onDark.withValues(alpha: 0.10)
+                  : _hover
+                  ? GlassTokens.onDark.withValues(alpha: 0.05)
                   : null,
-              color: !selected && _hover ? Colors.white.withValues(alpha: 0.04) : null,
             ),
             child: Row(
               children: [
@@ -637,11 +648,11 @@ class _NavTileState extends State<_NavTile> {
                   height: 18,
                   margin: const EdgeInsets.only(right: 11),
                   decoration: BoxDecoration(
-                    color: selected ? GlassTokens.accent : Colors.transparent,
+                    color: selected ? GlassTokens.goldOnDark : Colors.transparent,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                Icon(item.icon, size: 19, color: selected ? GlassTokens.accent : GlassTokens.textMuted),
+                Icon(item.icon, size: 19, color: selected ? GlassTokens.goldOnDark : GlassTokens.onDarkMuted),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -649,12 +660,12 @@ class _NavTileState extends State<_NavTile> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected || _hover ? GlassTokens.text : GlassTokens.textMuted,
+                      color: selected || _hover ? GlassTokens.onDark : GlassTokens.onDarkMuted,
                     ),
                   ),
                 ),
                 if (badge > 0)
-                  ExcludeSemantics(child: GlassBadge(label: '$badge', color: GlassTokens.warning)),
+                  ExcludeSemantics(child: GlassBadge(label: '$badge', color: GlassTokens.goldOnDark)),
               ],
             ),
           ),
@@ -869,10 +880,10 @@ class _SearchButton extends StatelessWidget {
       label: 'Search or jump to a page (Ctrl+K)',
       excludeSemantics: true,
       child: Material(
-        color: Colors.black.withValues(alpha: 0.2),
+        color: GlassTokens.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          side: const BorderSide(color: GlassTokens.hairline),
         ),
         child: InkWell(
           onTap: onTap,
@@ -892,7 +903,7 @@ class _SearchButton extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                    border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.16)),
                   ),
                   child: const Text('Ctrl K', style: TextStyle(fontSize: 11, color: GlassTokens.textMuted)),
                 ),

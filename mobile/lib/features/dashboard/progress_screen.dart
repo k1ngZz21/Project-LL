@@ -1,17 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
+import '../../app/app_theme.dart';
 import '../../app/responsive_layout.dart';
 import '../../core/display_format.dart';
 import '../../core/user_message.dart';
 import '../../core/learning_snapshot.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/loading_indicator.dart';
-import '../../widgets/pressable.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
@@ -123,10 +122,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
         final horizontalPadding = ResponsiveLayout.horizontalPadding(
           constraints.maxWidth,
         );
-        final columns = constraints.maxWidth >= 900 ? 4 : 2;
-        final contentWidth = (constraints.maxWidth - horizontalPadding * 2)
-            .clamp(0.0, ResponsiveLayout.contentMaxWidth);
-        final metricWidth = (contentWidth - 12 * (columns - 1)) / columns;
 
         return ListView(
           padding: EdgeInsets.fromLTRB(
@@ -148,45 +143,8 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       title: 'Your learning progress',
                       subtitle: 'Every lesson builds a stronger foundation.',
                     ),
-                    const SizedBox(height: 14),
-                    EntranceFade(
-                      child: _LevelHeroCard(snapshot: widget.snapshot),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        _ProgressMetric(
-                          width: metricWidth,
-                          icon: Icons.auto_stories_rounded,
-                          label: 'Lessons completed',
-                          value: '${widget.snapshot.completedLessons}',
-                          tone: IconBadgeTone.red,
-                        ),
-                        _ProgressMetric(
-                          width: metricWidth,
-                          icon: Icons.bolt_rounded,
-                          label: 'Experience points',
-                          value: '${widget.snapshot.xp}',
-                          tone: IconBadgeTone.gold,
-                        ),
-                        _ProgressMetric(
-                          width: metricWidth,
-                          icon: Icons.local_fire_department_rounded,
-                          label: 'Current streak',
-                          value: dayCount(widget.snapshot.streak),
-                          tone: IconBadgeTone.red,
-                        ),
-                        _ProgressMetric(
-                          width: metricWidth,
-                          icon: Icons.stars_rounded,
-                          label: 'Level',
-                          value: '${widget.snapshot.userLevel}',
-                          tone: IconBadgeTone.gold,
-                        ),
-                      ],
-                    ),
+                    const SizedBox(height: AppSpace.lg),
+                    _LevelHeroCard(snapshot: widget.snapshot),
                     const SizedBox(height: 24),
                     DailyEngagementCard(
                       rewardsFuture: _rewardsFuture,
@@ -197,7 +155,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       title: 'Progress by module',
                       trailing: TextButton(
                         onPressed: widget.onOpenRewards,
-                        child: const Text('Badges & certificates'),
+                        child: const Text('Rewards'),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -368,72 +326,68 @@ class _LevelHeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final levelXp = snapshot.xp.remainder(100);
+    final lessons = snapshot.completedLessons == 1 ? 'lesson' : 'lessons';
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.all(AppSpace.xl - 4),
       elevated: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
+          ScoreRing(
+            progress: levelXp / 100,
+            size: 96,
+            color: AppColors.gold,
+            trackColor: AppColors.white.withValues(alpha: 0.1),
+            // Scales down inside the fixed ring at large text sizes.
+            center: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'LEVEL',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: AppColors.white.withValues(alpha: 0.6),
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  Text(
+                    '${snapshot.userLevel}',
+                    style: textTheme.headlineMedium?.copyWith(
+                      color: AppColors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ScoreRing(
-                  progress: levelXp / 100,
-                  size: 96,
-                  color: AppColors.gold,
-                  trackColor: AppColors.white.withValues(alpha: 0.1),
-                  center: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'LEVEL',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: AppColors.white.withValues(alpha: 0.6),
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      Text(
-                        '${snapshot.userLevel}',
-                        style: textTheme.headlineMedium?.copyWith(
-                          color: AppColors.white,
-                        ),
-                      ),
-                    ],
+                Text(
+                  '$levelXp / 100 XP',
+                  style: textTheme.titleLarge?.copyWith(color: AppColors.gold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'toward Level ${snapshot.userLevel + 1}',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: AppColors.white.withValues(alpha: 0.7),
                   ),
                 ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$levelXp / 100 XP',
-                        style: textTheme.titleLarge?.copyWith(
-                          color: AppColors.gold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'toward Level ${snapshot.userLevel + 1}',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: AppColors.white.withValues(alpha: 0.7),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      StatusPill(
-                        icon: Icons.local_fire_department_rounded,
-                        label: '${dayCount(snapshot.streak)} streak',
-                        tone: IconBadgeTone.dark,
-                      ),
-                    ],
+                const SizedBox(height: AppSpace.md),
+                Text(
+                  '${snapshot.xp} XP in total · '
+                  '${snapshot.completedLessons} $lessons completed',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: AppColors.white,
                   ),
                 ),
               ],
             ),
           ),
-          const DecorativeBorder(height: 8),
         ],
       ),
     );
@@ -475,57 +429,6 @@ class _ScoreBadge extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ProgressMetric extends StatelessWidget {
-  const _ProgressMetric({
-    required this.width,
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.tone,
-  });
-
-  final double width;
-  final IconData icon;
-  final String label;
-  final String value;
-  final IconBadgeTone tone;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: LearnLiteCard(
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        children: [
-          IconBadge(icon: icon, tone: tone, size: 40),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                Text(
-                  label,
-                  maxLines: 2,
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: AppColors.inkSoft),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 class _ModuleProgressCard extends StatelessWidget {

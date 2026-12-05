@@ -70,7 +70,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Choose the Subanen form for'), findsOneWidget);
 
-    await tester.tap(find.text('Subanen → English'));
+    await tester.tap(find.text('Subanen to English'));
     await tester.pumpAndSettle();
     expect(find.text('Choose the English meaning of'), findsOneWidget);
 
@@ -142,6 +142,13 @@ void main() {
     expect(gateway.vocabularyQuizAttempts.single.category, 'Nature');
     expect(find.text('Result saved to your quiz history.'), findsOneWidget);
     expect(find.textContaining('Quiz history'), findsOneWidget);
+
+    // Each answer is marked in words, not with "✓" (not in Noto Sans).
+    await tester.ensureVisible(find.byType(ExpansionTile).first);
+    await tester.tap(find.byType(ExpansionTile).first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('✓'), findsNothing);
+    expect(find.textContaining(RegExp(r'\(correct(: .+)?\)$')), findsWidgets);
   });
 }
 

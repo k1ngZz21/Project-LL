@@ -6,11 +6,9 @@ import '../../core/avatar_design.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learner_avatar.dart';
-import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/loading_indicator.dart';
-import '../../widgets/pressable.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
@@ -84,20 +82,15 @@ class _AvatarScreenState extends State<AvatarScreen> {
                   children: [
                     const SectionHeader(title: 'My Avatar'),
                     const SizedBox(height: 14),
-                    EntranceFade(
-                      child: _ProfileHero(
-                        profile: widget.profile,
-                        levelProgress: levelProgress,
-                        onEditCharacter: widget.onEditCharacter,
-                      ),
+                    _ProfileHero(
+                      profile: widget.profile,
+                      levelProgress: levelProgress,
+                      onEditCharacter: widget.onEditCharacter,
                     ),
                     const SizedBox(height: 16),
-                    EntranceFade(
-                      delayIndex: 1,
-                      child: _AvatarStats(
-                        profile: widget.profile,
-                        rewardsFuture: _rewardsFuture,
-                      ),
+                    _AvatarStats(
+                      profile: widget.profile,
+                      rewardsFuture: _rewardsFuture,
                     ),
                     if (widget.onOpenRewards != null) ...[
                       const SizedBox(height: 12),
@@ -133,25 +126,6 @@ class _AvatarScreenState extends State<AvatarScreen> {
                         ],
                       ),
                     ),
-                    if (widget.onSignOut != null) ...[
-                      const SizedBox(height: 16),
-                      LearnLiteButton(
-                        label: 'Sign out',
-                        icon: Icons.logout_rounded,
-                        variant: LearnLiteButtonVariant.outlined,
-                        onPressed: () async {
-                          try {
-                            await widget.onSignOut!();
-                          } on AuthFailure catch (error) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(error.message)),
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -240,7 +214,6 @@ class _ProfileHero extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const DecorativeBorder(height: 8),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
             child: Column(

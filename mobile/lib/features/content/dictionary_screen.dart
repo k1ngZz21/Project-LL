@@ -183,10 +183,9 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           ),
                           const Padding(
                             padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: IconBadge(
-                              icon: Icons.arrow_forward_rounded,
-                              tone: IconBadgeTone.dark,
-                              size: 34,
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              color: AppColors.gray,
                             ),
                           ),
                           Expanded(

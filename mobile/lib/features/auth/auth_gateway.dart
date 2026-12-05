@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart'
     show kReleaseMode, visibleForTesting;
@@ -9,6 +10,8 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/pdf_exporter.dart';
+import '../../core/pdf_fonts.dart';
 import '../../core/vocabulary_pdf.dart';
 
 import 'package:sqflite/sqflite.dart';
@@ -16,6 +19,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/bundled_learning_content.dart';
 import '../../core/dashboard_message.dart';
+import '../../core/learner_backup.dart';
+import '../../core/learner_cloud_store.dart';
 import '../../core/learning_database.dart';
 import '../../core/local_day.dart';
 import '../../core/offline_content_store.dart';
@@ -42,11 +47,23 @@ class FirebaseAuthGateway
     this.firebaseAuth,
     LearningDatabase? database,
     this.initializationError,
+    this.cloudStore,
     @visibleForTesting this.testOwnerUid,
   }) : _database = database ?? LearningDatabase.instance,
        super();
 
   final FirebaseAuth? firebaseAuth;
+
+  /// Online copy of each account's profile and progress, so they survive a
+  /// reinstall or a new phone. `null` keeps everything on this phone only.
+  final LearnerCloudStore? cloudStore;
+
+  /// Accounts whose online backup was merged in this app session.
+  final Set<String> _cloudRestored = {};
+  DateTime? _cloudRestoreFailedAt;
+  Future<void> _cloudSyncQueue = Future.value();
+  Timer? _cloudPushTimer;
+  String? _cloudPushUid;
 
   /// Tests only: the local learner that owns progress when no Firebase user
   /// is signed in. The app never sets it, so without a signed-in account
@@ -89,7 +106,10 @@ class FirebaseAuthGateway
   late final ServerContentSync contentSync = ServerContentSync(
     database: _database,
     idTokenProvider: tutorIdToken,
-    progressReport: _progressReport,
+    // Off by default: no learner progress is sent to the classroom server.
+    progressReport: ServerContentSync.progressReportsEnabled
+        ? _progressReport
+        : null,
   );
 
   /// The signed-in learner's summary for the classroom server (D8). Guests
@@ -103,22 +123,64 @@ class FirebaseAuthGateway
     );
   }
 
+  /// An ID token for the classroom server, which accepts only tokens whose
+  /// `email_verified` claim is true.
+  ///
+  /// Both the local [User.emailVerified] flag and a cached ID token keep the
+  /// value from when they were issued: an account verified later (from the
+  /// email link, on another device, or by an administrator) still looks
+  /// unverified until they refresh. So an unverified flag is reloaded from
+  /// Firebase first, and a token that still carries the old claim is
+  /// replaced with a fresh one.
   @override
   Future<String?> tutorIdToken() async {
-    final user = firebaseAuth?.currentUser;
-    if (user == null) {
+    final auth = firebaseAuth;
+    var user = auth?.currentUser;
+    if (auth == null || user == null) {
       throw const AuthFailure('Sign in to use the AI Tutor.');
     }
-    if (!user.emailVerified) {
-      throw const AuthFailure('Verify your email before using the AI Tutor.');
-    }
     try {
-      return await user.getIdToken();
+      var forceRefresh = false;
+      if (!user.emailVerified) {
+        await user.reload();
+        user = auth.currentUser;
+        if (user == null) {
+          throw const AuthFailure('Your session expired. Sign in again.');
+        }
+        if (!user.emailVerified) {
+          throw const AuthFailure(
+            'Verify your email before using the AI Tutor.',
+          );
+        }
+        forceRefresh = true;
+      }
+      var token = await user.getIdToken(forceRefresh);
+      if (!forceRefresh && token != null && !_tokenSaysVerified(token)) {
+        token = await user.getIdToken(true);
+      }
+      return token;
     } on FirebaseAuthException catch (error) {
       throw AuthFailure(
         _firebaseErrorMessage(_codeOf(error)),
         isOffline: _codeOf(error) == 'network-request-failed',
       );
+    }
+  }
+
+  /// Whether a Firebase ID token's `email_verified` claim is true. The
+  /// payload is only read here, not trusted: the server verifies the token.
+  /// An unreadable token counts as unverified, so a fresh one is fetched.
+  static bool _tokenSaysVerified(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final payload = utf8.decode(
+        base64Url.decode(base64Url.normalize(parts[1])),
+      );
+      final claims = jsonDecode(payload);
+      return claims is Map && claims['email_verified'] == true;
+    } on FormatException {
+      return false;
     }
   }
 
@@ -186,11 +248,101 @@ class FirebaseAuthGateway
       ..lap('firebase init')
       ..report();
 
+    LearnerCloudStore? cloudStore;
+    if (auth != null) {
+      try {
+        final firestore = FirebaseFirestore.instanceFor(app: auth.app);
+        // Every read goes to the server, so an offline phone never mistakes
+        // a stale cache for the account's backup.
+        firestore.settings = const Settings(persistenceEnabled: false);
+        cloudStore = FirestoreLearnerCloudStore(firestore);
+      } on Object catch (error) {
+        appLog('LearnLite: online backup unavailable (${error.runtimeType})');
+      }
+    }
+
     return FirebaseAuthGateway(
       firebaseAuth: auth,
       database: database,
       initializationError: authError,
+      cloudStore: cloudStore,
     );
+  }
+
+  static const _cloudTimeout = Duration(seconds: 10);
+
+  /// Pulls the account's online backup, merges it into this phone, then
+  /// uploads the merged result when it differs. Runs one at a time. It
+  /// always reads before it writes, so a freshly installed, empty phone can
+  /// never overwrite the backup.
+  Future<void> _syncWithCloud(String uid) {
+    final store = cloudStore;
+    if (store == null) return Future.value();
+    final run = _cloudSyncQueue.then((_) async {
+      final remote = await store.read(uid).timeout(_cloudTimeout);
+      if (remote != null) await _database.mergeLearnerBackup(uid, remote);
+      final local = await _database.exportLearnerBackup(uid);
+      if (remote == null || jsonEncode(remote) != jsonEncode(local)) {
+        await store.write(uid, local).timeout(_cloudTimeout);
+      }
+    });
+    _cloudSyncQueue = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// The signed-in account, when it may use the online backup
+  /// (firestore.rules accept only verified accounts).
+  User? get _cloudUser {
+    final user = firebaseAuth?.currentUser;
+    return cloudStore == null || user == null || !user.emailVerified
+        ? null
+        : user;
+  }
+
+  /// Restores the account's online backup once per app session, before the
+  /// profile is read. Offline, the phone's own data is used and the restore
+  /// is retried a minute later.
+  Future<void> _restoreFromCloud() async {
+    final user = _cloudUser;
+    if (user == null || _cloudRestored.contains(user.uid)) return;
+    final failedAt = _cloudRestoreFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < const Duration(minutes: 1)) {
+      return;
+    }
+    try {
+      await _syncWithCloud(user.uid);
+      _cloudRestored.add(user.uid);
+      _cloudRestoreFailedAt = null;
+    } on Object catch (error) {
+      _cloudRestoreFailedAt = DateTime.now();
+      appLog('LearnLite: online backup not restored (${error.runtimeType})');
+    }
+  }
+
+  /// Uploads the account's changes a few seconds after the last one.
+  void _scheduleCloudPush() {
+    final user = _cloudUser;
+    if (user == null) return;
+    _cloudPushTimer?.cancel();
+    _cloudPushUid = user.uid;
+    _cloudPushTimer = Timer(const Duration(seconds: 3), () {
+      unawaited(_flushCloudPush());
+    });
+  }
+
+  Future<void> _flushCloudPush() async {
+    _cloudPushTimer?.cancel();
+    _cloudPushTimer = null;
+    final uid = _cloudPushUid;
+    _cloudPushUid = null;
+    if (uid == null) return;
+    try {
+      await _syncWithCloud(uid);
+      _cloudRestored.add(uid);
+    } on Object catch (error) {
+      appLog('LearnLite: online backup not saved (${error.runtimeType})');
+    }
   }
 
   @override
@@ -215,6 +367,7 @@ class FirebaseAuthGateway
       entityId: category,
       eventData: attempt.toHistoryJson(),
     );
+    _scheduleCloudPush();
     return attempt;
   }
 
@@ -339,6 +492,7 @@ class FirebaseAuthGateway
       'key': _tutorStateKey(uid),
       'value': state.encode(),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+    _scheduleCloudPush();
   }
 
   @override
@@ -440,6 +594,9 @@ class FirebaseAuthGateway
       email: user.email ?? '',
       fullName: user.displayName ?? '',
     );
+    // Before anything is read: a reinstalled app gets the account's
+    // username, avatar and progress back here.
+    await _restoreFromCloud();
     await _capturePreviousActive(user.uid);
     await _database.recordLearnerLogin(uid: user.uid, email: user.email ?? '');
     final row = await _database.learner(user.uid);
@@ -480,6 +637,73 @@ class FirebaseAuthGateway
         _firebaseErrorMessage(_codeOf(error)),
         isOffline: _codeOf(error) == 'network-request-failed',
       );
+    }
+  }
+
+  /// Deletes the signed-in Firebase account after checking its password,
+  /// then erases that account's records from this phone. Guest progress,
+  /// other accounts and the lessons stay. Needs internet; nothing is
+  /// erased locally unless Firebase deleted the account.
+  @override
+  Future<void> deleteAccount({required String currentPassword}) async {
+    final auth = firebaseAuth;
+    if (auth == null) throw AuthFailure(_configurationError);
+    final user = _requireUser();
+    final uid = user.uid;
+    final email = user.email;
+    if (email == null || email.isEmpty) {
+      throw const AuthFailure('This account does not have an email address.');
+    }
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: currentPassword),
+      );
+      _cloudPushTimer?.cancel();
+      _cloudPushUid = null;
+      final store = cloudStore;
+      if (store != null) {
+        try {
+          await store.delete(uid).timeout(_cloudTimeout);
+        } on Object catch (error) {
+          appLog(
+            'LearnLite: online backup not deleted (${error.runtimeType})',
+          );
+          throw const AuthFailure(
+            'Your saved progress online could not be deleted, so the account '
+            'was kept. Check your internet connection and try again.',
+          );
+        }
+      }
+      await user.delete();
+    } on FirebaseAuthException catch (error) {
+      final code = _codeOf(error);
+      if (code == 'wrong-password' ||
+          code == 'invalid-credential' ||
+          code == 'invalid-login-credentials') {
+        throw const AuthFailure('Your password is incorrect.');
+      }
+      throw AuthFailure(
+        _firebaseErrorMessage(code),
+        isOffline: code == 'network-request-failed',
+      );
+    }
+    _previousActiveByUid.remove(uid);
+    try {
+      await _database.deleteLearnerData(uid);
+    } on Object catch (error) {
+      appLog(
+        'LearnLite: local data of a deleted account not erased '
+        '(${error.runtimeType})',
+      );
+      throw const AuthFailure(
+        'Your account was deleted, but some of its progress could not be '
+        'removed from this phone.',
+      );
+    } finally {
+      // Firebase normally signs a deleted user out; make sure of it.
+      try {
+        await auth.signOut();
+      } on Object catch (_) {}
     }
   }
 
@@ -535,6 +759,7 @@ class FirebaseAuthGateway
       'outfit_color': profile.outfitColor,
       'avatar_completed': profile.avatarCompleted ? 1 : 0,
     });
+    _scheduleCloudPush();
     final row = await _database.learner(user.uid);
     if (row == null) {
       throw const AuthFailure('Your learner profile could not be saved.');
@@ -565,6 +790,7 @@ class FirebaseAuthGateway
   ) async {
     final uid = await _ownerUid();
     await _database.startLesson(uid, moduleId, lessonIndex);
+    _scheduleCloudPush();
     return fetchModule(moduleId);
   }
 
@@ -575,6 +801,7 @@ class FirebaseAuthGateway
   ) async {
     final uid = await _ownerUid();
     await _database.completeLesson(uid, moduleId, lessonIndex);
+    _scheduleCloudPush();
     return fetchModule(moduleId);
   }
 
@@ -590,6 +817,7 @@ class FirebaseAuthGateway
       lessonIndex,
       answers,
     );
+    _scheduleCloudPush();
     return QuizResult.fromJson(result);
   }
 
@@ -731,7 +959,7 @@ class FirebaseAuthGateway
     if (certificate.isEmpty) {
       throw const AuthFailure('This certificate is not available locally.');
     }
-    final document = pw.Document();
+    final document = pw.Document(theme: await learnLitePdfTheme());
     document.addPage(
       pw.Page(
         build: (_) => pw.Center(
@@ -743,11 +971,13 @@ class FirebaseAuthGateway
               pw.Text('Certificate of Completion'),
               pw.SizedBox(height: 20),
               pw.Text(
-                certificate.single.learnerName,
+                pdfSafeText(certificate.single.learnerName),
                 style: pw.TextStyle(fontSize: 24),
               ),
               pw.SizedBox(height: 12),
-              pw.Text('completed ${certificate.single.moduleTitle}'),
+              pw.Text(
+                pdfSafeText('completed ${certificate.single.moduleTitle}'),
+              ),
               pw.SizedBox(height: 28),
               pw.Text(localDateKey(certificate.single.issuedAt)),
             ],
@@ -814,6 +1044,7 @@ class FirebaseAuthGateway
       learned: learned,
       bookmarked: bookmarked,
     );
+    _scheduleCloudPush();
   }
 
   @override
@@ -1126,6 +1357,8 @@ class FirebaseAuthGateway
   Future<void> signOut() async {
     final auth = firebaseAuth;
     if (auth == null) throw AuthFailure(_configurationError);
+    // Sends unsaved changes online while the account can still write them.
+    if (_cloudPushUid != null) await _flushCloudPush();
     try {
       await auth.signOut();
     } on FirebaseAuthException catch (error) {
@@ -1377,6 +1610,10 @@ class UnavailableAuthGateway implements AuthGateway {
     required String currentPassword,
     required String newPassword,
   }) => Future.error(_failure);
+
+  @override
+  Future<void> deleteAccount({required String currentPassword}) =>
+      Future.error(_failure);
 
   @override
   Future<List<LearningModule>> fetchModules({String search = ''}) =>

@@ -50,6 +50,13 @@ $env:FIREBASE_PROJECT_ID = "learnlite-f1dd5"
 $env:FIREBASE_ADMIN_UIDS = $AdminUids
 $env:LEARNLITE_ADMIN_ROUTES = "true"
 $env:LEARNLITE_LEGACY_ROUTES = "false"
+# Low-memory classroom computers (about 8 GB RAM): when this server starts
+# Ollama itself, keep only one model in memory and answer one request at a
+# time, so loading qwen2.5:3b does not push the computer into swapping.
+# An Ollama already running (for example from its tray app) keeps its own
+# settings. Values already set in the environment are kept.
+if (-not $env:OLLAMA_MAX_LOADED_MODELS) { $env:OLLAMA_MAX_LOADED_MODELS = "1" }
+if (-not $env:OLLAMA_NUM_PARALLEL) { $env:OLLAMA_NUM_PARALLEL = "1" }
 # Optional, enables revoked-token checks: path to a Firebase service-account
 # JSON kept outside git and OneDrive (OWNER_ACTIONS.md §7).
 # $env:FIREBASE_ADMIN_CREDENTIALS = "C:\secure\learnlite-admin.json"

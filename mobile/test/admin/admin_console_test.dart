@@ -1414,7 +1414,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ana@learnlite.test · @ana'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp(r'^Numbers: 0/5')), findsOneWidget);
-      expect(find.text('water → sawa (3×)'), findsOneWidget);
+      expect(find.text('water: sawa (3×)'), findsOneWidget);
     });
 
     testWidgets('explains an empty list', (tester) async {

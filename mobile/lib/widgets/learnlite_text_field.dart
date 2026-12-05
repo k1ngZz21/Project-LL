@@ -46,6 +46,12 @@ class LearnLiteTextField extends StatelessWidget {
       obscureText: obscureText,
       maxLines: obscureText ? 1 : maxLines,
       maxLength: maxLength,
+      // The counter appears only near the limit; below that it is noise.
+      buildCounter:
+          (context, {required currentLength, required isFocused, maxLength}) =>
+              maxLength == null || currentLength < maxLength * 0.9
+              ? null
+              : Text('$currentLength/$maxLength'),
       enabled: enabled,
       onChanged: onChanged,
       validator: validator,
@@ -53,7 +59,9 @@ class LearnLiteTextField extends StatelessWidget {
         labelText: label,
         hintText: hint,
         helperText: helperText,
-        helperMaxLines: 2,
+        // Room for the whole hint: the username hint needs 3-4 lines on a
+        // 320-390 px phone, and more with large system text.
+        helperMaxLines: 10,
         errorMaxLines: 2,
         prefixIcon: prefixIcon == null ? null : Icon(prefixIcon),
         suffixIcon: suffixIcon,

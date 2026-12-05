@@ -16,7 +16,10 @@ abstract final class AppColors {
   static const gold = Color(0xFFF5C518);
   static const white = Color(0xFFFFFFFF);
   static const lightPink = Color(0xFFFDE8E8);
-  static const gray = Color(0xFF7A7368);
+
+  /// Secondary text. At least 4.5:1 on every light surface (WCAG 2.2 AA,
+  /// 1.4.3); was #7A7368 (4.25:1 on cream).
+  static const gray = Color(0xFF685F55);
   static const border = Color(0xFFEADFCC);
 
   // Derived tones.
@@ -27,7 +30,8 @@ abstract final class AppColors {
   static const inkSoft = Color(0xFF5C544B);
 
   /// Deep gold for gold text on light surfaces (readable contrast).
-  static const goldDeep = Color(0xFF9A6B00);
+  /// At least 4.5:1 on every light surface; was #9A6B00 (4.26:1 on cream).
+  static const goldDeep = Color(0xFF805800);
 
   /// Pale gold wash for highlights and XP chips.
   static const goldSoft = Color(0xFFFFF3C4);
@@ -44,4 +48,14 @@ abstract final class AppColors {
 
   /// Warm shadow tint so elevation reads as depth, not grey dirt.
   static const shadow = Color(0xFF5A3A1A);
+
+  // Semantic roles. Aliases of the colours above, so no new hue appears.
+  /// Errors and destructive actions. Deeper than [primary] so an error never
+  /// looks like the main call to action. Always paired with an icon or text.
+  static const danger = redDark;
+  static const dangerSoft = lightPink;
+
+  /// Cautions (text on light surfaces).
+  static const warning = goldDeep;
+  static const warningSoft = goldSoft;
 }

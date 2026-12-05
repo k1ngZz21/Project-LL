@@ -252,6 +252,9 @@ class OllamaTutorGateway {
   /// reply is the final checked text, which may differ from the last partial
   /// text. A bridge without the stream endpoint is asked the normal way.
   ///
+  /// [passages] are pieces of the learner's own lessons that match the
+  /// question (at most three are sent); the Tutor answers from them first.
+  ///
   /// [lesson] marks a Learning Room request (the Tutor teaches that lesson's
   /// step), and [level] tells the Tutor how much to explain. Bridges that do
   /// not know these optional fields ignore them.
@@ -261,6 +264,7 @@ class OllamaTutorGateway {
   Future<TutorReply> sendMessages(
     List<TutorMessage> messages, {
     List<Map<String, String>> context = const [],
+    List<Map<String, String>> passages = const [],
     String? language,
     TutorLesson? lesson,
     String? level,
@@ -313,6 +317,7 @@ class OllamaTutorGateway {
     final requestBody = jsonEncode({
       'messages': messages.map((message) => message.toJson()).toList(),
       if (context.isNotEmpty) 'context': context.take(12).toList(),
+      if (passages.isNotEmpty) 'passages': passages.take(3).toList(),
       'language': ?language,
       'level': ?level,
       if (lesson != null) 'lesson': lesson.toJson(),

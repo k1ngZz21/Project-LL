@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:printing/printing.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
-import '../../widgets/decorative_border.dart';
+import '../../core/app_log.dart';
+import '../../core/pdf_exporter.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -12,10 +12,26 @@ import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 
+/// The file name a certificate is saved and shared under. Only letters,
+/// digits and dashes: the id contains the account uid, and some phones
+/// refuse file names with other characters.
+String certificateFilename(LearnerCertificate certificate) {
+  final safeId = certificate.certificateId.replaceAll(
+    RegExp(r'[^A-Za-z0-9-]'),
+    '-',
+  );
+  return 'LearnLite-certificate-$safeId.pdf';
+}
+
 class RewardsScreen extends StatefulWidget {
-  const RewardsScreen({required this.gateway, super.key});
+  const RewardsScreen({
+    required this.gateway,
+    this.exporter = const PdfExporter(),
+    super.key,
+  });
 
   final AuthGateway gateway;
+  final PdfExporter exporter;
 
   @override
   State<RewardsScreen> createState() => _RewardsScreenState();
@@ -35,25 +51,39 @@ class _RewardsScreenState extends State<RewardsScreen> {
     LearnerCertificate certificate, {
     required bool share,
   }) async {
+    if (_busyCertificateId != null) return;
     setState(() => _busyCertificateId = certificate.certificateId);
     try {
       final bytes = await widget.gateway.fetchCertificatePdf(
         certificate.certificateId,
       );
-      final filename = 'LearnLite-certificate-${certificate.certificateId}.pdf';
+      final filename = certificateFilename(certificate);
       if (share) {
-        await Printing.sharePdf(bytes: bytes, filename: filename);
-      } else {
-        await Printing.layoutPdf(name: filename, onLayout: (_) async => bytes);
+        await widget.exporter.share(bytes, filename);
+        return;
+      }
+      final result = await widget.exporter.save(bytes, filename);
+      if (!mounted) return;
+      switch (result.outcome) {
+        case PdfSaveOutcome.savedToDownloads:
+          _showMessage(
+            'Saved to Downloads as ${result.savedName ?? filename}.',
+          );
+        case PdfSaveOutcome.openedPrintDialog:
+        case PdfSaveOutcome.cancelled:
+          break;
       }
     } on AuthFailure catch (error) {
       if (mounted) _showMessage(error.message);
-    } on Exception {
+    } catch (error) {
+      // Not only Exception: a platform Error used to escape here, so the
+      // button did nothing at all (tester report).
+      appLog('Certificate ${share ? 'share' : 'save'} failed: $error');
       if (mounted) {
         _showMessage(
           share
-              ? 'The certificate could not be shared. Try downloading the PDF.'
-              : 'The certificate PDF could not be opened. Try again.',
+              ? 'The certificate could not be shared. Try Download PDF instead.'
+              : 'The certificate could not be saved. Check that your phone has free space, then try again.',
         );
       }
     } finally {
@@ -243,7 +273,6 @@ class _RewardsScreenState extends State<RewardsScreen> {
                   ],
                 ),
               ),
-              const DecorativeBorder(height: 8),
             ],
           ),
         ),
@@ -329,7 +358,6 @@ class _BadgeCard extends StatelessWidget {
     return LearnLiteCard(
       onTap: onTap,
       padding: const EdgeInsets.all(14),
-      elevated: true,
       backgroundColor: AppColors.white,
       borderColor: badge.earned ? AppColors.gold.withValues(alpha: 0.55) : null,
       child: Column(
@@ -394,14 +422,7 @@ class _BadgeMedal extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              gradient: earned
-                  ? const LinearGradient(
-                      colors: [AppColors.gold, Color(0xFFE0A800)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : null,
-              color: earned ? null : AppColors.creamSecondary,
+              color: earned ? AppColors.gold : AppColors.creamSecondary,
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
                 color: earned ? AppColors.primary : AppColors.border,
@@ -476,7 +497,7 @@ class _CertificateCard extends StatelessWidget {
                 onPressed: isBusy ? null : onPreview,
                 child: const Text('Preview'),
               ),
-              FilledButton.tonal(
+              FilledButton(
                 onPressed: isBusy ? null : onDownload,
                 child: isBusy
                     ? const SizedBox.square(

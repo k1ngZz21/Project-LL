@@ -3,23 +3,20 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
-import '../../widgets/icon_badge.dart';
-import '../../widgets/learnlite_card.dart';
 import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
-import 'learning_room_screen.dart';
-import 'practice_mode_screen.dart';
-import 'tutor_availability.dart';
 import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart';
 
-/// The AI Tutor's home: the Learning Room, Ask Your Tutor and Practice Mode,
-/// the learner's progress and what to study next.
+/// The AI Tutor opens straight on the conversation.
 ///
-/// Lessons, practice, checking answers and progress all work offline from
-/// the device database. Only the AI explanations and conversation need the
-/// classroom computer, and the screen says so plainly when it is missing.
+/// The Learning Room and Practice Mode are hidden from learners; the
+/// workbook lessons and saved results still guide the Tutor and set the
+/// level. Level and progress sit behind the menu.
+///
+/// Lessons, level and progress all work offline from the device database. Only the conversation needs the classroom computer,
+/// and the chat's status line and notices say so plainly when it is missing.
 class TutorHomeScreen extends StatefulWidget {
   const TutorHomeScreen({
     required this.service,
@@ -49,7 +46,11 @@ class TutorHomeScreen extends StatefulWidget {
 
 class _TutorHomeScreenState extends State<TutorHomeScreen> {
   late final OllamaTutorGateway _gateway;
-  late Future<TutorLearningSnapshot> _snapshot;
+
+  /// The last loaded snapshot. Kept while reloading after a lesson, so the
+  /// conversation on screen is never thrown away.
+  TutorLearningSnapshot? _snapshot;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -60,34 +61,36 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
           idTokenProvider: widget.idTokenProvider ?? () async => null,
           apiBaseUrl: widget.apiBaseUrl,
         );
-    _snapshot = widget.service.load();
-    // The AI is got ready only when the learner opens the Tutor, never at
-    // app start.
-    if (_gateway.configurationMessage == null) {
-      _availability = TutorAvailabilityController.of(_gateway)..attach();
-    }
+    // The conversation gets the AI ready itself, only while it is open,
+    // never at app start.
+    _load();
   }
-
-  /// Null for an unconfigured Tutor (the notice says why).
-  TutorAvailabilityController? _availability;
 
   @override
   void dispose() {
-    _availability?.detach();
     if (widget.gateway == null) _gateway.close();
     super.dispose();
   }
 
-  void _reload() {
-    setState(() {
-      _snapshot = widget.service.load();
-    });
-    widget.onProgressChanged?.call();
+  Future<TutorLearningSnapshot?> _load() async {
+    try {
+      final snapshot = await widget.service.load();
+      if (mounted) {
+        setState(() {
+          _snapshot = snapshot;
+          _failed = false;
+        });
+      }
+      return snapshot;
+    } on Object {
+      if (mounted && _snapshot == null) setState(() => _failed = true);
+      return null;
+    }
   }
 
   /// Saves the chosen level on the device; choosing the suggested level
   /// goes back to following the learner's results.
-  Future<void> _chooseLevel(
+  Future<TutorLearningSnapshot?> _chooseLevel(
     TutorLearningSnapshot snapshot,
     LearnerLevel value,
   ) async {
@@ -102,326 +105,125 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
         );
       }
     }
-    if (mounted) {
-      setState(() {
-        _snapshot = widget.service.load();
-      });
-    }
+    return _load();
   }
 
-  /// Why the AI parts cannot be used, or null when they can be tried.
-  String? get _tutorUnavailable => _gateway.configurationMessage;
-
-  Future<void> _open(Widget screen) async {
-    await Navigator.of(
-      context,
-    ).push<void>(MaterialPageRoute(builder: (_) => screen));
-    if (mounted) _reload();
-  }
-
-  void _openLearningRoom(TutorLearningSnapshot snapshot, LearnerLevel level,
-      {TutorLessonRef? lesson}) {
-    _open(
-      LearningRoomScreen(
-        service: widget.service,
+  void _showLevelAndProgress(TutorLearningSnapshot snapshot) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.cream,
+      builder: (_) => _LevelAndProgressSheet(
         snapshot: snapshot,
-        gateway: _gateway,
-        level: level,
-        tutorUnavailable: _tutorUnavailable,
-        initialLesson: lesson,
+        onLevelChanged: _chooseLevel,
       ),
     );
-  }
-
-  void _openPractice(
-    TutorLearningSnapshot snapshot,
-    LearnerLevel level, {
-    TutorLessonRef? lesson,
-    PracticeSkill? focus,
-    Set<String> focusWords = const {},
-  }) {
-    _open(
-      PracticeModeScreen(
-        service: widget.service,
-        snapshot: snapshot,
-        level: level,
-        initialLesson: lesson,
-        focusSkill: focus,
-        focusWords: focusWords,
-      ),
-    );
-  }
-
-  void _openAsk(LearnerLevel level) {
-    _open(
-      TutorScreen(
-        gateway: _gateway,
-        vocabularyLookup: widget.vocabularyLookup,
-        level: level,
-      ),
-    );
-  }
-
-  void _follow(
-    TutorRecommendation recommendation,
-    TutorLearningSnapshot snapshot,
-    LearnerLevel level,
-  ) {
-    if (recommendation.opensPractice) {
-      _openPractice(
-        snapshot,
-        recommendation.kind == RecommendationKind.challenge
-            ? level.harder
-            : level,
-        lesson: recommendation.topic.lesson,
-        focus: recommendation.kind == RecommendationKind.reviewWords
-            ? null
-            : PracticeSkill.recall,
-        focusWords: {
-          for (final word in recommendation.words)
-            workbookWordKey(word.english, word.subanen),
-        },
-      );
-    } else {
-      _openLearningRoom(snapshot, level, lesson: recommendation.topic.lesson);
-    }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('AI Tutor'), bottom: weaveAppBarBottom),
-    body: SafeArea(
-      child: FutureBuilder<TutorLearningSnapshot>(
-        future: _snapshot,
-        builder: (context, state) {
-          if (state.connectionState != ConnectionState.done) {
-            return const Center(
-              child: InlineSpinner(label: 'Loading your lessons'),
-            );
-          }
-          final snapshot = state.data;
-          if (snapshot == null) {
-            return ErrorState(
-              message: 'Your lessons could not be opened. Try again.',
-              onRetry: _reload,
-            );
-          }
-          return _buildHome(context, snapshot);
-        },
-      ),
-    ),
-  );
-
-  Widget _buildHome(BuildContext context, TutorLearningSnapshot snapshot) {
+  Widget build(BuildContext context) {
+    final snapshot = _snapshot;
+    if (snapshot == null) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('AI Tutor'),
+          bottom: weaveAppBarBottom,
+        ),
+        body: SafeArea(
+          child: _failed
+              ? ErrorState(
+                  message: 'Your lessons could not be opened. Try again.',
+                  onRetry: () {
+                    setState(() => _failed = false);
+                    _load();
+                  },
+                )
+              : const Center(
+                  child: InlineSpinner(label: 'Loading your lessons'),
+                ),
+        ),
+      );
+    }
     // The learner's saved choice, else what their results suggest.
     final level = snapshot.level;
-    final resume = snapshot.resume;
-    final next = snapshot.next;
-    final theme = Theme.of(context);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-          children: [
-            Text('Your personal teacher', style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 6),
-            Text(
-              'Learn a lesson, ask questions, practise, and see what to '
-              'improve next.',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 12),
-            _Notice(
-              message:
-                  _tutorUnavailable ??
-                  'AI explanations come from the classroom computer. '
-                      'Lessons, practice and your progress work offline.',
-              warning: _tutorUnavailable != null,
-            ),
-            if (_availability case final availability?) ...[
-              const SizedBox(height: 8),
-              TutorAvailabilityBanner(controller: availability),
-            ],
-            if (resume != null) ...[
-              const SizedBox(height: 16),
-              LearnLiteCard(
-                key: const ValueKey('tutor-resume'),
-                backgroundColor: AppColors.successSoft,
-                onTap: () =>
-                    _openLearningRoom(snapshot, level, lesson: resume.lesson),
-                child: Row(
-                  children: [
-                    const IconBadge(
-                      icon: Icons.play_arrow_rounded,
-                      tone: IconBadgeTone.dark,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Continue where you left off',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                          Text(
-                            resume.lesson.title,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          Text(
-                            'Step ${resume.position.section + 1} of '
-                            '${LessonSection.values.length}: '
-                            '${LessonSection.values[resume.position.section].label}',
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            _ModeCard(
-              key: const ValueKey('tutor-learning-room'),
-              icon: Icons.school_outlined,
-              title: 'Learning Room',
-              description: 'Step-by-step lessons with a check at the end.',
-              onTap: () => _openLearningRoom(snapshot, level),
-            ),
-            _ModeCard(
-              key: const ValueKey('tutor-ask'),
-              icon: Icons.forum_outlined,
-              title: 'Ask Your Tutor',
-              description: 'Questions and follow-ups, in English, Cebuano or '
-                  'Filipino.',
-              onTap: () => _openAsk(level),
-            ),
-            _ModeCard(
-              key: const ValueKey('tutor-practice'),
-              icon: Icons.quiz_outlined,
-              title: 'Practice Mode',
-              description: 'Quizzes with hints and feedback. Works offline.',
-              onTap: () => _openPractice(snapshot, level),
-            ),
-            if (next != null) ...[
-              LearnLiteCard(
-                key: const ValueKey('tutor-recommendation'),
-                backgroundColor: AppColors.goldSoft,
-                onTap: () => _follow(next, snapshot, level),
-                child: Row(
-                  children: [
-                    const IconBadge(
-                      icon: Icons.lightbulb_outline,
-                      tone: IconBadgeTone.gold,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Recommended next',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: AppColors.goldDeep,
-                            ),
-                          ),
-                          Text(next.title, style: theme.textTheme.titleMedium),
-                          const SizedBox(height: 4),
-                          Text(next.reason),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            const SizedBox(height: 8),
-            _LevelCard(
-              level: level,
-              recommended: snapshot.recommendedLevel,
-              isChosen: snapshot.state.chosenLevel != null,
-              onChanged: (value) => _chooseLevel(snapshot, value),
-            ),
-            const SizedBox(height: 12),
-            _ProgressCard(snapshot: snapshot),
-          ],
+    return TutorScreen(
+      gateway: _gateway,
+      vocabularyLookup: widget.vocabularyLookup,
+      level: level,
+      // The Tutor answers from these lessons and at this level on its own.
+      // The Learning Room and Practice Mode are not offered to learners:
+      // the workbook lessons stay the Tutor's reference, and saved quiz and
+      // practice results still set the level shown under the menu.
+      lessons: snapshot.lessons,
+      title: 'AI Tutor',
+      menuEntries: [
+        TutorMenuEntry(
+          key: const ValueKey('tutor-level-progress'),
+          icon: Icons.insights_outlined,
+          label: 'Level and progress',
+          onSelected: () => _showLevelAndProgress(snapshot),
         ),
-      ),
+      ],
     );
   }
 }
 
-class _Notice extends StatelessWidget {
-  const _Notice({required this.message, required this.warning});
-
-  final String message;
-  final bool warning;
-
-  @override
-  Widget build(BuildContext context) => LearnLiteCard(
-    key: const ValueKey('tutor-availability'),
-    backgroundColor: warning ? AppColors.lightPink : AppColors.cream,
-    padding: const EdgeInsets.all(12),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(
-          warning ? Icons.cloud_off_outlined : Icons.offline_bolt_outlined,
-          color: AppColors.primary,
-        ),
-        const SizedBox(width: 10),
-        Expanded(child: Text(message)),
-      ],
-    ),
-  );
-}
-
-class _ModeCard extends StatelessWidget {
-  const _ModeCard({
-    required this.icon,
-    required this.title,
-    required this.description,
-    required this.onTap,
-    super.key,
+/// Level and progress, behind the Tutor's menu: looked at now and then, not
+/// on every visit.
+class _LevelAndProgressSheet extends StatefulWidget {
+  const _LevelAndProgressSheet({
+    required this.snapshot,
+    required this.onLevelChanged,
   });
 
-  final IconData icon;
-  final String title;
-  final String description;
-  final VoidCallback onTap;
+  final TutorLearningSnapshot snapshot;
+  final Future<TutorLearningSnapshot?> Function(
+    TutorLearningSnapshot snapshot,
+    LearnerLevel value,
+  )
+  onLevelChanged;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: LearnLiteCard(
-      onTap: onTap,
-      child: Row(
-        children: [
-          IconBadge(icon: icon),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(description),
-              ],
-            ),
+  State<_LevelAndProgressSheet> createState() => _LevelAndProgressSheetState();
+}
+
+class _LevelAndProgressSheetState extends State<_LevelAndProgressSheet> {
+  late TutorLearningSnapshot _snapshot = widget.snapshot;
+
+  Future<void> _choose(LearnerLevel value) async {
+    final updated = await widget.onLevelChanged(_snapshot, value);
+    if (mounted && updated != null) setState(() => _snapshot = updated);
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _LevelSection(
+                level: _snapshot.level,
+                recommended: _snapshot.recommendedLevel,
+                isChosen: _snapshot.state.chosenLevel != null,
+                onChanged: _choose,
+              ),
+              const Divider(height: 32),
+              _ProgressSection(snapshot: _snapshot),
+            ],
           ),
-          const Icon(Icons.chevron_right),
-        ],
+        ),
       ),
     ),
   );
 }
 
-class _LevelCard extends StatelessWidget {
-  const _LevelCard({
+class _LevelSection extends StatelessWidget {
+  const _LevelSection({
     required this.level,
     required this.recommended,
     required this.isChosen,
@@ -434,81 +236,91 @@ class _LevelCard extends StatelessWidget {
   final ValueChanged<LearnerLevel> onChanged;
 
   @override
-  Widget build(BuildContext context) => LearnLiteCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Level', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(
-          isChosen
-              ? 'You chose ${level.label}. Your results suggest '
-                    '${recommended.label}.'
-              : 'Based on your quiz and practice results: ${level.label}. '
-                    '${level.description}',
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Level', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 4),
+      Text(
+        isChosen
+            ? 'You chose ${level.label}. Your results suggest '
+                  '${recommended.label}.'
+            : 'Based on your quiz and practice results: ${level.label}. '
+                  '${level.description}',
+      ),
+      const SizedBox(height: 10),
+      SegmentedButton<LearnerLevel>(
+        key: const ValueKey('tutor-level'),
+        segments: [
+          for (final value in LearnerLevel.values)
+            ButtonSegment(
+              value: value,
+              // Never break a level name mid-word on a narrow phone.
+              label: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(value.label, maxLines: 1, softWrap: false),
+              ),
+            ),
+        ],
+        selected: {level},
+        showSelectedIcon: false,
+        style: const ButtonStyle(
+          padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
         ),
-        const SizedBox(height: 10),
-        SegmentedButton<LearnerLevel>(
-          key: const ValueKey('tutor-level'),
-          segments: [
-            for (final value in LearnerLevel.values)
-              ButtonSegment(value: value, label: Text(value.label)),
-          ],
-          selected: {level},
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) => onChanged(selection.single),
-        ),
-      ],
-    ),
+        onSelectionChanged: (selection) => onChanged(selection.single),
+      ),
+    ],
   );
 }
 
-class _ProgressCard extends StatelessWidget {
-  const _ProgressCard({required this.snapshot});
+class _ProgressSection extends StatelessWidget {
+  const _ProgressSection({required this.snapshot});
 
   final TutorLearningSnapshot snapshot;
 
   @override
   Widget build(BuildContext context) {
     final stats = [
-      ('Lessons completed', '${snapshot.completedLessons} of '
-          '${snapshot.lessons.length}'),
+      (
+        'Lessons completed',
+        '${snapshot.completedLessons} of '
+            '${snapshot.lessons.length}',
+      ),
       ('Topics mastered', '${snapshot.masteredTopics}'),
       ('Topics to review', '${snapshot.topicsToReview}'),
       ('Words learned', '${snapshot.wordsLearned}'),
       ('Answers given', '${snapshot.answers.length}'),
     ];
-    return LearnLiteCard(
+    return Column(
       key: const ValueKey('tutor-progress'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Learning progress',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          for (final (label, value) in stats)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                children: [
-                  Expanded(child: Text(label)),
-                  Text(
-                    value,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Learning progress',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        for (final (label, value) in stats)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Expanded(child: Text(label)),
+                Text(
+                  value,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
             ),
-          const SizedBox(height: 4),
-          Text(
-            'Saved on this device.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColors.gray),
           ),
-        ],
-      ),
+        const SizedBox(height: 4),
+        Text(
+          'Saved on this device.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: AppColors.gray),
+        ),
+      ],
     );
   }
 }

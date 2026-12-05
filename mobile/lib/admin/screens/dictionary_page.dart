@@ -236,7 +236,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
               ),
               const SizedBox(height: 12),
               if (state.loading && state.data != null) const LinearProgressIndicator(minHeight: 2),
-              Divider(color: Colors.white.withValues(alpha: 0.12), height: 1),
+              Divider(color: GlassTokens.overlay.withValues(alpha: 0.12), height: 1),
               Expanded(child: _body(state)),
             ],
           ),
@@ -276,7 +276,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
     return ListView.separated(
       padding: const EdgeInsets.only(top: 8),
       itemCount: items.length + 1,
-      separatorBuilder: (_, _) => Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
+      separatorBuilder: (_, _) => Divider(color: GlassTokens.overlay.withValues(alpha: 0.06), height: 1),
       itemBuilder: (_, i) {
         if (i == items.length) {
           return Padding(

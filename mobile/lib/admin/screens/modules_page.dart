@@ -170,7 +170,7 @@ class _ModulesPageState extends State<ModulesPage> {
                 ],
               ),
               const SizedBox(height: 16),
-              Divider(color: Colors.white.withValues(alpha: 0.12), height: 1),
+              Divider(color: GlassTokens.overlay.withValues(alpha: 0.12), height: 1),
               Expanded(child: _body(state, all)),
             ],
           ),
@@ -285,9 +285,9 @@ class _ModuleRow extends StatelessWidget {
             ],
           );
     final decoration = BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.04),
+      color: GlassTokens.overlay.withValues(alpha: 0.04),
       borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.08)),
     );
     if (narrow) {
       // Phone: text gets the full width; actions sit on their own line.
@@ -340,14 +340,13 @@ class _ModuleIcon extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        gradient: published ? GlassTokens.accentGradient : null,
-        color: published ? null : Colors.white.withValues(alpha: 0.08),
+        color: published ? GlassTokens.accent2 : GlassTokens.overlay.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(
         Icons.menu_book_rounded,
         size: 20,
-        color: published ? GlassTokens.accent : GlassTokens.textMuted,
+        color: published ? Colors.white : GlassTokens.textMuted,
       ),
     );
   }
@@ -506,9 +505,9 @@ class _ModuleEditorState extends State<_ModuleEditor> {
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
+                  color: GlassTokens.overlay.withValues(alpha: 0.04),
                   borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+                  border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.1)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

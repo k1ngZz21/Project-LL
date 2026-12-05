@@ -20,10 +20,10 @@ class StartupStage {
 /// Progress of the app's startup, as a count of real stages.
 ///
 /// The percentage is the share of known stages that have finished (or were
-/// not needed, for example the role check for a signed-out account). It is
-/// never based on time, never estimated, and reaches 100% only when every
-/// stage has settled. Within a stage there is no measurable progress, which
-/// the screen shows with its spinner.
+/// not needed, for example the role check for a signed-out account), with
+/// the stage now running counted as half done so the bar moves as soon as
+/// startup begins. It is never based on time and reaches 100% only when
+/// every stage has settled.
 class StartupProgress extends ChangeNotifier {
   StartupProgress(
     List<(String, String)> stages, {
@@ -83,8 +83,12 @@ class StartupProgress extends ChangeNotifier {
   int get settledCount => stages.where((s) => s.settled).length;
   bool get finished => stages.every((s) => s.settled);
 
-  /// 0 to 1, from settled stages only.
-  double get fraction => total == 0 ? 1 : settledCount / total;
+  /// 0 to 1: settled stages, plus half of the stage now running.
+  double get fraction {
+    if (total == 0) return 1;
+    final running = stages.any((s) => s.state == StartupStageState.active);
+    return (settledCount + (running ? 0.5 : 0)) / total;
+  }
 
   /// Whole percent, rounded down so 100 appears only when [finished].
   int get percent => finished ? 100 : (fraction * 100).floor();

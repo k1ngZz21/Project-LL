@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../core/app_log.dart';
@@ -10,6 +13,7 @@ import '../features/dashboard/dashboard_screen.dart';
 import '../features/dashboard/progress_screen.dart';
 import '../features/content/content_gateway.dart';
 import '../features/content/dictionary_screen.dart';
+import '../features/content/local_vocabulary.dart';
 import '../features/content/local_vocabulary_screen.dart';
 import '../features/content/offline_content_screen.dart';
 import '../features/modules/lesson_screen.dart';
@@ -24,6 +28,7 @@ import '../widgets/decorative_border.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/learnlite_brand_mark.dart';
 import 'app_colors.dart';
+import 'app_theme.dart';
 
 enum AppDestination { home, learn, quiz, progress, profile }
 
@@ -129,6 +134,7 @@ class _AppShellState extends State<AppShell> {
         backgroundColor: AppColors.darkBackground,
         foregroundColor: AppColors.gold,
         titleTextStyle: const TextStyle(
+          fontFamily: AppTheme.fontFamily,
           color: AppColors.gold,
           fontSize: 21,
           fontWeight: FontWeight.w800,
@@ -138,7 +144,7 @@ class _AppShellState extends State<AppShell> {
           children: [
             LearnLiteBrandMark(size: 32),
             SizedBox(width: 10),
-            Text('LearnLite'),
+            Flexible(child: Text('LearnLite', overflow: TextOverflow.ellipsis)),
           ],
         ),
         bottom: weaveAppBarBottom,
@@ -148,11 +154,8 @@ class _AppShellState extends State<AppShell> {
             child: IconButton(
               tooltip: 'Open AI Tutor',
               onPressed: _openTutor,
-              style: IconButton.styleFrom(
-                backgroundColor: AppColors.white.withValues(alpha: 0.08),
-                foregroundColor: AppColors.gold,
-              ),
-              icon: const Icon(Icons.auto_awesome_rounded),
+              style: IconButton.styleFrom(foregroundColor: AppColors.gold),
+              icon: const Icon(Icons.forum_outlined),
             ),
           ),
           const SizedBox(width: 8),
@@ -171,21 +174,9 @@ class _AppShellState extends State<AppShell> {
           ),
         ),
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: AppColors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x145A3A1A),
-              blurRadius: 16,
-              offset: Offset(0, -4),
-            ),
-          ],
-        ),
-        child: LearnLiteNavigationBar(
-          destination: _destination,
-          onDestinationSelected: _selectDestination,
-        ),
+      bottomNavigationBar: LearnLiteNavigationBar(
+        destination: _destination,
+        onDestinationSelected: _selectDestination,
       ),
     );
   }
@@ -390,6 +381,26 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Looks up workbook words for Tutor questions. The catalog is read from
+  /// the device once per Tutor visit, not again for every question; a failed
+  /// read is retried on the next question.
+  Future<List<LocalVocabularyEntry>> Function(String) _cachedVocabularyLookup(
+    DictionaryGateway dictionary,
+  ) {
+    Future<List<LocalVocabularyEntry>>? entries;
+    return (question) async {
+      entries ??= dictionary.localVocabulary().then(
+        (catalog) => [...catalog.vocabulary, ...catalog.starterList],
+      );
+      try {
+        return relevantVocabulary(question, await entries!);
+      } on Object {
+        entries = null;
+        rethrow;
+      }
+    };
+  }
+
   void _openTutor() {
     final gateway = widget.authGateway;
     final tokenProvider = gateway is TutorTokenProvider
@@ -407,14 +418,7 @@ class _AppShellState extends State<AppShell> {
           idTokenProvider: tokenProvider,
           onProgressChanged: _refreshProfileQuietly,
           vocabularyLookup: gateway is DictionaryGateway
-              ? (question) async {
-                  final catalog = await (gateway as DictionaryGateway)
-                      .localVocabulary();
-                  return relevantVocabulary(question, [
-                    ...catalog.vocabulary,
-                    ...catalog.starterList,
-                  ]);
-                }
+              ? _cachedVocabularyLookup(gateway as DictionaryGateway)
               : null,
         ),
       ),
@@ -514,25 +518,182 @@ class LearnLiteNavigationBar extends StatelessWidget {
     ),
   ];
 
+  /// Space between the floating capsule and the screen edges.
+  static const outerMargin = EdgeInsets.fromLTRB(12, 0, 12, 10);
+
+  /// Space between the capsule's edge and the tab row inside it.
+  static const _innerPadding = 4.0;
+
+  static const _radius = BorderRadius.all(Radius.circular(30));
+
   @override
   Widget build(BuildContext context) {
     const destinations = _destinations;
     final selectedIndex = destinations.indexWhere(
       (item) => item.destination == destination,
     );
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    // High contrast gets an opaque surface; nothing shows through the bar.
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
 
-    return NavigationBar(
-      selectedIndex: selectedIndex,
-      onDestinationSelected: (index) =>
-          onDestinationSelected(destinations[index].destination),
-      destinations: [
-        for (final item in destinations)
-          NavigationDestination(
-            icon: Icon(item.icon),
-            selectedIcon: Icon(item.selectedIcon),
-            label: item.label,
+    // Labels grow with the system text size only as far as the widest one
+    // still fits its slot on one line; past that, "Progress" broke mid-word
+    // ("Progres" / "s") on a 320 px phone at 200% text.
+    final rowWidth =
+        MediaQuery.sizeOf(context).width -
+        outerMargin.horizontal -
+        _innerPadding * 2;
+    final slot = rowWidth / destinations.length - 8;
+    final labelStyle = NavigationBarTheme.of(context).labelTextStyle
+        ?.resolve(const {WidgetState.selected});
+    var widest = 0.0;
+    for (final item in destinations) {
+      final painter = TextPainter(
+        text: TextSpan(text: item.label, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    final maxScale = widest == 0 ? 1.0 : math.max(1.0, slot / widest);
+
+    final bar = MediaQuery.withClampedTextScaling(
+      maxScaleFactor: maxScale,
+      child: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (index) =>
+            onDestinationSelected(destinations[index].destination),
+        // The capsule paints the surface; the bar itself stays clear.
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        height: 66,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        // A faint red-tinted pane with a hairline edge marks the open tab.
+        indicatorColor: AppColors.primary.withValues(alpha: 0.10),
+        indicatorShape: StadiumBorder(
+          side: BorderSide(color: AppColors.primary.withValues(alpha: 0.22)),
+        ),
+        animationDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 260),
+        destinations: [
+          for (final item in destinations)
+            NavigationDestination(
+              icon: Icon(item.icon),
+              selectedIcon: Icon(item.selectedIcon),
+              label: item.label,
+            ),
+        ],
+      ),
+    );
+
+    return SafeArea(
+      top: false,
+      minimum: outerMargin,
+      child: _GlassCapsule(
+        radius: _radius,
+        translucent: !highContrast,
+        padding: const EdgeInsets.symmetric(horizontal: _innerPadding),
+        child: bar,
+      ),
+    );
+  }
+}
+
+/// The floating surface behind the tab row: a frosted cream capsule with a
+/// hairline edge, a soft warm shadow and a faint light line along the top.
+///
+/// The blur only covers the capsule's own small area, so it stays cheap on
+/// low-end phones. The fill is nearly opaque on its own, so the bar looks the
+/// same where the blur cannot run; with [translucent] off (high contrast) it
+/// is fully opaque and the blur is skipped.
+class _GlassCapsule extends StatelessWidget {
+  const _GlassCapsule({
+    required this.radius,
+    required this.translucent,
+    required this.padding,
+    required this.child,
+  });
+
+  final BorderRadius radius;
+  final bool translucent;
+  final EdgeInsets padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = translucent
+        ? [
+            AppColors.white.withValues(alpha: 0.90),
+            AppColors.cream.withValues(alpha: 0.86),
+          ]
+        : const [AppColors.white, AppColors.cream];
+    final edge = translucent
+        ? AppColors.border.withValues(alpha: 0.85)
+        : AppColors.border;
+
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: fill,
+        ),
+        border: Border.all(color: edge),
+      ),
+      child: Stack(
+        children: [
+          Padding(padding: padding, child: child),
+          // Light catching the top edge of the glass.
+          Positioned(
+            top: 1,
+            left: 24,
+            right: 24,
+            height: 1,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      AppColors.white.withValues(alpha: 0),
+                      AppColors.white.withValues(alpha: 0.95),
+                      AppColors.white.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-      ],
+        ],
+      ),
+    );
+    if (translucent) {
+      surface = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: surface,
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.shadow.withValues(alpha: 0.14),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: AppColors.shadow.withValues(alpha: 0.06),
+            blurRadius: 3,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: ClipRRect(borderRadius: radius, child: surface),
     );
   }
 }

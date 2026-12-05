@@ -4,8 +4,9 @@ import '../app/app_colors.dart';
 import '../app/app_theme.dart';
 import 'pressable.dart';
 
-/// The LearnLite surface: a rounded card with a hairline border and a soft,
-/// warm shadow. Tinted or dark cards drop the shadow so they sit flat.
+/// The LearnLite surface: a white panel with a hairline border. Flat by
+/// default; pass [elevated] only for the single hero block on a screen.
+/// Never nest one card inside another.
 ///
 /// When [onTap] is set the whole card is a touch target with ripple and a
 /// subtle press scale.
@@ -29,14 +30,14 @@ class LearnLiteCard extends StatelessWidget {
   final Color? borderColor;
   final VoidCallback? onTap;
 
-  /// Defaults to true for white cards and false for tinted ones.
+  /// Adds the raised shadow. Off by default.
   final bool? elevated;
   final Gradient? gradient;
 
   @override
   Widget build(BuildContext context) {
     final isWhite = backgroundColor == AppColors.white && gradient == null;
-    final hasShadow = elevated ?? isWhite;
+    final hasShadow = elevated ?? false;
     final radius = BorderRadius.circular(borderRadius);
     final isDark = backgroundColor.computeLuminance() < 0.2;
     final side =
@@ -67,7 +68,7 @@ class LearnLiteCard extends StatelessWidget {
         gradient: gradient,
         borderRadius: radius,
         border: Border.all(color: side),
-        boxShadow: hasShadow ? AppShadows.card : null,
+        boxShadow: hasShadow ? AppShadows.raised : null,
       ),
       child: ClipRRect(borderRadius: radius, child: content),
     );

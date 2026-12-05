@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
+import '../../app/app_theme.dart';
 import '../../core/display_format.dart';
 import '../../core/workbook_modules.dart';
 import '../../widgets/async_states.dart';
@@ -12,6 +13,7 @@ import '../../widgets/skeleton.dart';
 import '../../widgets/answer_option_tile.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/icon_badge.dart';
+import '../../widgets/info_note.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/section_header.dart';
@@ -387,19 +389,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const IconBadge(icon: Icons.notes_rounded, size: 34),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'About this lesson',
-                      style: textTheme.titleMedium,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
+              Text('About this lesson', style: textTheme.titleMedium),
+              const SizedBox(height: AppSpace.md),
               SelectableText(
                 _lesson.content,
                 style: textTheme.bodyLarge?.copyWith(height: 1.7),
@@ -408,44 +399,6 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           ),
         ),
         _buildLessonWords(),
-        const SizedBox(height: 14),
-        LearnLiteCard(
-          backgroundColor: AppColors.lightPink,
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: const BoxDecoration(
-                  color: AppColors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.face_retouching_natural_rounded,
-                  color: AppColors.primary,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Learning coach', style: textTheme.titleSmall),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Take your time with this lesson. Continue when you are ready.',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: AppColors.inkSoft,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
         if (_lesson.culturalNote != null) ...[
           const SizedBox(height: 14),
           LearnLiteCard(
@@ -501,15 +454,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             runSpacing: 8,
             children: [
               for (final keyword in _lesson.keywords)
-                Chip(
-                  label: Text(keyword),
-                  avatar: const Icon(
-                    Icons.tag_rounded,
-                    size: 16,
-                    color: AppColors.primary,
-                  ),
-                  backgroundColor: AppColors.white,
-                ),
+                Chip(label: Text(keyword), backgroundColor: AppColors.white),
             ],
           ),
         ],
@@ -522,11 +467,6 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
               children: [
                 Row(
                   children: [
-                    const IconBadge(
-                      icon: Icons.quiz_rounded,
-                      tone: IconBadgeTone.gold,
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,7 +571,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           );
         }
         return ClipRRect(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           child: AspectRatio(aspectRatio: 16 / 9, child: image),
         );
       },
@@ -711,7 +651,6 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 ],
               ),
             ),
-            const DecorativeBorder(height: 8),
           ],
         ),
       ),
@@ -760,11 +699,6 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             for (final attempt in attempts.reversed.take(3))
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const IconBadge(
-                  icon: Icons.history_rounded,
-                  tone: IconBadgeTone.cream,
-                  size: 38,
-                ),
                 title: Text(
                   '${attempt.correctAnswers} of ${attempt.totalQuestions} correct',
                 ),
@@ -788,14 +722,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const IconBadge(icon: Icons.quiz_rounded, size: 42),
-            const SizedBox(width: 12),
-            Expanded(child: Text(_lesson.title, style: textTheme.titleMedium)),
-          ],
-        ),
-        const SizedBox(height: 14),
+        Text(_lesson.title, style: textTheme.titleLarge),
+        const SizedBox(height: AppSpace.md),
         Row(
           children: [
             Expanded(
@@ -812,25 +740,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 14),
-        LearnLiteCard(
-          backgroundColor: AppColors.goldSoft,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              const Icon(Icons.bolt_rounded, color: AppColors.goldDeep),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Earn 1 XP per correct answer when you improve your best score.',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: AppColors.ink,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
+        const SizedBox(height: AppSpace.md),
+        const InfoNote(
+          icon: Icons.bolt_rounded,
+          tone: InfoNoteTone.warning,
+          message:
+              'Earn 1 XP per correct answer when you improve your best score.',
         ),
         for (var index = 0; index < _lesson.quiz.length; index++) ...[
           const SizedBox(height: 14),
@@ -854,8 +769,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           const SizedBox(height: 8),
           Text(
             question.question,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontSize: 17),
+            style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 14),
           for (
@@ -898,9 +812,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const DecorativeBorder(height: 8),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+                padding: const EdgeInsets.all(AppSpace.xl),
                 child: Column(
                   children: [
                     Text(
@@ -946,7 +859,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                           child: _ResultCount(
                             label: 'Incorrect',
                             count: result.incorrectAnswers,
-                            color: AppColors.primary,
+                            color: AppColors.danger,
                             background: AppColors.lightPink,
                           ),
                         ),
@@ -959,7 +872,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: AppColors.goldSoft,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
                         ),
                         child: Column(
                           children: [
@@ -985,7 +898,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: AppColors.charcoal,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(AppRadius.md),
                         ),
                         child: Text(
                           'Level up! You reached Level ${result.currentLevel}.',
@@ -1030,6 +943,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                   isCorrect ? Icons.check_circle_rounded : Icons.cancel_rounded,
                   size: 20,
                   color: isCorrect ? AppColors.success : AppColors.primary,
+                  semanticLabel: isCorrect ? 'Correct' : 'Incorrect',
                 ),
                 const SizedBox(width: 6),
                 Text(
@@ -1294,7 +1208,7 @@ class _ResultCount extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
       child: Column(
         children: [

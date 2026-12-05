@@ -59,6 +59,12 @@ List<Map<String, String>> tutorContext(List<LocalVocabularyEntry> entries) => [
     },
 ];
 
+/// The words of [text] that are worth matching: three or more letters, not a
+/// common English, Cebuano or Filipino word. Lower case.
+Set<String> matchWords(String text) =>
+    _words(text).where((word) => word.length >= 3).toSet()
+      ..removeAll(_stopWords);
+
 Iterable<String> _words(String text) =>
     RegExp(r"[a-z0-9']+")
         .allMatches(text.toLowerCase())

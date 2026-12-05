@@ -138,9 +138,24 @@ class AnswerOptionTile extends StatelessWidget {
                           ),
                         ),
                       ),
+                      // Icon plus a word, so the result never depends on
+                      // colour alone.
                       if (trailing != null) ...[
                         const SizedBox(width: 8),
-                        Icon(trailing, color: border, size: 24),
+                        Icon(trailing, color: border, size: 22),
+                        const SizedBox(width: 4),
+                        Text(
+                          state == AnswerOptionState.correct
+                              ? 'Correct'
+                              : 'Incorrect',
+                          style: TextStyle(
+                            color: state == AnswerOptionState.correct
+                                ? AppColors.success
+                                : AppColors.redDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ],
                     ],
                   ),

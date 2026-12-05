@@ -699,7 +699,13 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               ),
             ),
           if (_guidedHint && check == null) Text('Hint: ${question.hint()}'),
-          if (check != null) Text(check.message),
+          // Announced by TalkBack as soon as the answer is checked.
+          if (check != null)
+            Semantics(
+              key: const ValueKey('learning-room-feedback'),
+              liveRegion: true,
+              child: Text(check.message),
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -950,7 +956,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, color: AppColors.primary),
+              const Icon(Icons.forum_outlined, color: AppColors.primary),
               const SizedBox(width: 8),
               Text('Your Tutor', style: Theme.of(context).textTheme.titleSmall),
             ],

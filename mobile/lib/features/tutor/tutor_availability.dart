@@ -151,7 +151,10 @@ class TutorAvailabilityController extends ChangeNotifier {
         );
       } else {
         _schedule(
-          tutorPreparePollDelays[min(_polls++, tutorPreparePollDelays.length - 1)],
+          tutorPreparePollDelays[min(
+            _polls++,
+            tutorPreparePollDelays.length - 1,
+          )],
         );
       }
     } else if (result.state == TutorServiceState.unavailable &&
@@ -195,6 +198,29 @@ class TutorAvailabilityBanner extends StatelessWidget {
     TutorServiceState.unknown => '',
   };
 
+  /// Whether [state] means the AI cannot be used until it is fixed or retried.
+  static bool isFailure(TutorServiceState state) =>
+      state == TutorServiceState.unavailable ||
+      state == TutorServiceState.modelMissing;
+
+  /// The explanation under the title: how long a start takes, or why the AI
+  /// cannot be used and what still works offline.
+  static String detailFor(TutorAvailabilityController controller) {
+    final availability = controller.availability;
+    return switch (availability.state) {
+      TutorServiceState.checking ||
+      TutorServiceState.starting ||
+      TutorServiceState.loadingModel =>
+        'The first start can take up to a minute.',
+      TutorServiceState.ready =>
+        'It runs on your classroom computer over Wi-Fi; no internet needed.',
+      _ =>
+        '${availability.message ?? 'The classroom computer cannot be reached.'}'
+            '${controller.isWaitingToRetry ? ' Trying again shortly.' : ''}'
+            ' Lessons, quizzes and the dictionary still work offline.',
+    };
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -202,21 +228,8 @@ class TutorAvailabilityBanner extends StatelessWidget {
       final availability = controller.availability;
       final state = availability.state;
       if (state == TutorServiceState.unknown) return const SizedBox.shrink();
-      final failed =
-          state == TutorServiceState.unavailable ||
-          state == TutorServiceState.modelMissing;
-      final detail = switch (state) {
-        TutorServiceState.checking ||
-        TutorServiceState.starting ||
-        TutorServiceState.loadingModel =>
-          'The first start can take up to a minute.',
-        TutorServiceState.ready =>
-          'It runs on your classroom computer over Wi-Fi; no internet needed.',
-        _ =>
-          '${availability.message ?? 'The classroom computer cannot be reached.'}'
-              '${controller.isWaitingToRetry ? ' Trying again shortly.' : ''}'
-              ' Lessons, quizzes and the dictionary still work offline.',
-      };
+      final failed = isFailure(state);
+      final detail = detailFor(controller);
       final theme = Theme.of(context);
       return Semantics(
         liveRegion: true,

@@ -167,8 +167,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Checking your account'), findsOneWidget);
-      expect(find.text('87%'), findsOneWidget);
-      expect(find.text('Step 8 of 8'), findsOneWidget);
+      expect(find.text('93%'), findsOneWidget);
       role.complete(_json(_role(['ADMIN'], ['dashboard.view'])));
       await tester.pumpAndSettle();
       expect(startup.finished, isTrue);

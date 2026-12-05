@@ -52,6 +52,18 @@ bool isTutorFollowUp(String text) {
   return words > 0 && words <= 8 && !isTutorSmallTalk(text);
 }
 
+final _confused = RegExp(
+  r"\b(i )?(don'?t|do not|didn'?t|did not) (understand|get it|get that)\b"
+  r"|\bnot clear\b|\bconfus(ed|ing)\b|\bwhat do you mean\b"
+  r"|\bhindi ko (ma)?(gets|naintindihan|maintindihan)\b|\bdi ko gets\b"
+  r"|\bwala ko(y)? (ka)?sabot\b|\bwala ko kasabot\b|\blibog\b",
+);
+
+/// The learner says they did not understand the last answer ("I don't
+/// understand", "hindi ko gets", "wala ko kasabot"). The Tutor then explains
+/// the same material again, more simply.
+bool isTutorConfused(String text) => _confused.hasMatch(text.toLowerCase());
+
 /// One message in a Learning Room conversation.
 class TutorChatEntry {
   const TutorChatEntry({

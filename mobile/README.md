@@ -97,8 +97,10 @@ Modules, lesson content, quiz
 questions/answers, quiz attempts, completion state, XP, and learning history
 are stored locally and remain available after restart. Content that has not
 been bundled or saved on the device is not fabricated. Downloaded resource
-blobs and packs are stored in SQLite. There is no Firestore or backend sync
-queue; local learning continues to work without Firebase.
+blobs and packs are stored in SQLite. A signed-in, verified account's profile
+and progress are also backed up to Firestore (`learner_backups/{uid}`) and
+merged back on sign-in, so they survive a reinstall or a new phone. Local
+learning continues to work without Firebase or internet.
 
 The three `assets/vocabulary/*.json` files preserve 169 LearnLite vocabulary
 rows, 68 “Still needed” rows, and 82 starter-list entries. Pending-review and

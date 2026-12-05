@@ -5,11 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
-import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
-import '../../widgets/icon_badge.dart';
-import '../../widgets/learnlite_card.dart';
-import '../../widgets/learnlite_text_field.dart';
+import '../../widgets/info_note.dart';
 import '../../core/vocabulary_context.dart';
 import '../auth/auth_models.dart';
 import '../content/local_vocabulary.dart';
@@ -17,6 +14,7 @@ import 'learning_engine.dart';
 import 'tutor_availability.dart';
 import 'tutor_conversation.dart';
 import 'tutor_gateway.dart';
+import 'tutor_knowledge.dart';
 
 /// Ask Your Tutor: a free conversation with the AI Tutor.
 ///
@@ -32,6 +30,11 @@ class TutorScreen extends StatefulWidget {
     this.level,
     this.lessonTitle,
     this.lessonEntries = const [],
+    this.lessons = const [],
+    this.title = 'Ask Your Tutor',
+    this.actions = const [],
+    this.menuEntries = const [],
+    this.shortcuts = const [],
     super.key,
   });
 
@@ -54,16 +57,75 @@ class TutorScreen extends StatefulWidget {
   final String? lessonTitle;
   final List<LocalVocabularyEntry> lessonEntries;
 
+  /// The learner's lessons. The Tutor looks through them for every question
+  /// and answers from the ones that match, without the learner opening them.
+  final List<TutorLessonRef> lessons;
+
+  /// The app bar title; the AI Tutor's home uses its own name.
+  final String title;
+
+  /// Extra app bar buttons, before the menu (the home's Learning Room and
+  /// Practice Mode).
+  final List<Widget> actions;
+
+  /// Extra menu entries, after "New conversation".
+  final List<TutorMenuEntry> menuEntries;
+
+  /// Ways back into the learner's lessons, offered only while the
+  /// conversation is empty. They work offline, so they stay enabled when the
+  /// AI cannot answer.
+  final List<TutorShortcut> shortcuts;
+
   @override
   State<TutorScreen> createState() => _TutorScreenState();
 }
 
-/// Questions offered before the learner has typed anything.
+/// A menu entry added by the screen that hosts the conversation.
+class TutorMenuEntry {
+  const TutorMenuEntry({
+    required this.key,
+    required this.icon,
+    required this.label,
+    required this.onSelected,
+  });
+
+  final Key key;
+  final IconData icon;
+  final String label;
+  final VoidCallback onSelected;
+}
+
+/// A lesson the learner can go back to, offered on an empty conversation:
+/// a small [label] ("Continue"), the [title], and an optional [detail].
+class TutorShortcut {
+  const TutorShortcut({
+    required this.key,
+    required this.label,
+    required this.title,
+    required this.onTap,
+    this.detail,
+  });
+
+  final Key key;
+  final String label;
+  final String title;
+  final String? detail;
+  final VoidCallback onTap;
+}
+
+/// Questions offered on an empty conversation: explain, practise, translate.
 const tutorSuggestedPrompts = [
-  'How should I study a new lesson?',
-  'Explain the difference between Cebuano and Subanen.',
-  'Give me a tip for remembering new words.',
+  'Explain how to greet someone politely.',
+  'Give me a short practice question.',
+  'How do I say "thank you" in Subanen?',
 ];
+
+/// The composer shows a character count only this close to the limit.
+const _messageLimit = 4000;
+const _counterFrom = 3600;
+
+/// Widest reading column, so long answers stay comfortable on tablets.
+const _readingWidth = 720.0;
 
 class _TutorScreenState extends State<TutorScreen> {
   final _inputController = TextEditingController();
@@ -96,6 +158,15 @@ class _TutorScreenState extends State<TutorScreen> {
   /// names no word itself.
   List<LocalVocabularyEntry> _lastRelated = const [];
 
+  /// The learner's lessons, indexed once for this conversation.
+  late final TutorKnowledgeIndex _knowledge = TutorKnowledgeIndex(
+    widget.lessons,
+  );
+
+  /// Lesson passages of the previous question, reused for a follow-up or
+  /// "I don't understand".
+  List<TutorPassage> _lastPassages = const [];
+
   @override
   void initState() {
     super.initState();
@@ -125,8 +196,7 @@ class _TutorScreenState extends State<TutorScreen> {
     super.dispose();
   }
 
-  bool get _canAsk =>
-      !_isSending && _gateway.configurationMessage == null;
+  bool get _canAsk => !_isSending && _gateway.configurationMessage == null;
 
   Future<void> _send() async {
     final prompt = _inputController.text.trim();
@@ -185,6 +255,28 @@ class _TutorScreenState extends State<TutorScreen> {
     return related;
   }
 
+  /// Lesson passages for [prompt]: the question itself, then (for a short
+  /// follow-up or "I don't understand") with the learner's earlier questions,
+  /// then the previous question's passages. Small talk gets none.
+  List<TutorPassage> _passagesFor(String prompt, List<TutorMessage> history) {
+    if (_knowledge.isEmpty || isTutorSmallTalk(prompt)) return const [];
+    var passages = _knowledge.passagesFor(prompt);
+    final followUp = isTutorFollowUp(prompt) || isTutorConfused(prompt);
+    if (passages.isEmpty && followUp) {
+      final earlier = [
+        for (final message in history)
+          if (message.role == TutorMessageRole.user) message.content,
+      ];
+      if (earlier.isNotEmpty) {
+        passages = _knowledge.passagesFor(
+          [...earlier.skip(max(0, earlier.length - 2)), prompt].join(' '),
+        );
+      }
+      if (passages.isEmpty) passages = _lastPassages;
+    }
+    return passages;
+  }
+
   Future<void> _retry() async {
     final prompt = _failedPrompt;
     if (prompt == null || _isSending) return;
@@ -224,12 +316,14 @@ class _TutorScreenState extends State<TutorScreen> {
     ];
 
     final related = await _relatedEntries(prompt, history);
+    final passages = _passagesFor(prompt, history);
     final lessonTitle = widget.lessonTitle?.trim();
 
     try {
       final reply = await _gateway.sendMessages(
         requestMessages,
         context: tutorContext(related),
+        passages: [for (final passage in passages) passage.toJson()],
         level: widget.level?.apiName,
         lesson: lessonTitle == null || lessonTitle.isEmpty
             ? null
@@ -261,12 +355,19 @@ class _TutorScreenState extends State<TutorScreen> {
               for (final entry in related)
                 '${entry.subanen.trim()} = ${entry.english.trim()}',
             ],
+            passages: passages,
+            // Nothing from LearnLite was used: say the answer is general.
+            isGeneral:
+                related.isEmpty &&
+                passages.isEmpty &&
+                !isTutorSmallTalk(prompt),
           ),
         );
         _modelName = reply.model;
         _lastReplyTruncated = reply.truncated;
         _lastLanguage = reply.language ?? _lastLanguage;
         _lastRelated = related;
+        _lastPassages = passages;
       });
     } on TutorFailure catch (error) {
       if (mounted) {
@@ -317,6 +418,7 @@ class _TutorScreenState extends State<TutorScreen> {
       _modelName = null;
       _lastReplyTruncated = false;
       _lastRelated = const [];
+      _lastPassages = const [];
     });
   }
 
@@ -347,202 +449,355 @@ class _TutorScreenState extends State<TutorScreen> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Ask Your Tutor'),
-          if (widget.lessonTitle case final lesson? when lesson.isNotEmpty)
+          Text(widget.title),
+          if (_availability case final availability?)
+            _StatusLine(controller: availability)
+          else if (widget.lessonTitle case final lesson? when lesson.isNotEmpty)
             Text(
               'About: $lesson',
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: AppColors.gray),
-            )
-          else if (_modelName case final model?)
-            Text(
-              model,
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: AppColors.gray),
             ),
         ],
       ),
-      actions: [
-        if (_displayedMessages.isNotEmpty)
-          IconButton(
-            tooltip: 'Clear conversation',
-            onPressed: _isSending ? null : _clearConversation,
-            icon: const Icon(Icons.delete_sweep_outlined),
-          ),
-      ],
+      actions: [...widget.actions, _buildMenu()],
       bottom: weaveAppBarBottom,
     ),
     body: SafeArea(
       child: Column(
         children: [
-          if (_gateway.configurationMessage case final message?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: _ServiceNotice(message: message),
-            ),
-          if (_availability case final availability?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: TutorAvailabilityBanner(controller: availability),
-            ),
           Expanded(
             child: _displayedMessages.isEmpty
-                ? _buildWelcome()
-                : ListView(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
-                    children: [
-                      for (final message in _displayedMessages)
-                        _MessageBubble(message: message),
-                      if (_isSending && _streamingText.isNotEmpty)
-                        _MessageBubble(
-                          key: const ValueKey('tutor-streaming-reply'),
-                          message: _DisplayedMessage(
-                            role: TutorMessageRole.assistant,
-                            content: _streamingText,
-                          ),
-                        )
-                      else if (_isSending)
-                        _ThinkingIndicator(isSlow: _isSlow),
-                      if (_isSending)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            key: const ValueKey('tutor-stop'),
-                            onPressed: _stop,
-                            icon: const Icon(Icons.stop_circle_outlined),
-                            label: const Text('Stop'),
-                          ),
-                        )
-                      else if (_errorMessage != null)
-                        _RequestFailure(
-                          message: _errorMessage!,
-                          canRetry: _failedPrompt != null,
-                          onRetry: _retry,
-                        )
-                      else if (_lastReplyTruncated)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                            key: const ValueKey('tutor-continue'),
-                            onPressed: _canAsk
-                                ? () => _sendPrompt(
-                                    continuePrompt(_lastLanguage),
-                                    addVisibleMessage: true,
-                                  )
-                                : null,
-                            icon: const Icon(Icons.more_horiz),
-                            label: const Text('Continue the answer'),
-                          ),
-                        ),
-                    ],
-                  ),
+                ? _buildWelcome(context)
+                : _buildConversation(context),
           ),
+          _buildNotices(),
           _buildComposer(context),
         ],
       ),
     ),
   );
 
-  Widget _buildWelcome() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const IconBadge(
-              icon: Icons.auto_awesome_rounded,
-              tone: IconBadgeTone.dark,
-              size: 72,
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'Learn with the AI Tutor',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Ask for help understanding a lesson or planning how to study, '
-              'in English, Cebuano or Filipino. The tutor answers in the same '
-              'language, runs on LearnLite\'s own local AI and never invents '
-              'Subanen words or dictionary entries.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            ...[
-              const SizedBox(height: 18),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final prompt in _suggestions)
-                    ActionChip(
-                      key: ValueKey('tutor-suggestion-$prompt'),
-                      label: Text(prompt),
-                      onPressed: _canAsk ? () => _sendSuggestion(prompt) : null,
-                    ),
-                ],
-              ),
-            ],
-          ],
+  /// Secondary actions, kept out of the way of the conversation.
+  Widget _buildMenu() => PopupMenuButton<VoidCallback>(
+    key: const ValueKey('tutor-menu'),
+    tooltip: 'More options',
+    icon: const Icon(Icons.more_vert),
+    onSelected: (action) => action(),
+    itemBuilder: (context) => [
+      PopupMenuItem(
+        key: const ValueKey('tutor-new-conversation'),
+        value: _clearConversation,
+        enabled: _displayedMessages.isNotEmpty && !_isSending,
+        child: const ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.edit_outlined),
+          title: Text('New conversation'),
         ),
       ),
-    ),
+      for (final entry in widget.menuEntries)
+        PopupMenuItem(
+          key: entry.key,
+          value: entry.onSelected,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(entry.icon),
+            title: Text(entry.label),
+          ),
+        ),
+      if (_modelName case final model?)
+        PopupMenuItem<VoidCallback>(
+          enabled: false,
+          child: Text(
+            'Model: $model',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColors.gray),
+          ),
+        ),
+    ],
   );
 
-  Widget _buildComposer(BuildContext context) => SafeArea(
-    top: false,
-    child: Material(
-      color: AppColors.white,
-      elevation: 6,
-      shadowColor: AppColors.shadow.withValues(alpha: 0.25),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: LearnLiteTextField(
-                key: const ValueKey('tutor-message-input'),
-                controller: _inputController,
-                label: 'Ask a question',
-                hint: 'English, Cebuano or Filipino',
-                // Stays usable while the Tutor thinks, so the next question
-                // can be typed; the send button blocks a second send.
-                maxLines: 3,
-                maxLength: 4000,
-                textInputAction: TextInputAction.newline,
+  Widget _buildConversation(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Centre a reading column on wide screens; the list (and its
+      // scrollbar) still spans the whole width.
+      final side = max(AppSpace.lg, (constraints.maxWidth - _readingWidth) / 2);
+      return ListView(
+        controller: _scrollController,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(side, AppSpace.lg, side, AppSpace.md),
+        children: [
+          for (final message in _displayedMessages)
+            _MessageView(message: message),
+          if (_isSending && _streamingText.isNotEmpty)
+            _MessageView(
+              key: const ValueKey('tutor-streaming-reply'),
+              message: _DisplayedMessage(
+                role: TutorMessageRole.assistant,
+                content: _streamingText,
+              ),
+            )
+          else if (_isSending)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpace.lg),
+              child: TutorThinkingIndicator(isSlow: _isSlow),
+            ),
+          if (!_isSending && _errorMessage != null)
+            _RequestFailure(
+              message: _errorMessage!,
+              canRetry: _failedPrompt != null,
+              onRetry: _retry,
+            )
+          else if (!_isSending && _lastReplyTruncated)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('tutor-continue'),
+                onPressed: _canAsk
+                    ? () => _sendPrompt(
+                        continuePrompt(_lastLanguage),
+                        addVisibleMessage: true,
+                      )
+                    : null,
+                icon: const Icon(Icons.more_horiz),
+                label: const Text('Continue the answer'),
               ),
             ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              key: const ValueKey('tutor-send'),
-              tooltip: 'Send question',
-              // Disabled while the Tutor is unavailable, so the button never
-              // looks usable when it cannot work.
-              onPressed:
-                  _isSending ||
-                      _gateway.configurationMessage != null
-                  ? null
-                  : _send,
-              icon: _isSending
-                  ? const InlineSpinner(
-                      size: 20,
-                      color: AppColors.white,
-                      label: 'Waiting for the Tutor',
-                    )
-                  : const Icon(Icons.send),
-            ),
-          ],
+        ],
+      );
+    },
+  );
+
+  /// Shown only when the Tutor cannot answer: not set up in this build, or
+  /// the classroom computer's AI is unavailable (with Retry).
+  Widget _buildNotices() {
+    final children = <Widget>[
+      if (_gateway.configurationMessage case final message?)
+        InfoNote(
+          key: const ValueKey('tutor-config-notice'),
+          icon: Icons.info_outline,
+          tone: InfoNoteTone.danger,
+          message: message,
+        ),
+      if (_availability case final availability?)
+        ListenableBuilder(
+          listenable: availability,
+          builder: (context, _) {
+            if (!TutorAvailabilityBanner.isFailure(
+              availability.availability.state,
+            )) {
+              return const SizedBox.shrink();
+            }
+            return Semantics(
+              liveRegion: true,
+              child: InfoNote(
+                key: const ValueKey('tutor-service-status'),
+                icon: Icons.cloud_off_outlined,
+                tone: InfoNoteTone.danger,
+                message: TutorAvailabilityBanner.detailFor(availability),
+                action: TextButton(
+                  key: const ValueKey('tutor-service-retry'),
+                  onPressed: availability.retry,
+                  child: const Text('Retry'),
+                ),
+              ),
+            );
+          },
+        ),
+    ];
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _readingWidth + 32),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.lg,
+            0,
+            AppSpace.lg,
+            AppSpace.sm,
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: children),
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _buildWelcome(BuildContext context) {
+    final theme = Theme.of(context);
+    final lesson = widget.lessonTitle?.trim();
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpace.xl),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                lesson == null || lesson.isEmpty
+                    ? 'What would you like to learn?'
+                    : 'Questions about "$lesson"',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall,
+              ),
+              const SizedBox(height: AppSpace.sm),
+              Text(
+                'Ask in English, Cebuano or Filipino. Answers come from '
+                "LearnLite's local AI, which never invents Subanen words.",
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppColors.inkSoft,
+                ),
+              ),
+              const SizedBox(height: AppSpace.xl),
+              for (final prompt in _suggestions)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                  child: _Suggestion(
+                    key: ValueKey('tutor-suggestion-$prompt'),
+                    text: prompt,
+                    onTap: _canAsk ? () => _sendSuggestion(prompt) : null,
+                  ),
+                ),
+              if (widget.shortcuts.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.lg),
+                Text(
+                  'From your lessons · works offline',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: AppColors.gray,
+                  ),
+                ),
+                const SizedBox(height: AppSpace.sm),
+                for (final shortcut in widget.shortcuts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                    child: _Suggestion(
+                      key: shortcut.key,
+                      label: shortcut.label,
+                      text: shortcut.title,
+                      detail: shortcut.detail,
+                      onTap: shortcut.onTap,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComposer(BuildContext context) {
+    final theme = Theme.of(context);
+    final configured = _gateway.configurationMessage == null;
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.xl),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return Material(
+      color: AppColors.cream,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _readingWidth + 32),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.md,
+              AppSpace.xs,
+              AppSpace.md,
+              AppSpace.md,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: KeyedSubtree(
+                    key: const ValueKey('tutor-message-input'),
+                    // Stays usable while the Tutor thinks, so the next
+                    // question can be typed; only sending waits.
+                    child: TextField(
+                      controller: _inputController,
+                      minLines: 1,
+                      maxLines: 6,
+                      maxLength: _messageLimit,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: AppColors.ink,
+                      ),
+                      buildCounter:
+                          (
+                            context, {
+                            required currentLength,
+                            required isFocused,
+                            required maxLength,
+                          }) => currentLength < _counterFrom
+                          ? null
+                          : Text(
+                              '$currentLength / $maxLength',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: currentLength >= _messageLimit
+                                    ? AppColors.danger
+                                    : AppColors.gray,
+                              ),
+                            ),
+                      decoration: InputDecoration(
+                        hintText: 'Ask the Tutor',
+                        filled: true,
+                        fillColor: AppColors.white,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.lg,
+                          vertical: AppSpace.md,
+                        ),
+                        border: border(AppColors.border),
+                        enabledBorder: border(AppColors.border),
+                        disabledBorder: border(AppColors.borderSoft),
+                        focusedBorder: border(AppColors.gray, 1.2),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpace.sm),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: _isSending
+                      ? IconButton.filled(
+                          key: const ValueKey('tutor-stop'),
+                          tooltip: 'Stop the reply',
+                          onPressed: _stop,
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.ink,
+                            foregroundColor: AppColors.white,
+                          ),
+                          icon: const Icon(Icons.stop_rounded),
+                        )
+                      : ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _inputController,
+                          builder: (context, value, _) => IconButton.filled(
+                            key: const ValueKey('tutor-send'),
+                            tooltip: 'Send question',
+                            // Disabled while empty or while the Tutor is not
+                            // set up, so it never looks usable when it
+                            // cannot work.
+                            onPressed:
+                                configured && value.text.trim().isNotEmpty
+                                ? _send
+                                : null,
+                            icon: const Icon(Icons.arrow_upward_rounded),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _DisplayedMessage {
@@ -550,6 +805,8 @@ class _DisplayedMessage {
     required this.role,
     required this.content,
     this.sharedEntries = const [],
+    this.passages = const [],
+    this.isGeneral = false,
     this.isNotice = false,
   });
 
@@ -561,105 +818,258 @@ class _DisplayedMessage {
 
   /// Workbook entries sent with the question, shown under the reply.
   final List<String> sharedEntries;
+
+  /// Lesson passages the reply was based on, named under it.
+  final List<TutorPassage> passages;
+
+  /// No LearnLite material matched: the reply is a general explanation.
+  final bool isGeneral;
 }
 
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, super.key});
+/// One turn of the conversation. The learner's question is a short tinted
+/// bubble on the right; the Tutor's answer is plain text across the reading
+/// column, with no card around it, so long explanations read like notes.
+class _MessageView extends StatelessWidget {
+  const _MessageView({required this.message, super.key});
 
   final _DisplayedMessage message;
 
+  /// Quiet lines under a reply saying what it was based on, so learners can
+  /// tell LearnLite material from a general explanation.
+  static List<String> _sources(_DisplayedMessage message) {
+    final passages = message.passages;
+    final pending = passages.any(
+      (passage) => passage.source == TutorPassageSource.workbook,
+    );
+    return [
+      if (passages.isNotEmpty)
+        'From your lessons: '
+            '${passages.map((passage) => passage.title).join(' · ')}'
+            '${pending ? ' (workbook, pending review)' : ''}',
+      if (message.sharedEntries.isNotEmpty)
+        'Workbook words used (pending review): '
+            '${message.sharedEntries.join(' · ')}',
+      if (message.isGeneral)
+        'General explanation, not from your LearnLite lessons.',
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isLearner = message.role == TutorMessageRole.user;
+    final theme = Theme.of(context);
     if (message.isNotice) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.only(bottom: AppSpace.lg),
         child: Text(
           message.content,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AppColors.gray, fontStyle: FontStyle.italic),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: AppColors.gray,
+            fontStyle: FontStyle.italic,
+          ),
         ),
       );
     }
-    return Align(
-      alignment: isLearner ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: isLearner ? AppColors.primary : AppColors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(20),
-              topRight: const Radius.circular(20),
-              bottomLeft: Radius.circular(isLearner ? 20 : 6),
-              bottomRight: Radius.circular(isLearner ? 6 : 20),
-            ),
-            border: isLearner ? null : Border.all(color: AppColors.borderSoft),
-            boxShadow: AppShadows.card,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText(
-                message.content,
-                style: TextStyle(
-                  color: isLearner ? AppColors.white : AppColors.darkBackground,
-                  height: 1.45,
-                ),
+    final body = theme.textTheme.bodyLarge?.copyWith(
+      color: AppColors.ink,
+      height: 1.5,
+    );
+    if (message.role == TutorMessageRole.user) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 48, bottom: AppSpace.lg + 4),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: AppColors.lightPink,
+                borderRadius: BorderRadius.circular(AppRadius.lg + 4),
               ),
-              if (message.sharedEntries.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                const Divider(),
-                const SizedBox(height: 6),
-                Text(
-                  'Workbook entries shared with the Tutor (pending review):',
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(color: AppColors.goldDeep),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.lg,
+                  vertical: AppSpace.sm + 2,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  message.sharedEntries.join(' · '),
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: AppColors.inkSoft),
-                ),
-              ],
-            ],
+                child: SelectableText(message.content, style: body),
+              ),
+            ),
           ),
         ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.lg + 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SelectableText(message.content, style: body),
+          for (final source in _sources(message))
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpace.sm),
+              child: Text(
+                source,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.gray,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _ServiceNotice extends StatelessWidget {
-  const _ServiceNotice({required this.message});
+/// A suggested first question, or a lesson to go back to: a quiet
+/// full-width row, so long text wraps instead of being cut off.
+class _Suggestion extends StatelessWidget {
+  const _Suggestion({
+    required this.text,
+    required this.onTap,
+    this.label,
+    this.detail,
+    super.key,
+  });
 
-  final String message;
+  final String text;
+  final VoidCallback? onTap;
+
+  /// A small line above [text], such as "Continue".
+  final String? label;
+
+  /// A quiet line under [text], such as the saved step.
+  final String? detail;
 
   @override
-  Widget build(BuildContext context) => LearnLiteCard(
-    backgroundColor: AppColors.lightPink,
-    padding: const EdgeInsets.all(12),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Icon(Icons.info_outline, color: AppColors.primary),
-        const SizedBox(width: 10),
-        Expanded(child: Text(message)),
-      ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final main = Text(
+      text,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: onTap == null ? AppColors.gray : AppColors.ink,
+      ),
+    );
+    return _frame(
+      context,
+      label == null && detail == null
+          ? main
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (label case final label?)
+                  Text(
+                    label,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.goldDeep,
+                    ),
+                  ),
+                main,
+                if (detail case final detail?)
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.gray,
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _frame(BuildContext context, Widget content) => Material(
+    color: AppColors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      side: const BorderSide(color: AppColors.border),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.lg,
+            vertical: AppSpace.md,
+          ),
+          child: Row(
+            children: [
+              Expanded(child: content),
+              const SizedBox(width: AppSpace.sm),
+              const ExcludeSemantics(
+                child: Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 18,
+                  color: AppColors.gray,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     ),
   );
 }
 
-class _ThinkingIndicator extends StatelessWidget {
-  const _ThinkingIndicator({this.isSlow = false});
+/// The Tutor's state under its name: a small dot and one short line.
+/// Details and Retry appear above the composer only when it fails.
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.controller});
 
-  final bool isSlow;
+  final TutorAvailabilityController controller;
 
   @override
-  Widget build(BuildContext context) => TutorThinkingIndicator(isSlow: isSlow);
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final state = controller.availability.state;
+      if (state == TutorServiceState.unknown) return const SizedBox.shrink();
+      final failed = TutorAvailabilityBanner.isFailure(state);
+      final color = switch (state) {
+        TutorServiceState.ready => AppColors.success,
+        _ when failed => AppColors.danger,
+        _ => AppColors.goldDeep,
+      };
+      // Still getting ready: a small spinner instead of the dot.
+      final working = state != TutorServiceState.ready && !failed;
+      return Semantics(
+        liveRegion: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(
+              child: working
+                  ? SizedBox.square(
+                      dimension: 10,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.5,
+                        color: color,
+                      ),
+                    )
+                  : Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                TutorAvailabilityBanner.titleFor(state),
+                key: const ValueKey('tutor-service-title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: AppColors.gray),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// "Waiting for the local Tutor service…", and after a while a note that a
@@ -707,6 +1117,7 @@ class TutorThinkingIndicator extends StatelessWidget {
   );
 }
 
+/// A failed request, shown inline in the conversation with Try again.
 class _RequestFailure extends StatelessWidget {
   const _RequestFailure({
     required this.message,
@@ -720,32 +1131,42 @@ class _RequestFailure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: LearnLiteCard(
-      backgroundColor: AppColors.lightPink,
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.cloud_off_outlined, color: AppColors.primary),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message)),
-            ],
-          ),
-          if (canRetry) ...[
-            const SizedBox(height: 8),
-            TextButton.icon(
+    padding: const EdgeInsets.only(bottom: AppSpace.lg),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.error_outline,
+                size: 20,
+                color: AppColors.danger,
+              ),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: AppColors.ink),
+              ),
+            ),
+          ],
+        ),
+        if (canRetry)
+          Padding(
+            padding: const EdgeInsets.only(left: 20),
+            child: TextButton.icon(
               key: const ValueKey('tutor-retry'),
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
               label: const Text('Try again'),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     ),
   );
 }

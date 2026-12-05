@@ -189,7 +189,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _divider() => Divider(color: Colors.white.withValues(alpha: 0.08), height: 1);
+  Widget _divider() => Divider(color: GlassTokens.overlay.withValues(alpha: 0.08), height: 1);
 
   @override
   Widget build(BuildContext context) {

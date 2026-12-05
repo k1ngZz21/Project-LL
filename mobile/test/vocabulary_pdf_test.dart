@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learnlite/core/learning_database.dart';
+import 'package:learnlite/core/pdf_fonts.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:learnlite/core/vocabulary_pdf.dart';
 import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/content/local_vocabulary.dart';
@@ -38,6 +41,51 @@ void main() {
     );
     expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
     expect(bytes.length, greaterThan(10 * 1024));
+  });
+
+  // The PDF library prints this when a character has no glyph and is left
+  // out of the page (Helvetica lacked "–" and "…", so "Numbers 1–10"
+  // printed as "Numbers 110").
+  Future<List<String>> missingGlyphWarnings(Future<void> Function() body) async {
+    final printed = <String>[];
+    await runZoned(
+      body,
+      zoneSpecification: ZoneSpecification(
+        print: (self, parent, zone, line) => printed.add(line),
+      ),
+    );
+    return printed
+        .where((line) => line.contains('Unable to find a font'))
+        .toList();
+  }
+
+  test('the word list PDF draws every character of the workbooks', () async {
+    final catalog = await LocalVocabularyRepository().load();
+    final warnings = await missingGlyphWarnings(
+      () => buildVocabularyPdf(catalog, generatedAt: DateTime(2026, 12, 1)),
+    );
+    expect(warnings, isEmpty);
+  });
+
+  test('the LearnLite PDF theme covers dashes, ellipses and accents', () async {
+    final warnings = await missingGlyphWarnings(() async {
+      final document = pw.Document(theme: await learnLitePdfTheme());
+      document.addPage(
+        pw.Page(
+          build: (_) => pw.Column(
+            children: [
+              pw.Text('Numbers 1–10 · Getting ready… Peñafrancia — Ñ é ü'),
+              pw.Text(
+                'Bold “quotes”',
+                style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+              ),
+            ],
+          ),
+        ),
+      );
+      await document.save();
+    });
+    expect(warnings, isEmpty);
   });
 
   test('the word list pack is offered, saved, opened offline and removed',

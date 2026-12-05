@@ -46,6 +46,7 @@ dependencies:
   pdf: ^3.13.1
   web: ^1.1.2
   sqflite_common_ffi_web: ^1.2.2
+  cloud_firestore: ^7.2.0
 
 dev_dependencies:
   flutter_test:
@@ -77,6 +78,16 @@ flutter:
     - assets/avatars/
     - assets/patterns/
     - assets/vocabulary/
+    - assets/fonts/
+
+  # The app typeface. Bundled (no download), the same files the PDFs use,
+  # and it covers the accented letters Subanen text needs.
+  fonts:
+    - family: NotoSans
+      fonts:
+        - asset: assets/fonts/NotoSans-Regular.ttf
+        - asset: assets/fonts/NotoSans-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

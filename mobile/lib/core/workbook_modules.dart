@@ -377,7 +377,7 @@ List<Map<String, dynamic>> _buildQuiz(
       'correct_answer_index': correctIndex,
       'explanation':
           '$rowLabel ${question.sourceRow}: "${question.english.trim()}" '
-          '→ $answer. $status.',
+          'is $answer. $status.',
     });
   }
   return quiz;

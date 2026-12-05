@@ -34,7 +34,7 @@ A permanent fix is to move the project out of a OneDrive-synced folder. That is 
 
 ## Architecture constraints
 
-- SQLite is the only learning data store. Firebase is used for authentication only (D2).
+- SQLite is the learning data store. Firebase is used for authentication, plus one per-account backup in Firestore (`learner_backups/{uid}`, owner-only rules) so a learner's profile and progress survive a reinstall (D2, revised 2026-12-02).
 - The backend is used only for `POST /ai/chat` (D1). Don't add features to it. (The 2026-11-29 `level` and `lesson` fields are optional parts of the existing Tutor request; lessons, grading and progress stay in the app.)
 - Never invent Subanen translations, pronunciation or difficulty levels (D4, D5).
 - The Tutor is local-network AI: phone → PC bridge → Ollama (D6). Every other feature must work offline.

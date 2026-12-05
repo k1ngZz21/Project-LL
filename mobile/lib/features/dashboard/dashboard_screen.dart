@@ -6,16 +6,14 @@ import '../../app/responsive_layout.dart';
 import '../../core/app_log.dart';
 import '../../core/dashboard_message.dart';
 import '../../core/learning_snapshot.dart';
-import 'daily_engagement_card.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/info_note.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/learner_avatar.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/loading_indicator.dart';
-import '../../widgets/pressable.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
@@ -107,8 +105,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final availableWidth = constraints.maxWidth;
-        final contentWidth = availableWidth.clamp(
+        final contentWidth = constraints.maxWidth.clamp(
           0.0,
           ResponsiveLayout.contentMaxWidth,
         );
@@ -116,12 +113,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           contentWidth,
         );
 
+        // Home answers one question: what do I do next? Level and streak
+        // live in the hero, then the next lesson, today's word and today's
+        // quest. Module lists, badges and the streak calendar have their
+        // own tabs (Lessons, Progress) and are not repeated here.
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
-            20,
+            AppSpace.xl,
             horizontalPadding,
-            32,
+            AppSpace.xxl,
           ),
           child: Center(
             child: ConstrainedBox(
@@ -131,156 +132,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  EntranceFade(
-                    child: _WelcomeCard(
-                      snapshot: widget.snapshot,
-                      message: _message,
-                    ),
-                  ),
-                  const SizedBox(height: 26),
-                  EntranceFade(
-                    delayIndex: 1,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SectionHeader(title: 'Your learning snapshot'),
-                        const SizedBox(height: 12),
-                        _SnapshotStrip(snapshot: widget.snapshot),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 26),
-                  EntranceFade(
-                    delayIndex: 2,
-                    child: LayoutBuilder(
-                      builder: (context, contentConstraints) {
-                        final continueLearning = _buildContinueLearning();
-                        final dailyWord = _buildDailyWord();
-                        if (contentConstraints.maxWidth >= 820) {
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(flex: 3, child: continueLearning),
-                              const SizedBox(width: 20),
-                              Expanded(flex: 2, child: dailyWord),
-                            ],
-                          );
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                  _WelcomeHero(snapshot: widget.snapshot, message: _message),
+                  const SizedBox(height: AppSpace.xl),
+                  LayoutBuilder(
+                    builder: (context, contentConstraints) {
+                      final continueLearning = _buildContinueLearning();
+                      final dailyWord = _buildDailyWord();
+                      if (contentConstraints.maxWidth >= 820) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            continueLearning,
-                            const SizedBox(height: 26),
-                            dailyWord,
+                            Expanded(flex: 3, child: continueLearning),
+                            const SizedBox(width: AppSpace.xl),
+                            Expanded(flex: 2, child: dailyWord),
                           ],
                         );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 26),
-                  EntranceFade(
-                    delayIndex: 3,
-                    child: DailyEngagementCard(
-                      rewardsFuture: _rewardsFuture,
-                      onRetry: () {
-                        setState(() {
-                          _rewardsFuture = widget.gateway.fetchRewards();
-                        });
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 26),
-                  _buildLearningModules(),
-                  const SizedBox(height: 26),
-                  SectionHeader(
-                    title: 'Latest badges',
-                    trailing: TextButton(
-                      onPressed: widget.onOpenRewards,
-                      child: const Text('See all'),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FutureBuilder<RewardsOverview>(
-                    future: _rewardsFuture,
-                    builder: (context, rewardsSnapshot) {
-                      if (rewardsSnapshot.connectionState ==
-                          ConnectionState.waiting) {
-                        return const LoadingCard(height: 88);
                       }
-                      if (rewardsSnapshot.hasError) {
-                        return const _FeatureEmptyCard(
-                          icon: Icons.cloud_off_outlined,
-                          message: 'Latest badges are unavailable right now.',
-                        );
-                      }
-
-                      final earnedBadges = rewardsSnapshot.data!.badges
-                          .where((badge) => badge.earned)
-                          .take(3)
-                          .toList();
-                      if (earnedBadges.isEmpty) {
-                        return const _FeatureEmptyCard(
-                          icon: Icons.workspace_premium_outlined,
-                          message: 'Earned badges will appear here.',
-                        );
-                      }
-
-                      return LearnLiteCard(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
-                        child: Column(
-                          children: [
-                            for (
-                              var index = 0;
-                              index < earnedBadges.length;
-                              index++
-                            ) ...[
-                              if (index > 0) const Divider(),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 10,
-                                ),
-                                child: Row(
-                                  children: [
-                                    const IconBadge(
-                                      icon: Icons.workspace_premium_rounded,
-                                      tone: IconBadgeTone.gold,
-                                      size: 40,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            earnedBadges[index].title,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall,
-                                          ),
-                                          Text(
-                                            earnedBadges[index].description,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color: AppColors.inkSoft,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          continueLearning,
+                          const SizedBox(height: AppSpace.xl),
+                          dailyWord,
+                        ],
                       );
                     },
+                  ),
+                  const SizedBox(height: AppSpace.xl),
+                  _TodayQuest(
+                    rewardsFuture: _rewardsFuture,
+                    onOpenRewards: widget.onOpenRewards,
+                    onRetry: () => setState(() {
+                      _rewardsFuture = widget.gateway.fetchRewards();
+                    }),
                   ),
                 ],
               ),
@@ -324,8 +208,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               return LearnLiteCard(
                 child: Column(
                   children: [
-                    const IconBadge(icon: Icons.auto_stories_rounded),
-                    const SizedBox(height: 12),
                     Text(
                       'No learning modules are available yet.',
                       textAlign: TextAlign.center,
@@ -361,47 +243,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 module.lastLessonIndex != null || module.completedLessons > 0;
             final textTheme = Theme.of(context).textTheme;
             return LearnLiteCard(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(AppSpace.lg),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const IconBadge(
-                        icon: Icons.auto_stories_rounded,
-                        size: 52,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            StatusPill(
-                              label: hasStarted ? 'In progress' : 'Up next',
-                              tone: hasStarted
-                                  ? IconBadgeTone.red
-                                  : IconBadgeTone.gold,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(module.title, style: textTheme.titleMedium),
-                          ],
-                        ),
-                      ),
-                    ],
+                  StatusPill(
+                    label: hasStarted ? 'In progress' : 'Up next',
+                    tone: hasStarted ? IconBadgeTone.red : IconBadgeTone.gold,
                   ),
+                  const SizedBox(height: AppSpace.sm),
+                  Text(module.title, style: textTheme.titleLarge),
                   if (module.description.isNotEmpty) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppSpace.xs),
                     Text(
                       module.description,
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodyMedium?.copyWith(
                         color: AppColors.inkSoft,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: AppSpace.lg),
                   Row(
                     children: [
                       Expanded(
@@ -418,15 +281,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppSpace.sm),
                   LearnLiteProgressIndicator(progress: progress),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: AppSpace.lg),
                   LearnLiteButton(
                     label: _isContinuingLearning
                         ? 'Opening lesson'
                         : hasStarted
-                        ? 'Continue Learning'
-                        : 'Start Learning',
+                        ? 'Continue learning'
+                        : 'Start learning',
                     icon: Icons.play_arrow_rounded,
                     isLoading: _isContinuingLearning,
                     onPressed: _isContinuingLearning
@@ -481,66 +344,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ],
     );
   }
-
-  Widget _buildLearningModules() {
-    return FutureBuilder<List<LearningModule>>(
-      future: _modulesFuture,
-      builder: (context, snapshot) {
-        final modules = snapshot.data ?? const [];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SectionHeader(
-              title: 'Learning modules',
-              trailing: TextButton(
-                onPressed: widget.onOpenModules,
-                child: const Text('Explore all'),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (snapshot.connectionState == ConnectionState.waiting)
-              const LoadingCard(height: 96)
-            else if (snapshot.hasError)
-              const _FeatureEmptyCard(
-                icon: Icons.cloud_off_outlined,
-                message: 'Modules are unavailable right now.',
-              )
-            else if (modules.isEmpty)
-              const _FeatureEmptyCard(
-                icon: Icons.auto_stories_outlined,
-                message: 'Approved learning modules will appear here.',
-              )
-            else
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 900
-                      ? 3
-                      : constraints.maxWidth >= 580
-                      ? 2
-                      : 1;
-                  final width =
-                      (constraints.maxWidth - 12 * (columns - 1)) / columns;
-                  return Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (final module in modules.take(6))
-                        SizedBox(
-                          width: width,
-                          child: _ModuleCategoryCard(
-                            module: module,
-                            onTap: widget.onOpenModules,
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-          ],
-        );
-      },
-    );
-  }
 }
 
 /// The module "Continue learning" opens: the unfinished module the learner
@@ -566,8 +369,10 @@ String _displayName(LearningSnapshot snapshot) =>
         .map((value) => value?.trim() ?? '')
         .firstWhere((value) => value.isNotEmpty, orElse: () => 'learner');
 
-class _WelcomeCard extends StatelessWidget {
-  const _WelcomeCard({required this.snapshot, required this.message});
+/// The one raised block on Home: who you are, one message, and where you
+/// stand (level, XP to the next level, streak, lessons done).
+class _WelcomeHero extends StatelessWidget {
+  const _WelcomeHero({required this.snapshot, required this.message});
 
   final LearningSnapshot snapshot;
   final DashboardMessage message;
@@ -576,284 +381,119 @@ class _WelcomeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final levelXp = snapshot.xp.remainder(100);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        boxShadow: AppShadows.raised,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [AppColors.redDark, AppColors.primary],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          child: Stack(
-            children: [
-              // A large faint diamond: the woven motif as a watermark.
-              Positioned(
-                right: -64,
-                top: -56,
-                child: ExcludeSemantics(
-                  child: Transform.rotate(
-                    angle: 0.785398,
-                    child: Container(
-                      width: 150,
-                      height: 150,
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: AppColors.gold.withValues(alpha: 0.13),
-                          width: 14,
-                        ),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            LearnerAvatar(
-                              imageUrl: snapshot.avatarUrl,
-                              avatarId: snapshot.avatarId,
-                              size: 56,
-                              backgroundColor: AppColors.lightPink,
-                              borderColor: AppColors.gold,
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    message.eyebrow,
-                                    style: textTheme.labelSmall?.copyWith(
-                                      color: AppColors.gold,
-                                      letterSpacing: 1.6,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    'Welcome, ${_displayName(snapshot)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.titleLarge?.copyWith(
-                                      color: AppColors.white,
-                                      fontSize: 21,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          message.headline,
-                          style: textTheme.headlineSmall?.copyWith(
-                            color: AppColors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          message.body,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: AppColors.white.withValues(alpha: 0.86),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Text(
-                              'Level ${snapshot.userLevel}',
-                              style: textTheme.labelLarge?.copyWith(
-                                color: AppColors.white,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '$levelXp / 100 XP',
-                              style: textTheme.labelMedium?.copyWith(
-                                color: AppColors.gold,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        LearnLiteProgressIndicator(
-                          progress: levelXp / 100,
-                          color: AppColors.gold,
-                          backgroundColor: AppColors.darkBackground.withValues(
-                            alpha: 0.28,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const DecorativeBorder(color: AppColors.gold),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Four compact statistics in one card: value first, label underneath.
-class _SnapshotStrip extends StatelessWidget {
-  const _SnapshotStrip({required this.snapshot});
-
-  final LearningSnapshot snapshot;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = [
-      (
-        Icons.auto_stories_rounded,
-        '${snapshot.completedLessons}',
-        'Lessons done',
-      ),
-      (Icons.bolt_rounded, '${snapshot.xp}', 'XP'),
-      (Icons.local_fire_department_rounded, '${snapshot.streak}', 'Day streak'),
-      (Icons.stars_rounded, '${snapshot.userLevel}', 'Level'),
-    ];
+    final soft = AppColors.white.withValues(alpha: 0.86);
+    final lessons = snapshot.completedLessons == 1 ? 'lesson' : 'lessons';
     return LearnLiteCard(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 6),
-      child: IntrinsicHeight(
-        child: Row(
-          children: [
-            for (var index = 0; index < items.length; index++) ...[
-              if (index > 0)
-                const VerticalDivider(width: 1, indent: 6, endIndent: 6),
-              Expanded(
-                child: _SnapshotStat(
-                  icon: items[index].$1,
-                  value: items[index].$2,
-                  label: items[index].$3,
-                  tone: index.isEven ? IconBadgeTone.red : IconBadgeTone.gold,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SnapshotStat extends StatelessWidget {
-  const _SnapshotStat({
-    required this.icon,
-    required this.value,
-    required this.label,
-    required this.tone,
-  });
-
-  final IconData icon;
-  final String value;
-  final String label;
-  final IconBadgeTone tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Semantics(
-      label: '$label: $value',
-      excludeSemantics: true,
+      backgroundColor: AppColors.primary,
+      elevated: true,
+      padding: const EdgeInsets.all(AppSpace.xl - 4),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          IconBadge(icon: icon, tone: tone, size: 34),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: textTheme.titleLarge?.copyWith(fontSize: 20),
-            ),
+          Row(
+            children: [
+              LearnerAvatar(
+                imageUrl: snapshot.avatarUrl,
+                avatarId: snapshot.avatarId,
+                size: 48,
+                backgroundColor: AppColors.lightPink,
+                borderColor: AppColors.gold,
+              ),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: Text(
+                  'Welcome, ${_displayName(snapshot)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(color: soft),
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: AppSpace.lg),
           Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.labelSmall?.copyWith(color: AppColors.inkSoft),
+            message.headline,
+            style: textTheme.headlineSmall?.copyWith(color: AppColors.white),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ModuleCategoryCard extends StatelessWidget {
-  const _ModuleCategoryCard({required this.module, required this.onTap});
-
-  final LearningModule module;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = module.lessonCount == 0
-        ? 0.0
-        : (module.completedLessons / module.lessonCount).clamp(0.0, 1.0);
-    final textTheme = Theme.of(context).textTheme;
-    return LearnLiteCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          const IconBadge(
-            icon: Icons.category_rounded,
-            tone: IconBadgeTone.gold,
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            message.body,
+            style: textTheme.bodyMedium?.copyWith(color: soft),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: AppSpace.xl - 4),
+          // Wraps onto two lines at large text sizes instead of overflowing.
+          // Full width so spaceBetween has room to work, and a gap so the two
+          // labels never touch ("Level 0" + "0 / 100 XP" read as "Level 00").
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: AppSpace.md,
+              runSpacing: AppSpace.xs,
               children: [
-                Text(module.title, style: textTheme.titleSmall),
-                if (module.description.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    module.description,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: AppColors.inkSoft,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                LearnLiteProgressIndicator(progress: progress, minHeight: 6),
-                const SizedBox(height: 5),
                 Text(
-                  '${module.completedLessons}/${module.lessonCount} lessons',
-                  style: textTheme.labelSmall?.copyWith(color: AppColors.gray),
+                  'Level ${snapshot.userLevel}',
+                  style: textTheme.labelLarge?.copyWith(color: AppColors.white),
+                ),
+                Text(
+                  '$levelXp / 100 XP',
+                  style: textTheme.labelLarge?.copyWith(color: AppColors.gold),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
+          const SizedBox(height: AppSpace.sm),
+          LearnLiteProgressIndicator(
+            progress: levelXp / 100,
+            color: AppColors.gold,
+            backgroundColor: AppColors.darkBackground.withValues(alpha: 0.28),
+          ),
+          const SizedBox(height: AppSpace.md),
+          Wrap(
+            spacing: AppSpace.lg,
+            runSpacing: AppSpace.xs,
+            children: [
+              _HeroFact(
+                icon: Icons.local_fire_department_rounded,
+                label: '${snapshot.streak}-day streak',
+              ),
+              _HeroFact(
+                icon: Icons.check_circle_outline_rounded,
+                label: '${snapshot.completedLessons} $lessons done',
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
+class _HeroFact extends StatelessWidget {
+  const _HeroFact({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ExcludeSemantics(child: Icon(icon, size: 16, color: AppColors.gold)),
+      const SizedBox(width: AppSpace.xs),
+      Flexible(
+        child: Text(
+          label,
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: AppColors.white),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Today's Subanen word, set on charcoal so the word itself is the focus.
 class _DailyWordCard extends StatelessWidget {
   const _DailyWordCard({required this.word, required this.onBrowse});
 
@@ -863,170 +503,189 @@ class _DailyWordCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final place = [
+      word.module,
+      word.topic,
+    ].where((value) => value.trim().isNotEmpty).join(' · ');
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
-      padding: EdgeInsets.zero,
-      elevated: true,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.xl - 4,
+        AppSpace.xl - 4,
+        AppSpace.xl - 4,
+        AppSpace.sm,
+      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Text(
+            word.subanen,
+            style: textTheme.displaySmall?.copyWith(color: AppColors.white),
+          ),
+          const SizedBox(height: AppSpace.lg),
+          _TranslationLine(label: 'English', value: word.english),
+          if (word.bisaya.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpace.md),
+            _TranslationLine(label: 'Bisaya/Cebuano', value: word.bisaya),
+          ],
+          if (place.isNotEmpty || word.reviewStatus.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpace.lg),
+            Wrap(
+              spacing: AppSpace.md,
+              runSpacing: AppSpace.xs,
               children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.auto_awesome_rounded,
-                      color: AppColors.gold,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
+                for (final meta in [place, word.reviewStatus.trim()])
+                  if (meta.isNotEmpty)
                     Text(
-                      'Today’s word',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: AppColors.gold,
+                      meta,
+                      style: textTheme.labelMedium?.copyWith(
+                        color: AppColors.white.withValues(alpha: 0.72),
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  word.subanen,
-                  style: textTheme.headlineMedium?.copyWith(
-                    color: AppColors.white,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _TranslationLine(label: 'English', value: word.english),
-                if (word.bisaya.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  _TranslationLine(label: 'Bisaya/Cebuano', value: word.bisaya),
-                ],
-                const SizedBox(height: 8),
-                const _TranslationLine(
-                  label: 'Filipino',
-                  value:
-                      'Translation not yet available in the vocabulary data.',
-                  muted: true,
-                ),
-                if (word.topic.isNotEmpty ||
-                    word.module.isNotEmpty ||
-                    word.reviewStatus.trim().isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (word.topic.isNotEmpty || word.module.isNotEmpty)
-                        _DarkTag(
-                          icon: Icons.label_outline_rounded,
-                          label: [word.module, word.topic]
-                              .where((value) => value.trim().isNotEmpty)
-                              .join(' · '),
-                        ),
-                      if (word.reviewStatus.trim().isNotEmpty)
-                        _DarkTag(
-                          icon: Icons.fact_check_outlined,
-                          label: word.reviewStatus,
-                        ),
-                    ],
-                  ),
-                ],
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: onBrowse,
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.gold,
-                    ),
-                    iconAlignment: IconAlignment.end,
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                    label: const Text('Browse vocabulary'),
-                  ),
-                ),
               ],
             ),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: onBrowse,
+              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+              iconAlignment: IconAlignment.end,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: const Text('Browse vocabulary'),
+            ),
           ),
-          const DecorativeBorder(height: 8),
         ],
       ),
     );
   }
 }
 
-class _DarkTag extends StatelessWidget {
-  const _DarkTag({required this.icon, required this.label});
+/// Today's quest in one panel. The streak calendar and the weekly chest are
+/// on the Progress tab.
+class _TodayQuest extends StatelessWidget {
+  const _TodayQuest({
+    required this.rewardsFuture,
+    required this.onOpenRewards,
+    required this.onRetry,
+  });
 
-  final IconData icon;
-  final String label;
+  final Future<RewardsOverview> rewardsFuture;
+  final VoidCallback onOpenRewards;
+  final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(
-      color: AppColors.white.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(icon, size: 14, color: AppColors.gold),
-        const SizedBox(width: 5),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+        SectionHeader(
+          title: 'Today’s quest',
+          trailing: TextButton(
+            onPressed: onOpenRewards,
+            child: const Text('Rewards'),
           ),
         ),
+        const SizedBox(height: AppSpace.sm),
+        FutureBuilder<RewardsOverview>(
+          future: rewardsFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const LoadingCard(height: 96);
+            }
+            if (snapshot.hasError) {
+              return InfoNote(
+                icon: Icons.cloud_off_outlined,
+                message: 'Quests are unavailable right now.',
+                action: TextButton(
+                  onPressed: onRetry,
+                  child: const Text('Try again'),
+                ),
+              );
+            }
+            final quest = snapshot.data!.dailyQuest;
+            final textTheme = Theme.of(context).textTheme;
+            final fraction = quest.target == 0
+                ? 0.0
+                : (quest.progress / quest.target).clamp(0.0, 1.0);
+            return LearnLiteCard(
+              padding: const EdgeInsets.all(AppSpace.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(quest.title, style: textTheme.titleSmall),
+                      ),
+                      const SizedBox(width: AppSpace.sm),
+                      StatusPill(
+                        label: quest.completed
+                            ? '+${quest.xpAwarded} XP earned'
+                            : '${quest.xpReward} XP',
+                        icon: quest.completed ? Icons.check_rounded : null,
+                        tone: quest.completed
+                            ? IconBadgeTone.gold
+                            : IconBadgeTone.cream,
+                      ),
+                    ],
+                  ),
+                  if (quest.description.isNotEmpty) ...[
+                    const SizedBox(height: AppSpace.xs),
+                    Text(
+                      quest.description,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: AppColors.inkSoft,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpace.md),
+                  LearnLiteProgressIndicator(progress: fraction, minHeight: 6),
+                  const SizedBox(height: AppSpace.xs),
+                  Text(
+                    '${quest.progress} of ${quest.target} lessons',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: AppColors.inkSoft,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class _TranslationLine extends StatelessWidget {
-  const _TranslationLine({
-    required this.label,
-    required this.value,
-    this.muted = false,
-  });
+  const _TranslationLine({required this.label, required this.value});
 
   final String label;
   final String value;
-  final bool muted;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      SizedBox(
-        width: 112,
-        child: Text(
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    // Label above value, so neither is squeezed at large text sizes.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
           label,
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
-        ),
-      ),
-      Expanded(
-        child: Text(
-          value,
-          style: TextStyle(
-            color: AppColors.white.withValues(alpha: muted ? 0.55 : 0.95),
-            fontSize: muted ? 13 : 15,
-            fontWeight: muted ? FontWeight.w400 : FontWeight.w600,
-            fontStyle: muted ? FontStyle.italic : FontStyle.normal,
+          style: textTheme.labelSmall?.copyWith(
+            color: AppColors.white.withValues(alpha: 0.72),
           ),
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: textTheme.bodyLarge?.copyWith(color: AppColors.white),
+        ),
+      ],
+    );
+  }
 }
 
 class _DailyWordUnavailable extends StatelessWidget {
@@ -1038,31 +697,6 @@ class _DailyWordUnavailable extends StatelessWidget {
       icon: Icons.menu_book_outlined,
       title: 'Daily Word unavailable',
       message: 'A complete Subanen and English word pair is not available.',
-    ),
-  );
-}
-
-class _FeatureEmptyCard extends StatelessWidget {
-  const _FeatureEmptyCard({required this.icon, required this.message});
-
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => LearnLiteCard(
-    padding: const EdgeInsets.all(16),
-    child: Row(
-      children: [
-        IconBadge(icon: icon, tone: IconBadgeTone.cream, size: 40),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            message,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: AppColors.inkSoft),
-          ),
-        ),
-      ],
     ),
   );
 }

@@ -140,6 +140,15 @@ class Settings:
         default_factory=lambda: os.getenv("LEARNLITE_ADMIN_ROUTES", "false").lower()
         in {"1", "true", "yes"}
     )
+    # Learner progress reports (decision D8, POST /content/progress). Off by
+    # default: learners may be children, and there is no privacy notice,
+    # guardian consent or learner-side deletion yet, so no learner progress
+    # leaves the phone in this release. When off, the route is not served
+    # (404); administrators still read rows stored earlier.
+    progress_reports: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_PROGRESS_REPORTS", "false").lower()
+        in {"1", "true", "yes"}
+    )
     # FastAPI's /docs, /redoc and /openapi.json describe the API to anyone on
     # the network (OWASP API9). Off unless explicitly enabled for development.
     api_docs: bool = field(
@@ -1054,6 +1063,80 @@ SMALL_TALK_RULE = (
     "suggest the Dictionary."
 )
 
+# How the Tutor teaches in a free conversation. Kept short: a small model
+# follows a few plain rules better than many.
+TEACHING_RULE = (
+    "\n\nTeach like a patient tutor: explain step by step, define any new term, "
+    "and give one short practical example. When it fits, end by offering a "
+    "short practice question. If the learner says they do not understand, "
+    "explain your previous answer again in simpler words with one small example."
+)
+
+# A question that matched no LearnLite material and does not mention Subanen
+# ("Explain photosynthesis"). Without this the small model answered every
+# such question with "Subanen has no word for that" instead of explaining.
+GENERAL_RULE = (
+    "\n\nThis question is not about Subanen and no LearnLite lesson covers it. "
+    "Answer it directly as a short general explanation in simple words. Do not "
+    "mention Subanen, the Dictionary or missing words."
+)
+
+# Part of every Tutor system message, in every mode (small talk, lessons,
+# general questions): learners may be children.
+SAFETY_RULE = (
+    "Learners may be children: keep answers age-appropriate, and kindly decline "
+    "harmful or adult topics and suggest asking a teacher.\n"
+)
+
+# Pieces of the learner's own LearnLite lessons that match the question, found
+# on the device and sent with it. "lesson" was published by the teacher;
+# "workbook" comes from the bundled workbook and is pending review.
+PASSAGE_SOURCES = ("lesson", "workbook")
+MAX_PASSAGES = 3
+PASSAGE_RULE = (
+    "\n\nAnswer from the LearnLite lesson material below. Start with "
+    "\"From your lessons:\" and explain it in your own simple words. Do not add "
+    "any Subanen word or translation that is not written in the material, and "
+    "do not give example words or phrases in quotes unless they are written in it. "
+    "Material marked workbook is pending review by a fluent speaker. If the "
+    "material does not cover something, you may add one short general "
+    "explanation and say it is general.\n"
+)
+
+
+def passage_lines(passages: Any) -> tuple[list[str], str, str]:
+    """Prompt lines for an optional `passages` list, its text and titles.
+
+    Raises HTTPException(422) for a malformed list. The text is what the
+    reply may quote (see guard_subanen_words); double quotes are removed so a
+    passage cannot close a quoted string in the prompt.
+    """
+    if passages is None:
+        return [], "", ""
+    if not isinstance(passages, list) or len(passages) > MAX_PASSAGES:
+        raise HTTPException(status_code=422, detail="Send at most 3 lesson passages.")
+    lines, texts, titles = [], [], []
+    for number, item in enumerate(passages, start=1):
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="Lesson passages must be objects.")
+        title, text, source = item.get("title"), item.get("text"), item.get("source")
+        if not isinstance(title, str) or not 0 < len(title.strip()) <= 80:
+            raise HTTPException(status_code=422, detail="A passage title must be 1 to 80 characters.")
+        if not isinstance(text, str) or not 0 < len(text.strip()) <= 800:
+            raise HTTPException(status_code=422, detail="A passage must be 1 to 800 characters.")
+        if source not in PASSAGE_SOURCES:
+            raise HTTPException(status_code=422, detail="A passage source must be lesson or workbook.")
+        title = " ".join(title.replace('"', "").split())
+        text = " ".join(text.replace('"', "'").split())
+        if not title or not text:
+            raise HTTPException(status_code=422, detail="Lesson passages must contain text.")
+        label = "teacher's lesson" if source == "lesson" else "workbook, pending review"
+        lines.append(f"[{number}] {title} ({label}): {text}")
+        texts.append(text)
+        titles.append(title)
+    return lines, " ".join(texts), " ".join(titles)
+
+
 # How much to explain at each learner level (the app works the level out from
 # the learner's own quiz results). Optional on every Tutor request.
 TUTOR_LEVELS = ("beginner", "intermediate", "advanced")
@@ -1167,7 +1250,9 @@ PENDING_NOTE = {
 }
 
 
-def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
+def tutor_system_message(
+    language: str, has_workbook_words: bool = True, has_lesson_material: bool = False
+) -> str:
     reply_rule = (
         "Reply in English."
         if language == "English"
@@ -1188,9 +1273,10 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
         )
         + "\nKeep every answer short and simple: at most five sentences or a short "
         "list, in words a student understands.\n"
-        "Subanen: never invent Subanen words, translations, meanings, word parts, "
+        + SAFETY_RULE
+        + "Subanen: never invent Subanen words, translations, meanings, word parts, "
         "grammar, pronunciation or cultural facts. Use only Subanen words listed "
-        "below from the learner's workbook, quoted exactly. The Subanen word is the "
+        "below from the learner's workbook or lessons, quoted exactly. The Subanen word is the "
         "one after \"Subanen\" in the list, never the English or Cebuano meaning. "
         + (
             "Answer with a full sentence like: "
@@ -1201,6 +1287,13 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
             if has_workbook_words
             # Showing the answer pattern with no word to fill it made the small
             # model invent a Subanen word for questions like "what is a flashcard".
+            # Lesson material without workbook words gets no pattern either.
+            else "No workbook words were found for this question. Do not write any "
+            "Subanen word unless it appears in the LearnLite lesson material below; "
+            "then quote it exactly. If the learner asks for one that is not there, "
+            "say you do not have a verified Subanen form yet and suggest the "
+            "Dictionary or a fluent speaker.\n"
+            if has_lesson_material
             else "No workbook words were found for this question, so do not write "
             "any Subanen word at all. If the learner asks for one, say you do not "
             "have a verified Subanen form yet and suggest the Dictionary or a "
@@ -1221,7 +1314,11 @@ NO_VERIFIED_WORD = {
 }
 
 _QUOTED = re.compile(r'"([^"\n]{1,60})"')
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+# Titles such as "Mr." do not end a sentence: splitting there cut a quote in
+# two ('say "Kamatay, Mr. Lopez."'), so the guard never saw it whole.
+_SENTENCE_BREAK = re.compile(
+    r"(?<!\bMr\.)(?<!\bMrs\.)(?<!\bMs\.)(?<!\bDr\.)(?<!\bSt\.)(?<=[.!?])\s+|\n+"
+)
 _SUBANEN_LABEL = re.compile(r"\bsubanen\s*[:=–—-]\s*([^\"\n.!?(]{1,40})", re.IGNORECASE)
 
 
@@ -1265,6 +1362,8 @@ def guard_subanen_words(
     learner_text: str,
     language: str,
     plain_words: set[str] | frozenset[str] = frozenset(),
+    reference_text: str = "",
+    strict: bool = False,
 ) -> str:
     """Drops sentences that quote a Subanen form the model was not given.
 
@@ -1277,11 +1376,17 @@ def guard_subanen_words(
     Plain language is a quote whose words are all everyday English words,
     or [plain_words] (words of the learner's messages, the English workbook
     meanings and the lesson title), so
-    quoted examples and learner phrases are not cut out.
+    quoted examples and learner phrases are not cut out. A quote found in
+    [reference_text] (the lesson passages sent with the question) is kept
+    too: it is LearnLite material, not an invented word. With [strict] (lesson
+    passages were sent), a sentence is dropped for an unknown quote even when
+    it does not say "Subanen": the model tended to quote made-up words as
+    examples of the lesson.
     """
     forms = {_norm(item) for item in subanen_forms if item.strip()}
     known = forms | {_norm(item) for item in other_allowed if item.strip()}
     learner = _norm(_straight_quotes(learner_text))
+    reference = _norm(reference_text)
     # English only: a Cebuano or Filipino phrase passed off as Subanen must
     # still be caught (the learner's own words are allowed separately).
     vocabulary = _PLAIN_ENGLISH | _ENGLISH_WORDS | {w.lower() for w in plain_words}
@@ -1302,8 +1407,16 @@ def guard_subanen_words(
             for item in _SUBANEN_LABEL.findall(sentence)
             if item.strip(" ,;()")
         ]
-        unknown = [q for q in quoted if q not in known and q not in learner and not plain(q)]
-        if "subanen" in sentence.lower() and unknown and not any(q in forms for q in quoted):
+        unknown = [
+            q
+            for q in quoted
+            if q not in known
+            and q not in learner
+            and not (reference and q in reference)
+            and not plain(q)
+        ]
+        names_subanen = strict or "subanen" in sentence.lower()
+        if names_subanen and unknown and not any(q in forms for q in quoted):
             dropped = True
             continue
         kept.append(sentence.strip())
@@ -1460,6 +1573,10 @@ class TutorChat:
     learner_text: str
     # Plain words a quote may use (see guard_subanen_words).
     plain_words: set[str] = field(default_factory=set)
+    # Text of the lesson passages sent with the question (may be quoted).
+    reference_text: str = ""
+    # Lesson passages were sent: guard every quote (see guard_subanen_words).
+    strict_quotes: bool = False
     # Set by finish(): the model stopped at the reply token limit.
     truncated: bool = False
 
@@ -1478,6 +1595,8 @@ class TutorChat:
             self.learner_text,
             self.language,
             plain_words=self.plain_words,
+            reference_text=self.reference_text,
+            strict=self.strict_quotes,
         )
 
     def reply_fields(self) -> dict[str, Any]:
@@ -1546,6 +1665,8 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
                     f'- English "{fields["english"]}"{cebuano} -> Subanen '
                     f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
                 )
+    # Optional pieces of the learner's own lessons that match the question.
+    passages, reference_text, passage_titles = passage_lines(body.get("passages"))
     latest = safe_messages[-1]["content"]
     # A greeting such as "good morning" can match a workbook entry; it is
     # still small talk and gets a friendly reply, not a dictionary lesson,
@@ -1554,9 +1675,17 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     if small_talk:
         lines = []
         subanen_forms, other_allowed = set(), set()
-    system_message = tutor_system_message(language, has_workbook_words=bool(lines))
+        passages, reference_text, passage_titles = [], "", ""
+    system_message = tutor_system_message(
+        language, has_workbook_words=bool(lines), has_lesson_material=bool(passages)
+    )
     if small_talk:
         system_message += SMALL_TALK_RULE
+    elif not lesson_rule:
+        # A Learning Room step has its own, more precise rule.
+        system_message += TEACHING_RULE
+        if not lines and not passages and "subanen" not in latest.lower():
+            system_message += GENERAL_RULE
     if level:
         system_message += "\n" + LEVEL_RULES[level]
     system_message += lesson_rule
@@ -1567,6 +1696,8 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
             "it is pending review by a fluent speaker. Do not give any other Subanen "
             "forms:\n" + "\n".join(lines)
         )
+    if passages:
+        system_message += PASSAGE_RULE + "\n".join(passages)
     # The worked example steers a small model into the reply language. Later
     # turns already show replies in that language, so it is only added on the
     # first turn or when the learner switches language.
@@ -1602,11 +1733,20 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     learner_text = " ".join(m["content"] for m in safe_messages if m["role"] == "user")
     plain_words = {
         word
-        for text in (lesson_title, *(item for item in other_allowed if item))
+        for text in (lesson_title, passage_titles, *(item for item in other_allowed if item))
         for word in re.findall(r"[a-z][a-z'-]*", text.lower())
     }
     return TutorChat(
-        payload, language, subanen_forms, other_allowed, learner_text, plain_words=plain_words
+        payload,
+        language,
+        subanen_forms,
+        other_allowed,
+        learner_text,
+        plain_words=plain_words,
+        reference_text=reference_text,
+        # English replies only: a Cebuano or Filipino reply quotes everyday
+        # words of that language, which the guard cannot tell apart.
+        strict_quotes=bool(passages) and language == "English",
     )
 
 
@@ -3303,6 +3443,12 @@ def _make_app(settings: Settings) -> FastAPI:
             if not _is_legacy_path(
                 getattr(route, "path", ""), admin_routes=settings.admin_routes
             )
+        ]
+    if not settings.progress_reports:
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", "") != "/content/progress"
         ]
     return app
 

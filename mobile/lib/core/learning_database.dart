@@ -467,6 +467,36 @@ class LearningDatabase {
     );
   }
 
+  /// Erases one deleted account's records from this phone, in one
+  /// transaction: its profile, lesson and quiz progress, word progress,
+  /// history, dictionary searches and per-account settings
+  /// (`app_metadata` keys ending in `:<uid>`). Other accounts, the guest
+  /// profile and the shared lessons and vocabulary are never touched.
+  Future<void> deleteLearnerData(String uid) async {
+    if (uid.trim().isEmpty || uid == 'offline-guest') {
+      throw ArgumentError.value(uid, 'uid', 'not a deletable account');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final table in const [
+        'quiz_results',
+        'learning_progress',
+        'lesson_completions',
+        'vocabulary_progress',
+        'learning_history',
+        'dictionary_searches',
+      ]) {
+        await txn.delete(table, where: 'uid = ?', whereArgs: [uid]);
+      }
+      await txn.rawDelete(
+        "DELETE FROM app_metadata "
+        "WHERE substr(key, length(key) - length(?)) = ':' || ?",
+        [uid, uid],
+      );
+      await txn.delete('learners', where: 'uid = ?', whereArgs: [uid]);
+    });
+  }
+
   Future<Map<String, Object?>?> learner(String uid) async {
     final rows = await (await database).query(
       'learners',

@@ -93,9 +93,9 @@ class _MediaFieldState extends State<MediaField> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.03),
+          color: GlassTokens.overlay.withValues(alpha: 0.03),
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.08)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -180,7 +180,7 @@ class _Thumbnail extends StatelessWidget {
             final bytes = snap.data;
             if (bytes == null) {
               return const ColoredBox(
-                color: Color(0x14FFFFFF),
+                color: Color(0x141C1815),
                 child: Icon(Icons.image_outlined, size: 20, color: GlassTokens.textMuted),
               );
             }

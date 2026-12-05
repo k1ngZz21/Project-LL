@@ -1,14 +1,38 @@
 rules_version = '2';
 
-// LearnLite does not use Cloud Firestore (decision D2: Firebase is used for
-// authentication only; learning data lives in SQLite on the device and on the
-// classroom server). The project's (default) database exists, so every read
-// and write from client SDKs and the REST API is refused. The Admin SDK is
-// not affected by these rules.
+// LearnLite keeps learning data in SQLite on the device. The one Firestore
+// use is the per-account backup in learner_backups/{uid} (with its parts
+// subcollection): the learner's profile and progress, so they come back after
+// the app is reinstalled or used on another phone. Only the signed-in owner,
+// with a verified email, may read or write their own backup. Everything else
+// is refused. The Admin SDK is not affected by these rules.
 //
 // Deploy:  firebase deploy --only firestore:rules --project learnlite-f1dd5
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    match /learner_backups/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['format', 'revision', 'parts', 'updated_at'])
+        && request.resource.data.parts is int
+        && request.resource.data.parts >= 1
+        && request.resource.data.parts <= 40;
+
+      match /parts/{part} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['revision', 'data'])
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 250000;
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

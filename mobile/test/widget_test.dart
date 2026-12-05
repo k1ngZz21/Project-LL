@@ -27,12 +27,12 @@ import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/auth/avatar_creation_screen.dart';
 import 'package:learnlite/features/content/content_gateway.dart';
 import 'package:learnlite/features/content/local_vocabulary.dart';
+import 'package:learnlite/features/content/offline_content_screen.dart';
 import 'package:learnlite/features/dashboard/progress_screen.dart';
 import 'package:learnlite/features/modules/lesson_screen.dart';
 import 'package:learnlite/features/profile/avatar_screen.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
-import 'package:learnlite/widgets/glass_edge_frame.dart';
 
 import 'admin/admin_console_test.dart' show FakeServer;
 
@@ -76,7 +76,10 @@ void main() {
     expect(find.text('LearnLite'), findsOneWidget);
     expect(find.text('Welcome, Test Learner'), findsOneWidget);
     expect(find.text('No learning modules are available yet.'), findsOneWidget);
-    expect(find.text('0'), findsNWidgets(4));
+    // Zero progress is stated once, in the hero.
+    expect(find.text('0 / 100 XP'), findsOneWidget);
+    expect(find.text('0-day streak'), findsOneWidget);
+    expect(find.text('0 lessons done'), findsOneWidget);
     expect(find.text('Avery'), findsNothing);
     expect(find.text('Subanen word'), findsNothing);
   });
@@ -155,16 +158,109 @@ void main() {
       expect(find.text('sawa'), findsOneWidget);
       expect(find.text('water'), findsOneWidget);
       expect(find.text('Bisaya/Cebuano'), findsOneWidget);
-      expect(find.text('Filipino'), findsOneWidget);
-      expect(
-        find.text('Translation not yet available in the vocabulary data.'),
-        findsOneWidget,
-      );
+      // The data has no Filipino translation, so no Filipino row is shown
+      // (and none is invented).
+      expect(find.text('Filipino'), findsNothing);
       expect(find.text('Pending review'), findsOneWidget);
     },
   );
 
-  testWidgets('Continue Learning opens the saved unfinished lesson', (
+  // Small phone, largest common text setting: no learner tab may overflow.
+  // Any RenderFlex overflow is reported as an error and fails the test.
+  testWidgets('main tabs fit at 320 px with text at 200%', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _FakeDictionaryGateway(authenticated: true)
+      ..modulesToReturn = [_resumableModule]
+      ..moduleToReturn = _resumableModule;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue learning'), findsWidgets);
+    for (final tab in ['Lessons', 'Quiz', 'Progress', 'Profile', 'Home']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'the $tab tab');
+    }
+  });
+
+  // "Level 0" and "0 / 100 XP" once rendered touching, reading "Level 00".
+  for (final (size, scale) in const [
+    (Size(390, 844), 1.0),
+    (Size(320, 640), 2.0),
+  ]) {
+    testWidgets(
+      'Home keeps the level and XP labels apart '
+      '(${size.width.toInt()} px, text ×$scale)',
+      (WidgetTester tester) async {
+        final gateway = _FakeDictionaryGateway(authenticated: true)
+          ..modulesToReturn = [_resumableModule]
+          ..moduleToReturn = _resumableModule;
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+        await tester.pumpAndSettle();
+
+        final level = tester.getRect(find.textContaining(RegExp(r'^Level \d')));
+        final xp = tester.getRect(find.textContaining('/ 100 XP'));
+        final sameLine = xp.top < level.bottom;
+        if (sameLine) {
+          expect(xp.left - level.right, greaterThanOrEqualTo(12));
+        } else {
+          expect(xp.top, greaterThanOrEqualTo(level.bottom));
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('removing a downloaded pack asks first and can be cancelled', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _RemovablePackGateway();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: OfflineContentScreen(gateway: gateway))),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> chooseRemove() async {
+      await tester.tap(find.byTooltip('Downloaded pack options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove download'));
+      await tester.pumpAndSettle();
+    }
+
+    await chooseRemove();
+    expect(find.text('Remove this download?'), findsOneWidget);
+    expect(find.textContaining('no longer be available offline'), findsOneWidget);
+    expect(find.textContaining('needs an internet connection'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(gateway.removed, isEmpty);
+
+    await chooseRemove();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(gateway.removed, ['pack-1']);
+  });
+
+  testWidgets('Continue learning opens the saved unfinished lesson', (
     WidgetTester tester,
   ) async {
     final gateway = _FakeAuthGateway(authenticated: true)
@@ -179,7 +275,7 @@ void main() {
     await tester.pumpAndSettle();
     final continueButton = find.widgetWithText(
       FilledButton,
-      'Continue Learning',
+      'Continue learning',
     );
     await tester.ensureVisible(continueButton);
     await tester.tap(continueButton);
@@ -260,7 +356,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Learning Modules'), findsNothing);
-    expect(find.text('Your learning snapshot'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('bottom navigation exposes Home Lessons Quiz Progress Profile', (
@@ -299,7 +395,7 @@ void main() {
 
     await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('wide layout keeps the mobile bottom navigation', (
@@ -334,16 +430,16 @@ void main() {
     await tester.tap(find.byTooltip('Open AI Tutor'));
     await tester.pumpAndSettle();
 
-    // The Tutor opens on its home with its three experiences.
+    // The Tutor opens on the conversation; the Learning Room and Practice
+    // Mode are hidden from learners.
     expect(find.text('AI Tutor'), findsOneWidget);
-    expect(find.text('Learning Room'), findsOneWidget);
-    expect(find.text('Ask Your Tutor'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Practice Mode'), 120);
-    expect(find.text('Practice Mode'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-message-input')), findsOneWidget);
+    expect(find.byTooltip('Learning Room'), findsNothing);
+    expect(find.byTooltip('Practice Mode'), findsNothing);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('new authenticated account opens empty avatar setup', (
@@ -656,10 +752,7 @@ void main() {
     expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
   });
 
-  group('glass edge transition between Login and Sign Up', () {
-    double edges(WidgetTester tester) =>
-        tester.widget<GlassEdgeScope>(find.byType(GlassEdgeScope)).animation.value;
-
+  group('switching between Login and Sign Up', () {
     Future<void> pumpGate(WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 900);
       tester.view.devicePixelRatio = 1;
@@ -669,59 +762,33 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('corners rest closed with no running animation', (
-      tester,
-    ) async {
+    testWidgets('login rests with no running animation', (tester) async {
       await pumpGate(tester);
-      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
-      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
-    testWidgets('edges open, the form swaps, then edges close', (
-      tester,
-    ) async {
+    testWidgets('the form cross-fades to Sign Up and back', (tester) async {
       await pumpGate(tester);
       await tester.tap(find.text('Create an account'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      // Opening: still the Login form, corners partly open, taps blocked.
-      expect(edges(tester), inExclusiveRange(0, 1));
-      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
-      expect(find.text('Create Account'), findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 150));
-      // Past the open point: Sign Up is shown while the corners close.
-      expect(find.text('Create Account'), findsWidgets);
       await tester.pumpAndSettle();
-      expect(edges(tester), 0);
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
       expect(find.byKey(const ValueKey('login-username')), findsNothing);
-      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
 
-      // Reverse: Back to Login runs the same edges backwards.
       await tester.tap(find.byTooltip('Back to login'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(edges(tester), inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
-      expect(edges(tester), 0);
       expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
+      expect(find.byKey(const ValueKey('registration-email')), findsNothing);
     });
 
-    testWidgets('rapid taps do not stack transitions', (tester) async {
+    testWidgets('rapid taps end on Sign Up', (tester) async {
       await pumpGate(tester);
       await tester.tap(find.text('Create an account'));
       await tester.pump(const Duration(milliseconds: 60));
-      // The form ignores taps while the edges are moving.
-      await tester.tap(
-        find.text('Create an account'),
-        warnIfMissed: false,
-      );
-      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(find.text('Create an account'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
-      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('login-username')), findsNothing);
     });
 
     testWidgets('reduced motion swaps at once', (tester) async {
@@ -734,7 +801,6 @@ void main() {
       await tester.tap(find.text('Create an account'));
       await tester.pump();
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
-      expect(edges(tester), 0);
     });
   });
 
@@ -1154,12 +1220,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Daily Quests'), findsOneWidget);
+    // Home shows today's quest only.
+    expect(find.text('Today’s quest'), findsOneWidget);
     expect(find.text('Complete a lesson today'), findsOneWidget);
-    expect(find.text('Weekly learning chest'), findsOneWidget);
     expect(find.text('0 of 1 lessons'), findsOneWidget);
-    expect(find.text('0 of 5 lessons this week'), findsOneWidget);
+    expect(find.text('Weekly learning chest'), findsNothing);
     expect(find.text('+5 XP earned'), findsNothing);
+
+    // The streak calendar, quests and weekly chest are on Progress.
+    await tester.tap(find.text('Progress').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Weekly learning chest'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Daily Quests'), findsOneWidget);
+    expect(find.text('Weekly learning chest'), findsOneWidget);
+    expect(find.text('0 of 5 lessons this week'), findsOneWidget);
     expect(find.text('+25 XP earned'), findsNothing);
   });
 
@@ -1442,6 +1520,8 @@ void main() {
     await tester.tap(find.text('Review Answers'));
     await tester.pumpAndSettle();
     expect(find.text('Administrator-provided explanation.'), findsOneWidget);
+    // The review's result icon is named for screen readers.
+    expect(find.bySemanticsLabel(RegExp(r'\bCorrect\b')), findsWidgets);
     expect(find.textContaining('Administrator choice two'), findsWidgets);
     expect(find.text('Administrator choice one'), findsNothing);
 
@@ -1692,6 +1772,18 @@ class _FakeAuthGateway implements AuthGateway {
     lastNewPassword = newPassword;
   }
 
+  int deleteAccountAttempts = 0;
+  String? lastDeletePassword;
+  AuthFailure? deleteAccountFailure;
+
+  @override
+  Future<void> deleteAccount({required String currentPassword}) async {
+    deleteAccountAttempts++;
+    lastDeletePassword = currentPassword;
+    final failure = deleteAccountFailure;
+    if (failure != null) throw failure;
+  }
+
   @override
   Future<List<LearningModule>> fetchModules({String search = ''}) async =>
       modulesToReturn;
@@ -1939,4 +2031,27 @@ RewardsOverview _emptyRewardsOverview() {
     ],
     certificates: const [],
   );
+}
+
+
+/// One downloaded pack; records which packs the screen removes.
+class _RemovablePackGateway extends _FakeDictionaryGateway {
+  _RemovablePackGateway() : super(authenticated: true);
+
+  final List<String> removed = [];
+
+  @override
+  Future<List<ContentPackDescriptor>> availableContentPacks() async => [
+    if (!removed.contains('pack-1'))
+      const ContentPackDescriptor(
+        id: 'pack-1',
+        type: 'module',
+        title: 'Everyday Subanen',
+        sizeBytes: 2048,
+        downloaded: true,
+      ),
+  ];
+
+  @override
+  Future<void> removeContentPack(String id) async => removed.add(id);
 }

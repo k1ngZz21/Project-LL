@@ -254,7 +254,7 @@ class _Bar extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: percent.clamp(0, 100) / 100,
                 minHeight: 6,
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                backgroundColor: GlassTokens.overlay.withValues(alpha: 0.08),
                 color: percent >= 100 ? GlassTokens.success : GlassTokens.accent,
               ),
             ),
@@ -316,7 +316,7 @@ class _MissedWords extends StatelessWidget {
                     child: Text.rich(TextSpan(children: [
                       TextSpan(text: w.word, style: const TextStyle(fontWeight: FontWeight.w700)),
                       if (w.answer.isNotEmpty)
-                        TextSpan(text: '  →  ${w.answer}', style: const TextStyle(color: GlassTokens.accent)),
+                        TextSpan(text: ':  ${w.answer}', style: const TextStyle(color: GlassTokens.accent)),
                     ])),
                   ),
                   GlassBadge(label: '${w.misses}×', color: GlassTokens.danger),
@@ -347,15 +347,15 @@ class _LearnerRow extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.04),
+            color: GlassTokens.overlay.withValues(alpha: 0.04),
             borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.08)),
           ),
           child: Row(
             children: [
               CircleAvatar(
                 backgroundColor: GlassTokens.accent2,
-                foregroundColor: GlassTokens.accent,
+                foregroundColor: Colors.white,
                 child: Text(initials, style: const TextStyle(fontWeight: FontWeight.w800)),
               ),
               const SizedBox(width: 12),
@@ -452,7 +452,7 @@ class _LearnerDetailView extends StatelessWidget {
                 children: [
                   for (final w in d.missedWords)
                     GlassBadge(
-                      label: '${w.word}${w.answer.isEmpty ? '' : ' → ${w.answer}'} (${w.misses}×)',
+                      label: '${w.word}${w.answer.isEmpty ? '' : ': ${w.answer}'} (${w.misses}×)',
                       color: GlassTokens.danger,
                     ),
                 ],

@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
 import '../../app/app_colors.dart';
+import '../../app/app_theme.dart';
 import '../../core/offline_content_store.dart';
 import '../../core/server_content_sync.dart';
 import '../../core/vocabulary_pdf.dart';
 import '../../core/user_message.dart';
 import '../../widgets/async_states.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -65,7 +65,36 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
     }
   }
 
+  /// Asks before removing: the pack's content stops working offline, and
+  /// getting it back needs an internet connection.
+  Future<bool> _confirmRemove(ContentPackDescriptor pack) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove this download?'),
+        content: Text(
+          '"${pack.title}" will be removed from this phone, so its content '
+          'will no longer be available offline. Downloading it again needs '
+          'an internet connection.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.redDark),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   Future<void> _remove(ContentPackDescriptor pack) async {
+    if (!await _confirmRemove(pack) || !mounted) return;
     setState(() {
       _busyPackId = pack.id;
       _errorMessage = null;
@@ -148,59 +177,42 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                 FutureBuilder<int>(
                   future: _storageFuture,
                   builder: (context, snapshot) => LearnLiteCard(
-                    backgroundColor: AppColors.charcoal,
-                    padding: EdgeInsets.zero,
-                    elevated: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.lg,
+                      AppSpace.md,
+                      AppSpace.xs,
+                      AppSpace.md,
+                    ),
+                    child: Row(
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 18, 8, 18),
-                          child: Row(
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const IconBadge(
-                                icon: Icons.storage_rounded,
-                                tone: IconBadgeTone.dark,
-                                size: 46,
+                              Text(
+                                'Downloaded content',
+                                style: Theme.of(context).textTheme.titleSmall,
                               ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Downloaded content',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(color: AppColors.white),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      snapshot.hasError
-                                          ? userMessage(
-                                              snapshot.error,
-                                              fallback: 'Storage usage is unavailable right now.',
-                                            )
-                                          : '${_formatSize(snapshot.data ?? 0)} stored on this device',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(color: AppColors.gold),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Refresh content packs',
-                                onPressed: _refresh,
-                                color: AppColors.gold,
-                                icon: const Icon(Icons.refresh_rounded),
+                              const SizedBox(height: 2),
+                              Text(
+                                snapshot.hasError
+                                    ? userMessage(
+                                        snapshot.error,
+                                        fallback: 'Storage usage is unavailable right now.',
+                                      )
+                                    : '${_formatSize(snapshot.data ?? 0)} stored on this device',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: AppColors.inkSoft),
                               ),
                             ],
                           ),
                         ),
-                        const DecorativeBorder(height: 8),
+                        IconButton(
+                          tooltip: 'Refresh content packs',
+                          onPressed: _refresh,
+                          color: AppColors.primary,
+                          icon: const Icon(Icons.refresh_rounded),
+                        ),
                       ],
                     ),
                   ),
@@ -519,9 +531,12 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
           if (configProblem == null) ...[
             const SizedBox(height: 10),
             Text(
-              'Syncing also shares a progress summary with your teacher: '
-              'lessons finished, quiz scores and words you often miss. '
-              'Your individual quiz answers and dictionary searches are not shared.',
+              ServerContentSync.progressReportsEnabled
+                  ? 'Syncing also shares a progress summary with your teacher: '
+                        'lessons finished, quiz scores and words you often miss. '
+                        'Your individual quiz answers and dictionary searches are not shared.'
+                  : 'Syncing only downloads lessons and dictionary entries. '
+                        'Your progress stays on this phone and is not sent anywhere.',
               key: const ValueKey('progress-sharing-note'),
               style: theme.textTheme.bodySmall?.copyWith(color: AppColors.gray),
             ),

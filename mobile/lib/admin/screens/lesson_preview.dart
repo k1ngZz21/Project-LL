@@ -127,7 +127,7 @@ class _Question extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.04),
+          color: GlassTokens.overlay.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
         ),
         child: Column(

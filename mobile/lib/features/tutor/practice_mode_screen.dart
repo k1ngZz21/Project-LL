@@ -334,7 +334,8 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
                 ? AppColors.successSoft
                 : AppColors.lightPink,
             padding: const EdgeInsets.all(12),
-            child: Text(check.message),
+            // Announced by TalkBack as soon as the answer is checked.
+            child: Semantics(liveRegion: true, child: Text(check.message)),
           ),
         ],
         const SizedBox(height: 16),

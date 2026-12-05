@@ -112,7 +112,7 @@ class _ReviewQueueState extends State<ReviewQueue> {
           child: LinearProgressIndicator(
             value: total == 0 ? 1 : _index / total,
             minHeight: 4,
-            backgroundColor: Colors.white.withValues(alpha: 0.08),
+            backgroundColor: GlassTokens.overlay.withValues(alpha: 0.08),
             color: GlassTokens.accent,
           ),
         ),
@@ -214,7 +214,7 @@ class _WordCard extends StatelessWidget {
         gradient: LinearGradient(
           colors: [
             GlassTokens.accent2.withValues(alpha: 0.18),
-            Colors.white.withValues(alpha: 0.03),
+            GlassTokens.overlay.withValues(alpha: 0.03),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,

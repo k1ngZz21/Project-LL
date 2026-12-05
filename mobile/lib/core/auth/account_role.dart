@@ -101,7 +101,15 @@ class AccountRoleClient {
     if (!isConfigured) {
       throw const AccountRoleFailure('The classroom server is not configured in this build.');
     }
-    final token = await idToken();
+    // Bounded too: on a poor connection a Firebase token refresh can wait
+    // indefinitely, which held the learner on the startup screen even though
+    // lessons work offline.
+    final String? token;
+    try {
+      token = await idToken().timeout(timeout);
+    } on TimeoutException {
+      throw const AccountRoleFailure('Signing in took too long. Check your internet connection.');
+    }
     if (token == null || token.isEmpty) {
       throw const AccountRoleFailure('Sign in again.');
     }
