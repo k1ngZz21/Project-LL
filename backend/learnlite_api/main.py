@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import admin_security
+from . import online_provider as online
 from .ollama_service import OllamaSupervisor
 
 
@@ -209,6 +210,40 @@ class Settings:
     require_revocation_check: bool = field(
         default_factory=lambda: os.getenv("LEARNLITE_REQUIRE_REVOCATION_CHECK", "false").lower()
         in {"1", "true", "yes"}
+    )
+    # Optional online Tutor through an OmniRoute gateway on this computer
+    # (online_provider.py). Off by default: the local Ollama Tutor needs no
+    # Internet and no provider key. Learners use it only by choosing it.
+    online_ai_enabled: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ONLINE_AI", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Must be a loopback address: the gateway is never reachable from outside.
+    omniroute_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "LEARNLITE_OMNIROUTE_URL", "http://127.0.0.1:20128/v1"
+        ).rstrip("/")
+    )
+    omniroute_model: str = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OMNIROUTE_MODEL", "")
+    )
+    # The gateway's own API key (not a provider key). Never logged or returned.
+    omniroute_api_key: str | None = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OMNIROUTE_API_KEY") or None,
+        repr=False,
+    )
+    omniroute_connect_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("LEARNLITE_OMNIROUTE_CONNECT_TIMEOUT", "5"))
+    )
+    # Capped by OLLAMA_TIMEOUT_SECONDS: one question never waits longer than
+    # the app does, even when it falls back to Ollama.
+    omniroute_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("LEARNLITE_OMNIROUTE_TIMEOUT_SECONDS", "60"))
+    )
+    # "none": an online failure is shown to the learner (default).
+    # "ollama": the local Tutor answers instead, and the reply says so.
+    online_fallback: str = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ONLINE_FALLBACK", "none").strip().lower()
     )
 
 
@@ -1095,7 +1130,8 @@ TEACHING_RULE = (
 # small model fills with invented Subanen).
 VOCAB_ANSWER_RULE = (
     "\n\nThe learner is asking for a Subanen word or phrase from the list below. "
-    "Reply with only the one answer sentence and the note in brackets. Do not "
+    "Reply with only the one full answer sentence written like the example "
+    "above, then the note in brackets. Do not "
     "add examples, practice, explanations, greetings or any other sentence."
 )
 
@@ -1109,17 +1145,25 @@ def no_word_rule(language: str) -> str:
     )
 
 
-def cut_after_note(content: str, note: str) -> str:
+def cut_after_note(content: str, note: str, forms: set[str] | frozenset[str] = frozenset()) -> str:
     """A workbook-word answer that ends with "(<note>)" and nothing after it.
 
     The model sometimes copies the list label "(Pending review)" or leaves
     the note out; both become the full note, so every answer names the
-    fluent-speaker review.
+    fluent-speaker review. Without a note, the reply is cut after the
+    sentence that gives the Subanen word, and the note is added there.
     """
     content = re.sub(r"\(\s*pending review[^)]*\)", f"({note})", content, flags=re.IGNORECASE)
     match = re.search(r"\(\s*" + re.escape(note) + r"\s*\)\.?", content, re.IGNORECASE)
     if match:
         return content[: match.end()].strip()
+    lowered = content.lower()
+    starts = [lowered.find(form.lower()) for form in forms if form and form.lower() in lowered]
+    if starts:
+        end = re.search(r"[.!?](?=\s|$)", content[min(starts):])
+        if end:
+            sentence = content[: min(starts) + end.start()].rstrip()
+            return f"{sentence} ({note})."
     return f"{content.rstrip()} ({note})"
 
 
@@ -1323,7 +1367,8 @@ def tutor_system_message(
             else ""
         )
         + "\nKeep every answer short and simple: at most five sentences or a short "
-        "list, in words a student understands.\n"
+        "list, in words a student understands. Write plain text: no Markdown, "
+        "no # headings, no hashtags, no asterisks.\n"
         + SAFETY_RULE
         + "Subanen: never invent Subanen words, translations, meanings, word parts, "
         "grammar, pronunciation or cultural facts. Use only Subanen words listed "
@@ -1705,7 +1750,7 @@ class TutorChat:
         if self.answer_ends_with and any(
             form.lower() in content.lower() for form in self.subanen_forms
         ):
-            content = cut_after_note(content, self.answer_ends_with)
+            content = cut_after_note(content, self.answer_ends_with, self.subanen_forms)
         return guard_subanen_words(
             content,
             self.subanen_forms,
@@ -1794,11 +1839,20 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
         lines = []
         subanen_forms, other_allowed = set(), set()
         passages, reference_text, passage_titles = [], "", ""
+    # A free question answered by a workbook word: the word and its note only.
+    # The app also sends lesson passages that contain the word; they are left
+    # out here, because their rule asks for an explanation.
+    vocab_answer = (
+        bool(lines)
+        and not lesson_rule
+        and not small_talk
+        and (not passages or "subanen" in latest.lower())
+    )
+    if vocab_answer:
+        passages, reference_text, passage_titles = [], "", ""
     system_message = tutor_system_message(
         language, has_workbook_words=bool(lines), has_lesson_material=bool(passages)
     )
-    # A free question answered by a workbook word: the word and its note only.
-    vocab_answer = bool(lines) and not passages and not lesson_rule and not small_talk
     if small_talk:
         system_message += SMALL_TALK_RULE
     elif vocab_answer:
@@ -2108,6 +2162,18 @@ def _make_app(settings: Settings) -> FastAPI:
     async def lifespan(app: FastAPI):
         _check_storage_paths(settings)
         _check_revocation_setup(settings)
+        online.check_settings(
+            enabled=settings.online_ai_enabled,
+            base_url=settings.omniroute_base_url,
+            model=settings.omniroute_model,
+            fallback=settings.online_fallback,
+        )
+        if settings.online_ai_enabled:
+            logger.info(
+                "Online AI is on (model %s, fallback %s). Learners use it only by choosing it.",
+                settings.omniroute_model,
+                settings.online_fallback,
+            )
         try:
             initialize_db(settings.database_path)
             admin_security.initialize(settings.database_path)
@@ -2996,7 +3062,12 @@ def _make_app(settings: Settings) -> FastAPI:
         uid: str = Depends(user),
     ) -> dict[str, Any]:
         """Whether the Tutor can answer now. Starts nothing."""
-        return (await ollama.status()).as_dict(settings.ollama_model)
+        return {
+            **(await ollama.status()).as_dict(settings.ollama_model),
+            # Whether a learner may choose the online Tutor (never checked live,
+            # so this costs nothing and names no gateway address).
+            "online_enabled": settings.online_ai_enabled,
+        }
 
     @app.post("/ai/prepare")
     async def ai_prepare(
@@ -3008,6 +3079,148 @@ def _make_app(settings: Settings) -> FastAPI:
         again (with growing waits) until the state is ready or final."""
         return (await ollama.status(prepare=True)).as_dict(settings.ollama_model)
 
+    def tutor_provider(body: dict[str, Any]) -> str:
+        """The learner's choice, "local" by default. Asking for the online
+        Tutor while it is off is refused, never quietly answered locally."""
+        try:
+            provider = online.requested_provider(body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        if provider == online.PROVIDER_ONLINE and not settings.online_ai_enabled:
+            raise HTTPException(status_code=409, detail=online.MESSAGE_DISABLED)
+        return provider
+
+    def online_limits(deadline: float) -> httpx.Timeout:
+        # Never longer than the question's own deadline (the app's timeout).
+        total = max(0.1, min(settings.omniroute_timeout_seconds, deadline - time.monotonic()))
+        return httpx.Timeout(total, connect=min(settings.omniroute_connect_timeout_seconds, total))
+
+    def online_failure(error: online.OnlineProviderError) -> HTTPException:
+        return HTTPException(status_code=error.status_code, detail=error.detail)
+
+    async def ask_online(chat: TutorChat, request_id: str | None, deadline: float) -> dict[str, Any]:
+        """One non-streamed reply from the online gateway, in /ai/chat's shape.
+        Raises OnlineProviderError with a message safe to show."""
+        payload = online.to_openai_payload(chat.payload, settings.omniroute_model, stream=False)
+        headers = online.request_headers(settings.omniroute_api_key, request_id)
+        limits = online_limits(deadline)
+
+        async def send() -> httpx.Response:
+            async with tutor_capacity.slot(), httpx.AsyncClient(timeout=limits) as client:
+                return await client.post(
+                    f"{settings.omniroute_base_url}/chat/completions", json=payload, headers=headers
+                )
+
+        try:
+            response = await asyncio.wait_for(send(), timeout=limits.read)
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            raise online.OnlineProviderError(online.MESSAGE_TIMEOUT) from error
+        except httpx.RequestError as error:
+            raise online.OnlineProviderError(online.MESSAGE_UNAVAILABLE) from error
+        if response.is_error:
+            logger.warning("Online AI answered HTTP %s.", response.status_code)
+            raise online.error_for_status(response.status_code)
+        try:
+            content, done_reason = online.parse_reply(response.json())
+        except ValueError as error:
+            raise online.OnlineProviderError(online.MESSAGE_INVALID, status_code=502) from error
+        content = chat.finish(content, done_reason) if content else ""
+        if not content:
+            raise online.OnlineProviderError(online.MESSAGE_EMPTY, status_code=502)
+        return {
+            "response": content,
+            "model": settings.omniroute_model,
+            "language": chat.language,
+            "provider": online.PROVIDER_ONLINE,
+            **chat.reply_fields(),
+        }
+
+    async def stream_online(chat: TutorChat, request_id: str | None, deadline: float) -> StreamingResponse:
+        """The online reply as /ai/chat/stream events. Raises
+        OnlineProviderError when the gateway fails before the stream starts."""
+        payload = online.to_openai_payload(chat.payload, settings.omniroute_model, stream=True)
+        headers = online.request_headers(settings.omniroute_api_key, request_id)
+        limits = online_limits(deadline)
+        stack = AsyncExitStack()
+
+        async def open_stream() -> httpx.Response:
+            await stack.enter_async_context(tutor_capacity.slot())
+            client = await stack.enter_async_context(httpx.AsyncClient(timeout=limits))
+            return await stack.enter_async_context(
+                client.stream(
+                    "POST", f"{settings.omniroute_base_url}/chat/completions", json=payload, headers=headers
+                )
+            )
+
+        try:
+            response = await asyncio.wait_for(open_stream(), timeout=limits.read)
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            await stack.aclose()
+            raise online.OnlineProviderError(online.MESSAGE_TIMEOUT) from error
+        except httpx.RequestError as error:
+            await stack.aclose()
+            raise online.OnlineProviderError(online.MESSAGE_UNAVAILABLE) from error
+        except BaseException:
+            await stack.aclose()
+            raise
+        if response.is_error:
+            await stack.aclose()
+            logger.warning("Online AI answered HTTP %s.", response.status_code)
+            raise online.error_for_status(response.status_code)
+        online_deadline = time.monotonic() + limits.read
+
+        async def events():
+            meta = {
+                "model": settings.omniroute_model,
+                "language": chat.language,
+                "provider": online.PROVIDER_ONLINE,
+            }
+            raw, shown, done_reason = "", "", None
+            try:
+                yield _ndjson({"type": "start", **meta})
+                lines = response.aiter_lines()
+                while True:
+                    remaining = online_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        line = await asyncio.wait_for(anext(lines), timeout=remaining)
+                    except StopAsyncIteration:
+                        break
+                    chunk = online.parse_stream_line(line)
+                    if chunk is None:
+                        continue
+                    if chunk.error:
+                        yield _ndjson({"type": "error", "detail": online.MESSAGE_FAILED})
+                        return
+                    if chunk.piece:
+                        raw += chunk.piece
+                        visible = visible_partial_reply(raw)
+                        if len(visible) > len(shown) and visible.startswith(shown):
+                            yield _ndjson({"type": "delta", "text": visible[len(shown):]})
+                            shown = visible
+                    if chunk.done:
+                        done_reason = chunk.done_reason or done_reason
+                        break
+                final = chat.finish(raw, done_reason)
+                if not final:
+                    yield _ndjson({"type": "error", "detail": online.MESSAGE_EMPTY})
+                    return
+                yield _ndjson({"type": "done", "response": final, **meta, **chat.reply_fields()})
+            except (httpx.TimeoutException, asyncio.TimeoutError):
+                yield _ndjson({"type": "error", "detail": online.MESSAGE_TIMEOUT})
+            except httpx.HTTPError:
+                yield _ndjson({"type": "error", "detail": online.MESSAGE_STOPPED})
+            finally:
+                await stack.aclose()
+
+        return StreamingResponse(
+            events(),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no"},
+            background=BackgroundTask(stack.aclose),
+        )
+
     @app.post("/ai/chat")
     async def ai_chat(
         body: dict[str, Any],
@@ -3018,12 +3231,24 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
+        provider = tutor_provider(body)
         request_id = claim_request(request, uid)
 
         async def answer() -> dict[str, Any]:
             # D1: any verified Firebase user may use the Tutor. Learning data lives
             # in the app's SQLite database, so no backend learner row is required.
             chat = prepare_tutor_chat(body, settings, stream=False)
+            # One deadline for the whole question, even after a fallback.
+            started = time.monotonic()
+            fallback_fields: dict[str, Any] = {}
+            if provider == online.PROVIDER_ONLINE:
+                try:
+                    return await ask_online(chat, request_id, started + settings.ollama_timeout_seconds)
+                except online.OnlineProviderError as error:
+                    if settings.online_fallback != online.FALLBACK_OLLAMA:
+                        raise online_failure(error) from error
+                    logger.info("Online AI failed; the local Tutor answers (fallback is on).")
+                    fallback_fields = {"provider": online.PROVIDER_LOCAL, "fallback": True}
 
             async def ask_ollama() -> httpx.Response:
                 async with tutor_capacity.slot(), httpx.AsyncClient(
@@ -3031,14 +3256,14 @@ def _make_app(settings: Settings) -> FastAPI:
                 ) as client:
                     return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
 
-            deadline = time.monotonic() + settings.ollama_timeout_seconds
+            deadline = started + settings.ollama_timeout_seconds
             try:
                 # One deadline for waiting in the queue and generating, kept under
                 # the app's own timeout so a learner never waits for a reply the
                 # app has already given up on.
                 try:
                     response = await asyncio.wait_for(
-                        ask_ollama(), timeout=settings.ollama_timeout_seconds
+                        ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
                     )
                 except httpx.ConnectError as error:
                     # Ollama is stopped: start it (when allowed) and ask once more.
@@ -3073,6 +3298,7 @@ def _make_app(settings: Settings) -> FastAPI:
                 "model": settings.ollama_model,
                 "language": chat.language,
                 **chat.reply_fields(),
+                **fallback_fields,
             }
 
         try:
@@ -3102,6 +3328,7 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
+        provider = tutor_provider(body)
         request_id = claim_request(request, uid)
         try:
             chat = prepare_tutor_chat(body, settings, stream=True)
@@ -3109,6 +3336,19 @@ def _make_app(settings: Settings) -> FastAPI:
             release_request(uid, request_id)
             raise
         deadline = time.monotonic() + settings.ollama_timeout_seconds
+        fallback_fields: dict[str, Any] = {}
+        if provider == online.PROVIDER_ONLINE:
+            try:
+                return await stream_online(chat, request_id, deadline)
+            except online.OnlineProviderError as error:
+                if settings.online_fallback != online.FALLBACK_OLLAMA:
+                    release_request(uid, request_id)
+                    raise online_failure(error) from error
+                logger.info("Online AI failed; the local Tutor answers (fallback is on).")
+                fallback_fields = {"provider": online.PROVIDER_LOCAL, "fallback": True}
+            except BaseException:
+                release_request(uid, request_id)
+                raise
         stack = AsyncExitStack()
 
         async def open_stream() -> httpx.Response:
@@ -3123,7 +3363,9 @@ def _make_app(settings: Settings) -> FastAPI:
         try:
             # Waiting in the queue and the first byte share the one deadline.
             try:
-                response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+                response = await asyncio.wait_for(
+                    open_stream(), timeout=max(0.1, deadline - time.monotonic())
+                )
             except httpx.ConnectError as error:
                 # Ollama is stopped: free the slot, start Ollama (when
                 # allowed) and ask once more. The stack is reused.
@@ -3158,7 +3400,7 @@ def _make_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
 
         async def events():
-            meta = {"model": settings.ollama_model, "language": chat.language}
+            meta = {"model": settings.ollama_model, "language": chat.language, **fallback_fields}
             raw, shown, done_reason = "", "", None
             try:
                 yield _ndjson({"type": "start", **meta})

@@ -65,7 +65,7 @@ class WordAnswerReplyTest(unittest.TestCase):
         reply = chat("How do I say good morning in Subanen?", [GOOD_MORNING]).finish(
             'In Subanen, "good morning" is "gempya seselem".'
         )
-        self.assertTrue(reply.endswith(f"({NOTE})"), reply)
+        self.assertEqual(reply, f'In Subanen, "good morning" is "gempya seselem" ({NOTE}).')
 
     def test_cebuano_note(self) -> None:
         note = main.PENDING_NOTE["Cebuano"]
@@ -78,6 +78,20 @@ class WordAnswerReplyTest(unittest.TestCase):
         verified = {**GOOD_MORNING, "status": "Verified"}
         tutor_chat = chat("How do I say good morning in Subanen?", [verified])
         self.assertEqual(tutor_chat.answer_ends_with, "")
+
+    def test_word_with_lesson_passage_is_answer_only(self) -> None:
+        love = {"english": "To love", "cebuano": "", "subanen": "mekpetail", "status": "Pending review"}
+        passage = {"title": "Common actions", "text": "To love: mekpetail.", "source": "workbook"}
+        tutor_chat = chat("How do I say love in Subanen?", [love], passages=[passage])
+        system = system_of(tutor_chat)
+        self.assertIn(main.VOCAB_ANSWER_RULE.strip(), system)
+        self.assertNotIn(main.TEACHING_RULE.strip(), system)
+        self.assertNotIn(main.PASSAGE_RULE.strip(), system)
+        reply = tutor_chat.finish(
+            'In Subanen, "love" is "mekpetail". Practice saying it out loud. '
+            "Can you say it with a friend?"
+        )
+        self.assertEqual(reply, f'In Subanen, "love" is "mekpetail" ({NOTE}).')
 
     def test_reply_without_the_word_gets_no_note(self) -> None:
         reply = chat("How do I say good morning in Subanen?", [GOOD_MORNING]).finish(
