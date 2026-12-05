@@ -8,10 +8,21 @@ import 'package:uuid/uuid.dart';
 
 import '../../admin/learnlite/config.dart';
 import '../../core/app_log.dart';
+import '../auth/auth_models.dart';
 import 'tutor_endpoints.dart';
 
 abstract interface class TutorTokenProvider {
-  Future<String?> tutorIdToken();
+  /// The signed-in learner's Firebase ID token. [forceRefresh] asks Firebase
+  /// for a new one even if the cached token has not expired.
+  Future<String?> tutorIdToken({bool forceRefresh = false});
+}
+
+/// The bridge refused the sign-in (HTTP 401) before doing anything with the
+/// question; carries the response for the learner's message.
+class _Unauthorized implements Exception {
+  const _Unauthorized(this.response);
+
+  final http.Response response;
 }
 
 enum TutorMessageRole { user, assistant }
@@ -165,6 +176,7 @@ class TutorAvailability {
 class OllamaTutorGateway {
   OllamaTutorGateway({
     required this.idTokenProvider,
+    this.refreshIdTokenProvider,
     String? apiBaseUrl,
     String? lanApiBaseUrl,
     http.Client? client,
@@ -199,6 +211,11 @@ class OllamaTutorGateway {
        _injectedEndpoints = endpoints;
 
   final Future<String?> Function() idTokenProvider;
+
+  /// A new ID token from Firebase (forced refresh). Used once when the
+  /// bridge answers a question with 401, so a token that went stale is
+  /// replaced without the learner signing in again. Null: no retry.
+  final Future<String?> Function()? refreshIdTokenProvider;
 
   /// The classroom computer through the Internet (Cloudflare Tunnel), or the
   /// only address of a classroom-Wi-Fi build.
@@ -382,6 +399,48 @@ class OllamaTutorGateway {
       if (lesson != null) 'lesson': lesson.toJson(),
     });
 
+    try {
+      return await _send(
+        base,
+        headers,
+        requestBody,
+        onPartial,
+        cancellation,
+        refuseUnauthorized: true,
+      );
+    } on _Unauthorized catch (refused) {
+      // 401 comes from the sign-in check, before the question is recorded or
+      // reaches Ollama, so asking once more with a fresh token cannot answer
+      // it twice. Same X-Request-ID; at most once; never after a reply
+      // started, and never for 403 or any other error.
+      final refresh = refreshIdTokenProvider;
+      final fresh = refresh == null ? null : await refresh();
+      if (cancellation?.isCancelled ?? false) throw cancelled;
+      if (fresh == null || fresh.trim().isEmpty) {
+        return _parseReply(refused.response);
+      }
+      return _send(
+        base,
+        {...headers, 'Authorization': 'Bearer $fresh'},
+        requestBody,
+        onPartial,
+        cancellation,
+        refuseUnauthorized: false,
+      );
+    }
+  }
+
+  /// Sends one question (streamed when [onPartial] is given). With
+  /// [refuseUnauthorized], a 401 answer throws [_Unauthorized] instead of a
+  /// [TutorFailure], so the caller may refresh the token.
+  Future<TutorReply> _send(
+    String base,
+    Map<String, String> headers,
+    String requestBody,
+    void Function(String textSoFar)? onPartial,
+    TutorCancellation? cancellation, {
+    required bool refuseUnauthorized,
+  }) async {
     if (onPartial != null) {
       final streamed = await _sendStreaming(
         base,
@@ -389,6 +448,7 @@ class OllamaTutorGateway {
         requestBody,
         onPartial,
         cancellation,
+        refuseUnauthorized: refuseUnauthorized,
       );
       if (streamed != null) return streamed;
       // null: this bridge has no stream endpoint yet; ask the normal way.
@@ -417,6 +477,9 @@ class OllamaTutorGateway {
       _endpoints.markFailed(base);
       throw networkFailure(error);
     }
+    if (refuseUnauthorized && response.statusCode == 401) {
+      throw _Unauthorized(response);
+    }
     return _parseReply(response);
   }
 
@@ -432,6 +495,14 @@ class OllamaTutorGateway {
     String? token;
     try {
       token = await idTokenProvider();
+    } on AuthFailure catch (error) {
+      // Its own reason (offline, email not verified, session ended), not
+      // "sign in"; only a connection problem may clear by itself.
+      return TutorAvailability(
+        TutorServiceState.unavailable,
+        message: error.message,
+        retryable: error.isOffline,
+      );
     } on Object {
       token = null;
     }
@@ -546,8 +617,9 @@ class OllamaTutorGateway {
     Map<String, String> headers,
     String requestBody,
     void Function(String textSoFar) onPartial,
-    TutorCancellation? cancellation,
-  ) async {
+    TutorCancellation? cancellation, {
+    required bool refuseUnauthorized,
+  }) async {
     final request = http.Request('POST', _endpoint(base, 'ai/chat/stream'))
       ..headers.addAll(headers)
       ..body = requestBody;
@@ -572,6 +644,10 @@ class OllamaTutorGateway {
       throw networkFailure(error);
     }
 
+    if (refuseUnauthorized && response.statusCode == 401) {
+      // Refused before any reply was written.
+      throw _Unauthorized(await http.Response.fromStream(response));
+    }
     if (response.statusCode == 404 || response.statusCode == 405) {
       final body = await http.Response.fromStream(response);
       // FastAPI's "Not Found" for a missing route, not a missing model (503).

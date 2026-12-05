@@ -134,14 +134,14 @@ class FirebaseAuthGateway
   /// Firebase first, and a token that still carries the old claim is
   /// replaced with a fresh one.
   @override
-  Future<String?> tutorIdToken() async {
+  Future<String?> tutorIdToken({bool forceRefresh = false}) async {
     final auth = firebaseAuth;
     var user = auth?.currentUser;
     if (auth == null || user == null) {
       throw const AuthFailure('Sign in to use the AI Tutor.');
     }
     try {
-      var forceRefresh = false;
+      var refresh = forceRefresh;
       if (!user.emailVerified) {
         await user.reload();
         user = auth.currentUser;
@@ -153,10 +153,10 @@ class FirebaseAuthGateway
             'Verify your email before using the AI Tutor.',
           );
         }
-        forceRefresh = true;
+        refresh = true;
       }
-      var token = await user.getIdToken(forceRefresh);
-      if (!forceRefresh && token != null && !_tokenSaysVerified(token)) {
+      var token = await user.getIdToken(refresh);
+      if (!refresh && token != null && !_tokenSaysVerified(token)) {
         token = await user.getIdToken(true);
       }
       return token;

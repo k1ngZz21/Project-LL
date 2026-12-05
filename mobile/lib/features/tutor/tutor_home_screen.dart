@@ -22,6 +22,7 @@ class TutorHomeScreen extends StatefulWidget {
   const TutorHomeScreen({
     required this.service,
     this.idTokenProvider,
+    this.refreshIdTokenProvider,
     this.apiBaseUrl,
     this.vocabularyLookup,
     this.gateway,
@@ -32,6 +33,10 @@ class TutorHomeScreen extends StatefulWidget {
 
   final TutorLearningService service;
   final Future<String?> Function()? idTokenProvider;
+
+  /// A forced-refresh ID token, used once after a 401 (see
+  /// [OllamaTutorGateway.refreshIdTokenProvider]).
+  final Future<String?> Function()? refreshIdTokenProvider;
   final String? apiBaseUrl;
   final Future<List<LocalVocabularyEntry>> Function(String question)?
   vocabularyLookup;
@@ -64,6 +69,7 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
         widget.gateway ??
         OllamaTutorGateway(
           idTokenProvider: widget.idTokenProvider ?? () async => null,
+          refreshIdTokenProvider: widget.refreshIdTokenProvider,
           apiBaseUrl: widget.apiBaseUrl,
         );
     // The conversation gets the AI ready itself, only while it is open,

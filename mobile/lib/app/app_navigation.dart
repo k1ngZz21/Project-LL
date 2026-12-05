@@ -404,9 +404,10 @@ class _AppShellState extends State<AppShell> {
 
   void _openTutor() {
     final gateway = widget.authGateway;
-    final tokenProvider = gateway is TutorTokenProvider
-        ? (gateway as TutorTokenProvider).tutorIdToken
+    final tokens = gateway is TutorTokenProvider
+        ? gateway as TutorTokenProvider
         : null;
+    final tokenProvider = tokens?.tutorIdToken;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => TutorHomeScreen(
@@ -417,6 +418,9 @@ class _AppShellState extends State<AppShell> {
                 : null,
           ),
           idTokenProvider: tokenProvider,
+          refreshIdTokenProvider: tokens == null
+              ? null
+              : () => tokens.tutorIdToken(forceRefresh: true),
           onProgressChanged: _refreshProfileQuietly,
           chatStore: gateway is TutorChatStore
               ? gateway as TutorChatStore
