@@ -10,6 +10,15 @@
 #   ... -AdminUids "<uid>[,<uid>]"        Super Admins (otherwise FIREBASE_ADMIN_UIDS
 #                                         or %LOCALAPPDATA%\learnlite_backend_data\admin_uids.txt)
 #   ... -BindHost 127.0.0.1               this computer only (no phones)
+#   ... -Tunnel                           also reachable through the Cloudflare
+#                                         Tunnel: refuses to start unless revoked
+#                                         Firebase sign-ins can be detected
+#   ... -ServiceAccount "C:\secure\x.json" Firebase service-account key (otherwise
+#                                         FIREBASE_ADMIN_CREDENTIALS or
+#                                         %LOCALAPPDATA%\learnlite_backend_data\firebase-admin.json)
+#
+# The server trusts X-Forwarded-For only from 127.0.0.1/::1 (cloudflared on
+# this computer), so phones on the Wi-Fi cannot pick their own address.
 #
 # Every UID in the Super Admin list gets every permission. Add the other
 # administrators (ADMIN, ANALYST, ...) in the admin console under Security,
@@ -20,7 +29,9 @@ param(
     [string]$BindHost = "0.0.0.0",
     [switch]$Web,
     [string[]]$WebOrigins = @("http://localhost:5000", "http://127.0.0.1:5000"),
-    [string]$AdminUids
+    [string]$AdminUids,
+    [switch]$Tunnel,
+    [string]$ServiceAccount
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,9 +68,26 @@ $env:LEARNLITE_LEGACY_ROUTES = "false"
 # settings. Values already set in the environment are kept.
 if (-not $env:OLLAMA_MAX_LOADED_MODELS) { $env:OLLAMA_MAX_LOADED_MODELS = "1" }
 if (-not $env:OLLAMA_NUM_PARALLEL) { $env:OLLAMA_NUM_PARALLEL = "1" }
-# Optional, enables revoked-token checks: path to a Firebase service-account
-# JSON kept outside git and OneDrive (OWNER_ACTIONS.md §7).
-# $env:FIREBASE_ADMIN_CREDENTIALS = "C:\secure\learnlite-admin.json"
+# Revoked-token checks: a Firebase service-account JSON kept outside git and
+# OneDrive (OWNER_ACTIONS.md §7). Only the path is passed, never the key.
+if (-not $ServiceAccount) { $ServiceAccount = $env:FIREBASE_ADMIN_CREDENTIALS }
+if (-not $ServiceAccount) {
+    $defaultKey = Join-Path $env:LOCALAPPDATA "learnlite_backend_data\firebase-admin.json"
+    if (Test-Path $defaultKey) { $ServiceAccount = $defaultKey }
+}
+if ($ServiceAccount) {
+    if (-not (Test-Path $ServiceAccount -PathType Leaf)) {
+        throw "Firebase service-account file not found: $ServiceAccount"
+    }
+    $env:FIREBASE_ADMIN_CREDENTIALS = $ServiceAccount
+    Write-Host "Firebase revoked-token checks: on"
+} else {
+    Write-Warning "No Firebase service-account key: revoked sign-ins are accepted until they expire (up to 1 hour)."
+}
+# Reachable from the Internet: never start without revoked-token checks.
+$env:LEARNLITE_REQUIRE_REVOCATION_CHECK = if ($Tunnel) { "true" } else { "false" }
+# Only cloudflared on this computer may report the learner's address.
+if (-not $env:LEARNLITE_TRUSTED_PROXIES) { $env:LEARNLITE_TRUSTED_PROXIES = "127.0.0.1,::1" }
 if ($Web) {
     foreach ($origin in $WebOrigins) {
         if ($origin -eq "*" -or $origin -notmatch '^https?://[A-Za-z0-9.\-]+(:\d+)?$') {

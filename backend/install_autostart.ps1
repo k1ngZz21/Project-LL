@@ -19,10 +19,22 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File backend\install_autostart.ps1
 #   (as administrator)  ... -SetNetworkPrivate
 #   ... -Uninstall      removes the task and the firewall rule
+#   (as administrator)  ... -AtStartup
+#                       starts the server when Windows starts, before anyone
+#                       signs in, as THIS Windows user (S4U: no password is
+#                       stored), so this user's Ollama models
+#                       (%USERPROFILE%\.ollama) and server data
+#                       (%LOCALAPPDATA%\learnlite_backend_data) are used.
+#                       Needed for the Cloudflare Tunnel, which runs as a
+#                       service from boot.
+#   ... -Tunnel         passes -Tunnel to start_admin_server.ps1 (refuses to
+#                       start without a Firebase service-account key)
 param(
     [int]$Port = 8000,
     [switch]$SetNetworkPrivate,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [switch]$AtStartup,
+    [switch]$Tunnel
 )
 
 $ErrorActionPreference = "Stop"
@@ -56,21 +68,37 @@ if (-not (Test-Path $startScript)) { throw "Missing $startScript." }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 # 1. Scheduled task for the signed-in user (no administrator rights needed).
-$command = "& '$($startScript.Replace("'", "''"))' -Port $Port *>&1 | " +
+$serverArgs = "-Port $Port"
+if ($Tunnel) { $serverArgs += " -Tunnel" }
+$command = "& '$($startScript.Replace("'", "''"))' $serverArgs *>&1 | " +
     "Out-File -Append -Encoding utf8 -FilePath '$($logFile.Replace("'", "''"))'"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$command`"" `
     -WorkingDirectory $PSScriptRoot
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$account = "$env:USERDOMAIN\$env:USERNAME"
+if ($AtStartup) {
+    if (-not $isAdmin) {
+        throw "-AtStartup needs an administrator PowerShell (a task that runs before sign-in)."
+    }
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    # S4U: runs as this user whether or not anyone is signed in, without
+    # storing the password. Local files and the Internet work; Windows file
+    # shares do not (none are used).
+    $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType S4U -RunLevel Limited
+} else {
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $account
+    $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType Interactive -RunLevel Limited
+}
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -RestartCount 9999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -MultipleInstances IgnoreNew -StartWhenAvailable
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger `
-    -Settings $settings -Description "Starts the LearnLite AI Tutor server (FastAPI on port $Port; Ollama stays on 127.0.0.1)." `
+    -Principal $principal -Settings $settings -Description "Starts the LearnLite AI Tutor server (FastAPI on port $Port; Ollama stays on 127.0.0.1)." `
     -Force | Out-Null
-Write-Host "Scheduled task '$taskName' registered (starts at sign-in, restarts if it stops)."
+$when = if ($AtStartup) { "at Windows startup as $account" } else { "at sign-in" }
+Write-Host "Scheduled task '$taskName' registered (starts $when, restarts if it stops)."
 Write-Host "Log: $logFile"
 
 # 2 and 3. Network access for phones (administrator only).

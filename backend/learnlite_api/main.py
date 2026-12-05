@@ -192,6 +192,24 @@ class Settings:
     tutor_history_chars: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_HISTORY_CHARS", "6000"))
     )
+    # Peers allowed to tell the server the real client address in
+    # X-Forwarded-For: only the local Cloudflare Tunnel connector (cloudflared
+    # on this computer). Phones on the classroom network connect directly and
+    # can never set their own address. Empty: forwarded headers are ignored.
+    trusted_proxies: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            item.strip()
+            for item in os.getenv("LEARNLITE_TRUSTED_PROXIES", "127.0.0.1,::1").split(",")
+            if item.strip()
+        )
+    )
+    # Refuse to start unless revoked Firebase tokens can be detected (needs
+    # FIREBASE_ADMIN_CREDENTIALS). Turned on when the server is reachable
+    # from the Internet through the tunnel.
+    require_revocation_check: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_REQUIRE_REVOCATION_CHECK", "false").lower()
+        in {"1", "true", "yes"}
+    )
 
 
 class RegisterRequest(BaseModel):
@@ -1533,6 +1551,66 @@ class SlidingWindowLimiter:
         return None
 
 
+REQUEST_ID_HEADER = "X-Request-ID"
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+
+class RequestDeduplicator:
+    """Answers each learner's Tutor question once.
+
+    The app sends a fresh X-Request-ID with every question it sends and never
+    resends one automatically. A second request with an ID that is still
+    being answered, or was answered in the last `ttl` seconds, is refused
+    with 409, so a double tap or a proxy replay does not make the classroom
+    PC write the same reply twice. A request that failed before Ollama
+    answered frees its ID. Kept in memory: one bridge process per PC.
+    """
+
+    def __init__(self, ttl: float = 300.0, max_entries: int = 5000, clock: Any = time.monotonic) -> None:
+        self.ttl = ttl
+        self.max_entries = max_entries
+        self.clock = clock
+        self._seen: dict[tuple[str, str], float] = {}
+
+    def _prune(self, now: float) -> None:
+        for key in [k for k, at in self._seen.items() if at <= now - self.ttl]:
+            del self._seen[key]
+        # Oldest first; leaves room for the entry about to be added.
+        while len(self._seen) >= self.max_entries:
+            del self._seen[next(iter(self._seen))]
+
+    def claim(self, uid: str, request_id: str) -> bool:
+        """True when this ID is new for the learner (and records it)."""
+        now = self.clock()
+        self._prune(now)
+        key = (uid, request_id)
+        if key in self._seen:
+            return False
+        self._seen[key] = now
+        return True
+
+    def release(self, uid: str, request_id: str) -> None:
+        self._seen.pop((uid, request_id), None)
+
+
+def request_id_from(request: Request) -> str | None:
+    raw = request.headers.get(REQUEST_ID_HEADER)
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not REQUEST_ID_PATTERN.fullmatch(value):
+        raise HTTPException(
+            status_code=422,
+            detail="The request ID is invalid. Update the LearnLite app and try again.",
+        )
+    return value
+
+
+DUPLICATE_REQUEST_MESSAGE = (
+    "This question was already sent. Wait for the answer, or ask it again."
+)
+
+
 class TutorCapacity:
     """Caps simultaneous Ollama replies and how many requests may wait."""
 
@@ -1937,6 +2015,33 @@ def _check_storage_paths(settings: Settings) -> None:
         raise RuntimeError(message)
 
 
+def _check_revocation_setup(settings: Settings) -> None:
+    """With LEARNLITE_REQUIRE_REVOCATION_CHECK, refuses to start unless a
+    service-account file lets Firebase Admin reject revoked sign-ins.
+
+    Without it, a stolen ID token keeps working until it expires (up to an
+    hour), which is acceptable on a classroom network but not on the Internet.
+    """
+    if not settings.firebase_enabled:
+        return
+    path = settings.firebase_admin_credentials
+    if path and Path(path).is_file():
+        logger.info("Firebase revoked-token checks are on.")
+        return
+    if settings.require_revocation_check:
+        message = (
+            "LEARNLITE_REQUIRE_REVOCATION_CHECK is on, but FIREBASE_ADMIN_CREDENTIALS "
+            "does not name a readable service-account file, so revoked sign-ins "
+            "could not be refused. Set it (see OWNER_ACTIONS.md) or turn the check off."
+        )
+        logger.error(message)
+        raise RuntimeError(message)
+    logger.warning(
+        "Firebase revoked-token checks are off (no FIREBASE_ADMIN_CREDENTIALS). "
+        "Tokens are still verified; a revoked one works until it expires."
+    )
+
+
 def _make_app(settings: Settings) -> FastAPI:
     ollama = OllamaSupervisor(
         settings.ollama_base_url,
@@ -1950,6 +2055,7 @@ def _make_app(settings: Settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         _check_storage_paths(settings)
+        _check_revocation_setup(settings)
         try:
             initialize_db(settings.database_path)
             admin_security.initialize(settings.database_path)
@@ -2011,8 +2117,23 @@ def _make_app(settings: Settings) -> FastAPI:
             allow_origins=list(settings.cors_origins),
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", admin_security.SESSION_HEADER],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                admin_security.SESSION_HEADER,
+                REQUEST_ID_HEADER,
+            ],
         )
+
+    if settings.trusted_proxies:
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        # Added last, so it runs first: the rate limits and the admin audit
+        # log then see the learner's address, not the tunnel connector's.
+        # Only the listed peers (cloudflared on this computer) are believed;
+        # uvicorn takes the right-most X-Forwarded-For entry that is not a
+        # trusted proxy, which Cloudflare sets to the connecting client.
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=list(settings.trusted_proxies))
 
     def db():
         return database(settings.database_path)
@@ -2023,6 +2144,18 @@ def _make_app(settings: Settings) -> FastAPI:
     learner_limiter = SlidingWindowLimiter(settings.tutor_requests_per_minute)
     address_limiter = SlidingWindowLimiter(settings.tutor_ip_requests_per_minute)
     tutor_capacity = TutorCapacity(settings.tutor_max_concurrent, settings.tutor_max_waiting)
+    deduplicator = RequestDeduplicator()
+
+    def claim_request(request: Request, uid: str) -> str | None:
+        """Records the question's X-Request-ID; 409 for one already sent."""
+        request_id = request_id_from(request)
+        if request_id is not None and not deduplicator.claim(uid, request_id):
+            raise HTTPException(status_code=409, detail=DUPLICATE_REQUEST_MESSAGE)
+        return request_id
+
+    def release_request(uid: str, request_id: str | None) -> None:
+        if request_id is not None:
+            deduplicator.release(uid, request_id)
 
     def address_limit(request: Request) -> None:
         # Checked before the token, so floods of bad tokens are cut off too.
@@ -2833,59 +2966,69 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
-        # D1: any verified Firebase user may use the Tutor. Learning data lives
-        # in the app's SQLite database, so no backend learner row is required.
-        chat = prepare_tutor_chat(body, settings, stream=False)
+        request_id = claim_request(request, uid)
 
-        async def ask_ollama() -> httpx.Response:
-            async with tutor_capacity.slot(), httpx.AsyncClient(
-                timeout=settings.ollama_timeout_seconds
-            ) as client:
-                return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
+        async def answer() -> dict[str, Any]:
+            # D1: any verified Firebase user may use the Tutor. Learning data lives
+            # in the app's SQLite database, so no backend learner row is required.
+            chat = prepare_tutor_chat(body, settings, stream=False)
 
-        deadline = time.monotonic() + settings.ollama_timeout_seconds
-        try:
-            # One deadline for waiting in the queue and generating, kept under
-            # the app's own timeout so a learner never waits for a reply the
-            # app has already given up on.
+            async def ask_ollama() -> httpx.Response:
+                async with tutor_capacity.slot(), httpx.AsyncClient(
+                    timeout=settings.ollama_timeout_seconds
+                ) as client:
+                    return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
+
+            deadline = time.monotonic() + settings.ollama_timeout_seconds
             try:
-                response = await asyncio.wait_for(
-                    ask_ollama(), timeout=settings.ollama_timeout_seconds
+                # One deadline for waiting in the queue and generating, kept under
+                # the app's own timeout so a learner never waits for a reply the
+                # app has already given up on.
+                try:
+                    response = await asyncio.wait_for(
+                        ask_ollama(), timeout=settings.ollama_timeout_seconds
+                    )
+                except httpx.ConnectError as error:
+                    # Ollama is stopped: start it (when allowed) and ask once more.
+                    await recover_ollama(error, deadline)
+                    response = await asyncio.wait_for(
+                        ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
+                    )
+            except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+                raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
+            except httpx.RequestError as error:
+                raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
+            if response.status_code == 404:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"The Tutor model is not installed on the classroom computer. "
+                    f"Run: ollama pull {settings.ollama_model}",
                 )
-            except httpx.ConnectError as error:
-                # Ollama is stopped: start it (when allowed) and ask once more.
-                await recover_ollama(error, deadline)
-                response = await asyncio.wait_for(
-                    ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
-                )
-        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
-            raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
-        except httpx.RequestError as error:
-            raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
-        if response.status_code == 404:
-            raise HTTPException(
-                status_code=503,
-                detail=f"The Tutor model is not installed on the classroom computer. "
-                f"Run: ollama pull {settings.ollama_model}",
-            )
-        if response.is_error:
-            raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+            if response.is_error:
+                raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+            try:
+                response_body = response.json()
+            except ValueError as error:
+                raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
+            message = response_body.get("message") if isinstance(response_body, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            done_reason = response_body.get("done_reason") if isinstance(response_body, dict) else None
+            content = chat.finish(content, done_reason) if isinstance(content, str) else ""
+            if not content:
+                raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
+            return {
+                "response": content,
+                "model": settings.ollama_model,
+                "language": chat.language,
+                **chat.reply_fields(),
+            }
+
         try:
-            response_body = response.json()
-        except ValueError as error:
-            raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
-        message = response_body.get("message") if isinstance(response_body, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        done_reason = response_body.get("done_reason") if isinstance(response_body, dict) else None
-        content = chat.finish(content, done_reason) if isinstance(content, str) else ""
-        if not content:
-            raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
-        return {
-            "response": content,
-            "model": settings.ollama_model,
-            "language": chat.language,
-            **chat.reply_fields(),
-        }
+            return await answer()
+        except BaseException:
+            # Not answered: the learner may send the same question again.
+            release_request(uid, request_id)
+            raise
 
     @app.post("/ai/chat/stream")
     async def ai_chat_stream(
@@ -2907,7 +3050,12 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
-        chat = prepare_tutor_chat(body, settings, stream=True)
+        request_id = claim_request(request, uid)
+        try:
+            chat = prepare_tutor_chat(body, settings, stream=True)
+        except BaseException:
+            release_request(uid, request_id)
+            raise
         deadline = time.monotonic() + settings.ollama_timeout_seconds
         stack = AsyncExitStack()
 
@@ -2934,15 +3082,19 @@ def _make_app(settings: Settings) -> FastAPI:
                 )
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
         except httpx.RequestError as error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
         except BaseException:
             await stack.aclose()
+            release_request(uid, request_id)
             raise
         if response.status_code == 404:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(
                 status_code=503,
                 detail=f"The Tutor model is not installed on the classroom computer. "
@@ -2950,6 +3102,7 @@ def _make_app(settings: Settings) -> FastAPI:
             )
         if response.is_error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
 
         async def events():
