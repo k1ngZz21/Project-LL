@@ -49,12 +49,13 @@ class LearningDatabase {
     return databaseOpener.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, _) async {
           await _createVersionOne(db);
           await _createVersionTwo(db);
           await _upgradeToThree(db);
+          await _upgradeToFour(db);
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 1 && newVersion >= 1) {
@@ -66,7 +67,17 @@ class LearningDatabase {
           if (oldVersion < 3 && newVersion >= 3) {
             await _upgradeToThree(db);
           }
+          if (oldVersion < 4 && newVersion >= 4) {
+            await _upgradeToFour(db);
+          }
         },
+        // An older app build installed over this one opens a newer
+        // database. Every upgrade only adds tables, columns and indexes
+        // (all IF NOT EXISTS), so the older build simply ignores what it
+        // does not know and nothing is dropped; reinstalling the newer
+        // build runs the upgrade again without harm. Never switch this to
+        // onDatabaseDowngradeDelete: it would erase the learner's progress.
+        onDowngrade: (db, oldVersion, newVersion) async {},
       ),
     );
   }
@@ -192,6 +203,29 @@ class LearningDatabase {
     await db.execute('''
       CREATE INDEX IF NOT EXISTS idx_dictionary_searches_owner_created
       ON dictionary_searches(uid, created_at DESC)
+    ''');
+  }
+
+  /// Version 4: the AI Tutor conversation, kept on the phone so a closed
+  /// screen, a lost connection or an app restart never loses it. Only
+  /// added; nothing existing changes.
+  Future<void> _upgradeToFour(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tutor_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'notice')),
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'done',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_tutor_messages_owner_conversation
+      ON tutor_messages(uid, conversation, archived, id)
     ''');
   }
 
@@ -485,6 +519,7 @@ class LearningDatabase {
         'vocabulary_progress',
         'learning_history',
         'dictionary_searches',
+        'tutor_messages',
       ]) {
         await txn.delete(table, where: 'uid = ?', whereArgs: [uid]);
       }
@@ -495,6 +530,103 @@ class LearningDatabase {
       );
       await txn.delete('learners', where: 'uid = ?', whereArgs: [uid]);
     });
+  }
+
+  /// Most Tutor messages loaded back into one conversation.
+  static const tutorChatLoadLimit = 200;
+
+  static String tutorDraftKey(String uid, String conversation) =>
+      'tutor_draft_v1:$conversation:$uid';
+
+  /// The conversation's messages, oldest first (the newest
+  /// [tutorChatLoadLimit]). Archived ("New conversation") ones are kept in
+  /// the database but not loaded.
+  Future<List<Map<String, Object?>>> tutorMessages(
+    String uid,
+    String conversation,
+  ) async {
+    final rows = await (await database).query(
+      'tutor_messages',
+      where: 'uid = ? AND conversation = ? AND archived = 0',
+      whereArgs: [uid, conversation],
+      orderBy: 'id DESC',
+      limit: tutorChatLoadLimit,
+    );
+    return rows.reversed.toList();
+  }
+
+  Future<int> addTutorMessage({
+    required String uid,
+    required String conversation,
+    required String role,
+    required String content,
+    required String status,
+  }) async {
+    final now = clock().toUtc().toIso8601String();
+    return (await database).insert('tutor_messages', {
+      'uid': uid,
+      'conversation': conversation,
+      'role': role,
+      'content': content,
+      'status': status,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+
+  /// Changes a message's status; only the owner's own rows.
+  Future<void> updateTutorMessageStatus(
+    String uid,
+    int id,
+    String status,
+  ) async {
+    await (await database).update(
+      'tutor_messages',
+      {'status': status, 'updated_at': clock().toUtc().toIso8601String()},
+      where: 'id = ? AND uid = ?',
+      whereArgs: [id, uid],
+    );
+  }
+
+  /// "New conversation": hides the messages from the Tutor screen without
+  /// deleting them.
+  Future<void> archiveTutorConversation(String uid, String conversation) async {
+    await (await database).update(
+      'tutor_messages',
+      {'archived': 1, 'updated_at': clock().toUtc().toIso8601String()},
+      where: 'uid = ? AND conversation = ? AND archived = 0',
+      whereArgs: [uid, conversation],
+    );
+  }
+
+  Future<String> tutorDraft(String uid, String conversation) async {
+    final rows = await (await database).query(
+      'app_metadata',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [tutorDraftKey(uid, conversation)],
+      limit: 1,
+    );
+    return rows.isEmpty ? '' : (rows.single['value'] as String? ?? '');
+  }
+
+  /// Keeps what the learner typed but has not sent; an empty draft is
+  /// removed.
+  Future<void> saveTutorDraft(
+    String uid,
+    String conversation,
+    String text,
+  ) async {
+    final db = await database;
+    final key = tutorDraftKey(uid, conversation);
+    if (text.trim().isEmpty) {
+      await db.delete('app_metadata', where: 'key = ?', whereArgs: [key]);
+    } else {
+      await db.insert('app_metadata', {
+        'key': key,
+        'value': text,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
   Future<Map<String, Object?>?> learner(String uid) async {

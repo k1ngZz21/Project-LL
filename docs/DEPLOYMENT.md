@@ -131,6 +131,79 @@ Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
 `admin_security.py`, run with uvicorn). It is the existing classroom server
 (roadmap decision D1), not a new framework.
 
+## 2a. AI Tutor through Cloudflare Tunnel (prepared, not live yet)
+
+The classroom computer stays the only server: FastAPI plus Ollama
+`qwen2.5:3b`, both unchanged. A named Cloudflare Tunnel (`cloudflared`, a
+Windows service that only connects outwards) gives it an HTTPS address,
+`https://tutor.<DOMAIN>`. No router port is opened and Ollama
+(`127.0.0.1:11434`) is never reachable.
+
+```
+Phone ─1─ https://tutor.<DOMAIN> ─ Cloudflare ─ tunnel ─ cloudflared ─┐
+      └2─ http://<classroom-ip>:8000 (classroom Wi-Fi) ───────────────┤
+                                       FastAPI 0.0.0.0:8000 ──────────┘
+                                       └─ Ollama 127.0.0.1:11434
+      3  neither answers: "The AI Tutor needs the Internet or the
+         classroom Wi-Fi…"; lessons, vocabulary, quizzes work offline
+```
+
+What is in place (code):
+
+- `cloudflare/tunnel/config.example.yml`: the tunnel lets through only
+  `/health`, `/ai/{status,prepare,chat,chat/stream}`,
+  `/content/{sync,progress,resources/<id>}` and `/auth/role`. Everything
+  else, every `/admin/*` route included, gets 404 at Cloudflare. The admin
+  console stays on the classroom computer.
+- The server believes `X-Forwarded-For` only from `127.0.0.1`/`::1`
+  (`LEARNLITE_TRUSTED_PROXIES`), so each learner behind the tunnel has their
+  own rate limit and Wi-Fi phones cannot choose their address.
+- `X-Request-ID`: each question is answered once (409 for a repeat).
+- `start_admin_server.ps1 -Tunnel` refuses to start without a Firebase
+  service-account key, so revoked sign-ins are refused.
+- The app tries `LEARNLITE_API_BASE_URL` (tunnel) then
+  `LEARNLITE_LAN_API_BASE_URL` (Wi-Fi) with a cached `/health` check
+  (4 s timeout, 60 s cache, 15 s after a failure), never resends a question
+  by itself, and keeps the conversation and unsent draft in SQLite
+  (`tutor_messages`, database version 4).
+
+Owner steps, in order (each needs the owner's accounts or administrator
+rights):
+
+1. Firebase console → Project settings → Service accounts → Generate new
+   private key. Save it as
+   `%LOCALAPPDATA%\learnlite_backend_data\firebase-admin.json` (not in git,
+   not in OneDrive).
+2. Administrator PowerShell, as the Windows user who ran `ollama pull`:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File backend\install_autostart.ps1 -AtStartup -Tunnel`
+   (the server then starts with Windows, before anyone signs in, as that
+   user, so the same models and data are used).
+3. Power: `powercfg /change standby-timeout-ac 0`,
+   `powercfg /change hibernate-timeout-ac 0`; Windows Update active hours
+   cover class time.
+4. A domain on Cloudflare (Cloudflare Registrar or an existing domain moved
+   to Cloudflare DNS, Free plan).
+5. Install `cloudflared` (`winget install --id Cloudflare.cloudflared`), then
+   `cloudflared tunnel login`, `cloudflared tunnel create learnlite-classroom`,
+   `cloudflared tunnel route dns learnlite-classroom tutor.<DOMAIN>`.
+6. Copy `cloudflare/tunnel/config.example.yml` to
+   `%USERPROFILE%\.cloudflared\config.yml`, fill in the tunnel ID, Windows
+   user and domain, run `cloudflared tunnel ingress validate`, then
+   `cloudflared service install` (administrator).
+7. Check from a phone on mobile data: `https://tutor.<DOMAIN>/health`
+   answers; `https://tutor.<DOMAIN>/admin/summary` is 404.
+8. Build the phone app for both addresses:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\build_classroom_apk.ps1 -RemoteUrl https://tutor.<DOMAIN>`
+
+Limits: the classroom computer must be on and online; it answers about one
+Tutor reply at a time. Without the Internet, a phone can still use the
+classroom Wi-Fi address while its Firebase sign-in token is valid (up to an
+hour after it was last refreshed online).
+
+Rollback: `cloudflared service uninstall` (administrator) stops all Internet
+access at once; Wi-Fi phones keep working. `install_autostart.ps1
+-Uninstall` removes the start-up task.
+
 ## 3. Offline learning mode
 
 An APK built without `LEARNLITE_API_BASE_URL` (or a phone away from the

@@ -31,7 +31,7 @@ void main() {
     final db = await database.database;
     expect(
       (await db.rawQuery('PRAGMA user_version')).single['user_version'],
-      3,
+      4,
     );
     expect(
       (await db.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
@@ -125,7 +125,7 @@ void main() {
 
       expect(
         (await db.rawQuery('PRAGMA user_version')).single['user_version'],
-        3,
+        4,
       );
       expect(profile?['full_name'], 'Existing Learner');
       expect(profile?['username'], 'existing_learner');
@@ -1077,7 +1077,7 @@ void main() {
         final db = await upgraded.database;
         expect(
           (await db.rawQuery('PRAGMA user_version')).single['user_version'],
-          3,
+          4,
         );
         final learner = await upgraded.learner('v1-learner');
         expect(learner?['xp'], 42);

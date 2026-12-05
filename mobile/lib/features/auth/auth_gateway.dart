@@ -4,8 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart'
-    show kReleaseMode, visibleForTesting;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/app_log.dart';
@@ -28,6 +27,7 @@ import '../../core/server_content_sync.dart';
 import '../../core/startup/startup_progress.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
+import '../tutor/tutor_chat_store.dart';
 import '../tutor/tutor_gateway.dart';
 import '../tutor/tutor_state.dart';
 import 'auth_models.dart';
@@ -42,7 +42,8 @@ class FirebaseAuthGateway
         TutorTokenProvider,
         ContentSyncProvider,
         LearnerActivityGateway,
-        TutorStateStore {
+        TutorStateStore,
+        TutorChatStore {
   FirebaseAuthGateway({
     this.firebaseAuth,
     LearningDatabase? database,
@@ -495,6 +496,58 @@ class FirebaseAuthGateway
     _scheduleCloudPush();
   }
 
+  // AI Tutor conversation (SQLite on this phone; never in the online
+  // backup and never sent anywhere except with a question to the Tutor).
+
+  @override
+  Future<List<TutorStoredMessage>> loadTutorChat(String conversation) async {
+    final uid = await _ownerUid();
+    final rows = await _database.tutorMessages(uid, conversation);
+    return rows.map(tutorStoredMessageFromRow).toList();
+  }
+
+  @override
+  Future<int> addTutorChatMessage(
+    String conversation, {
+    required TutorMessageRole role,
+    required String content,
+    required TutorStoredStatus status,
+    bool isNotice = false,
+  }) async {
+    final uid = await _ownerUid();
+    return _database.addTutorMessage(
+      uid: uid,
+      conversation: conversation,
+      role: tutorStoredRole(role, isNotice: isNotice),
+      content: content,
+      status: status.name,
+    );
+  }
+
+  @override
+  Future<void> setTutorChatStatus(int id, TutorStoredStatus status) async {
+    final uid = await _ownerUid();
+    await _database.updateTutorMessageStatus(uid, id, status.name);
+  }
+
+  @override
+  Future<void> archiveTutorChat(String conversation) async {
+    final uid = await _ownerUid();
+    await _database.archiveTutorConversation(uid, conversation);
+  }
+
+  @override
+  Future<String> readTutorDraft(String conversation) async {
+    final uid = await _ownerUid();
+    return _database.tutorDraft(uid, conversation);
+  }
+
+  @override
+  Future<void> saveTutorDraft(String conversation, String text) async {
+    final uid = await _ownerUid();
+    await _database.saveTutorDraft(uid, conversation, text);
+  }
+
   @override
   Future<void> rememberDashboardMessage(String messageId) async {
     final uid = await _ownerUid();
@@ -665,9 +718,7 @@ class FirebaseAuthGateway
         try {
           await store.delete(uid).timeout(_cloudTimeout);
         } on Object catch (error) {
-          appLog(
-            'LearnLite: online backup not deleted (${error.runtimeType})',
-          );
+          appLog('LearnLite: online backup not deleted (${error.runtimeType})');
           throw const AuthFailure(
             'Your saved progress online could not be deleted, so the account '
             'was kept. Check your internet connection and try again.',

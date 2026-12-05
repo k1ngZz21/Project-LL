@@ -7,12 +7,14 @@ import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/info_note.dart';
+import '../../core/app_log.dart';
 import '../../core/vocabulary_context.dart';
 import '../auth/auth_models.dart';
 import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
 import 'tutor_availability.dart';
 import 'tutor_conversation.dart';
+import 'tutor_chat_store.dart';
 import 'tutor_gateway.dart';
 import 'tutor_knowledge.dart';
 
@@ -35,6 +37,8 @@ class TutorScreen extends StatefulWidget {
     this.actions = const [],
     this.menuEntries = const [],
     this.shortcuts = const [],
+    this.chatStore,
+    this.conversationKey = 'ask',
     super.key,
   });
 
@@ -75,6 +79,13 @@ class TutorScreen extends StatefulWidget {
   /// conversation is empty. They work offline, so they stay enabled when the
   /// AI cannot answer.
   final List<TutorShortcut> shortcuts;
+
+  /// Keeps the conversation and the unsent draft on the phone. Null keeps
+  /// them for this screen only.
+  final TutorChatStore? chatStore;
+
+  /// Which saved conversation this screen shows.
+  final String conversationKey;
 
   @override
   State<TutorScreen> createState() => _TutorScreenState();
@@ -136,7 +147,14 @@ class _TutorScreenState extends State<TutorScreen> {
   bool _isSending = false;
   String? _errorMessage;
   String? _failedPrompt;
+
+  /// The saved row of [_failedPrompt], so Retry updates it instead of
+  /// saving the question twice.
+  int? _failedMessageId;
   String? _modelName;
+
+  /// Saves the draft a moment after the learner stops typing.
+  Timer? _draftTimer;
 
   /// The reply as it streams in, shown until the final checked reply arrives.
   String _streamingText = '';
@@ -180,6 +198,100 @@ class _TutorScreenState extends State<TutorScreen> {
     if (_gateway.configurationMessage == null) {
       _availability = TutorAvailabilityController.of(_gateway)..attach();
     }
+    if (widget.chatStore != null) {
+      unawaited(_restoreConversation());
+      _inputController.addListener(_scheduleDraftSave);
+    }
+  }
+
+  /// Shows the saved conversation and draft. A question saved as pending
+  /// was never answered (the app closed while waiting): it is offered for
+  /// Retry, never sent again by itself.
+  Future<void> _restoreConversation() async {
+    final store = widget.chatStore!;
+    final List<TutorStoredMessage> saved;
+    final String draft;
+    try {
+      saved = await store.loadTutorChat(widget.conversationKey);
+      draft = await store.readTutorDraft(widget.conversationKey);
+    } on Object catch (error) {
+      appLog(
+        'LearnLite: saved Tutor conversation not loaded (${error.runtimeType})',
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      // Anything already on screen (a question sent while loading) stays
+      // after the saved messages.
+      final onScreen = List.of(_displayedMessages);
+      _displayedMessages
+        ..clear()
+        ..addAll([
+          for (final message in saved)
+            _DisplayedMessage(
+              role: message.role,
+              content: message.content,
+              isNotice: message.isNotice,
+            ),
+          ...onScreen,
+        ]);
+      _conversation.clear();
+      for (var i = 0; i < saved.length; i++) {
+        final message = saved[i];
+        if (message.isNotice || message.status != TutorStoredStatus.done) {
+          continue;
+        }
+        _conversation.add(
+          TutorMessage(role: message.role, content: message.content),
+        );
+      }
+      final last = saved.isEmpty ? null : saved.last;
+      if (!_isSending &&
+          last != null &&
+          last.role == TutorMessageRole.user &&
+          (last.status == TutorStoredStatus.failed ||
+              last.status == TutorStoredStatus.pending)) {
+        _failedPrompt = last.content;
+        _failedMessageId = last.id;
+        _errorMessage = last.status == TutorStoredStatus.pending
+            ? 'This question was not answered before LearnLite closed. Tap Retry to ask again.'
+            : 'This question was not answered. Tap Retry to ask again.';
+      }
+      if (_inputController.text.isEmpty && draft.isNotEmpty) {
+        _inputController.text = draft;
+      }
+    });
+    _scrollToEnd();
+  }
+
+  void _scheduleDraftSave() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 400), _saveDraft);
+  }
+
+  void _saveDraft() {
+    final store = widget.chatStore;
+    if (store == null) return;
+    unawaited(
+      store
+          .saveTutorDraft(widget.conversationKey, _inputController.text)
+          .catchError((Object error) {
+            appLog('LearnLite: Tutor draft not saved (${error.runtimeType})');
+          }),
+    );
+  }
+
+  /// Saves without letting a database problem stop the conversation.
+  Future<T?> _store<T>(Future<T> Function(TutorChatStore store) action) async {
+    final store = widget.chatStore;
+    if (store == null) return null;
+    try {
+      return await action(store);
+    } on Object catch (error) {
+      appLog('LearnLite: Tutor conversation not saved (${error.runtimeType})');
+      return null;
+    }
   }
 
   /// Null for an unconfigured Tutor (the notices say why).
@@ -188,6 +300,10 @@ class _TutorScreenState extends State<TutorScreen> {
   @override
   void dispose() {
     _availability?.detach();
+    if (widget.chatStore != null) {
+      _draftTimer?.cancel();
+      _saveDraft();
+    }
     _slowTimer?.cancel();
     _cancellation?.cancel();
     _inputController.dispose();
@@ -202,6 +318,8 @@ class _TutorScreenState extends State<TutorScreen> {
     final prompt = _inputController.text.trim();
     if (prompt.isEmpty || !_canAsk) return;
     _inputController.clear();
+    _draftTimer?.cancel();
+    _saveDraft();
     await _sendPrompt(prompt, addVisibleMessage: true);
   }
 
@@ -280,12 +398,18 @@ class _TutorScreenState extends State<TutorScreen> {
   Future<void> _retry() async {
     final prompt = _failedPrompt;
     if (prompt == null || _isSending) return;
-    await _sendPrompt(prompt, addVisibleMessage: false);
+    // Only after the learner's tap: the app never resends by itself.
+    await _sendPrompt(
+      prompt,
+      addVisibleMessage: false,
+      storedId: _failedMessageId,
+    );
   }
 
   Future<void> _sendPrompt(
     String prompt, {
     required bool addVisibleMessage,
+    int? storedId,
   }) async {
     final cancellation = TutorCancellation();
     setState(() {
@@ -295,6 +419,7 @@ class _TutorScreenState extends State<TutorScreen> {
       _cancellation = cancellation;
       _errorMessage = null;
       _failedPrompt = null;
+      _failedMessageId = null;
       if (addVisibleMessage) {
         _displayedMessages.add(
           _DisplayedMessage(role: TutorMessageRole.user, content: prompt),
@@ -306,6 +431,21 @@ class _TutorScreenState extends State<TutorScreen> {
       if (mounted && _isSending) setState(() => _isSlow = true);
     });
     _scrollToEnd();
+
+    // Saved before it is sent, so it survives the app closing mid-reply.
+    final messageId = storedId != null
+        ? await _store((store) async {
+            await store.setTutorChatStatus(storedId, TutorStoredStatus.pending);
+            return storedId;
+          })
+        : await _store(
+            (store) => store.addTutorChatMessage(
+              widget.conversationKey,
+              role: TutorMessageRole.user,
+              content: prompt,
+              status: TutorStoredStatus.pending,
+            ),
+          );
 
     final history = _conversation.length > 9
         ? _conversation.skip(_conversation.length - 9).toList()
@@ -336,6 +476,20 @@ class _TutorScreenState extends State<TutorScreen> {
         },
       );
       _availability?.noteAnswered();
+      if (messageId != null) {
+        await _store(
+          (store) =>
+              store.setTutorChatStatus(messageId, TutorStoredStatus.done),
+        );
+      }
+      await _store(
+        (store) => store.addTutorChatMessage(
+          widget.conversationKey,
+          role: TutorMessageRole.assistant,
+          content: reply.content,
+          status: TutorStoredStatus.done,
+        ),
+      );
       if (!mounted) return;
       setState(() {
         _conversation
@@ -370,6 +524,26 @@ class _TutorScreenState extends State<TutorScreen> {
         _lastPassages = passages;
       });
     } on TutorFailure catch (error) {
+      final stopped = error.kind == TutorFailureKind.cancelled;
+      if (messageId != null) {
+        await _store(
+          (store) => store.setTutorChatStatus(
+            messageId,
+            stopped ? TutorStoredStatus.cancelled : TutorStoredStatus.failed,
+          ),
+        );
+      }
+      if (stopped) {
+        await _store(
+          (store) => store.addTutorChatMessage(
+            widget.conversationKey,
+            role: TutorMessageRole.assistant,
+            content: 'You stopped this reply.',
+            status: TutorStoredStatus.done,
+            isNotice: true,
+          ),
+        );
+      }
       if (mounted) {
         setState(() {
           if (error.kind == TutorFailureKind.cancelled) {
@@ -385,14 +559,22 @@ class _TutorScreenState extends State<TutorScreen> {
           } else {
             _errorMessage = error.message;
             _failedPrompt = prompt;
+            _failedMessageId = messageId;
           }
         });
       }
     } on AuthFailure catch (error) {
+      if (messageId != null) {
+        await _store(
+          (store) =>
+              store.setTutorChatStatus(messageId, TutorStoredStatus.failed),
+        );
+      }
       if (mounted) {
         setState(() {
           _errorMessage = error.message;
           _failedPrompt = prompt;
+          _failedMessageId = messageId;
         });
       }
     } finally {
@@ -410,11 +592,16 @@ class _TutorScreenState extends State<TutorScreen> {
   }
 
   void _clearConversation() {
+    // Kept in the database, only no longer shown.
+    unawaited(
+      _store((store) => store.archiveTutorChat(widget.conversationKey)),
+    );
     setState(() {
       _conversation.clear();
       _displayedMessages.clear();
       _errorMessage = null;
       _failedPrompt = null;
+      _failedMessageId = null;
       _modelName = null;
       _lastReplyTruncated = false;
       _lastRelated = const [];

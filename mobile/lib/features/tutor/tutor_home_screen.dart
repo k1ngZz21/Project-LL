@@ -5,6 +5,7 @@ import '../../widgets/async_states.dart';
 import '../../widgets/decorative_border.dart';
 import '../content/local_vocabulary.dart';
 import 'learning_engine.dart';
+import 'tutor_chat_store.dart';
 import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart';
@@ -25,6 +26,7 @@ class TutorHomeScreen extends StatefulWidget {
     this.vocabularyLookup,
     this.gateway,
     this.onProgressChanged,
+    this.chatStore,
     super.key,
   });
 
@@ -39,6 +41,9 @@ class TutorHomeScreen extends StatefulWidget {
 
   /// Called after a lesson or practice round changed saved progress.
   final VoidCallback? onProgressChanged;
+
+  /// Keeps the conversation and draft on the phone (see [TutorChatStore]).
+  final TutorChatStore? chatStore;
 
   @override
   State<TutorHomeScreen> createState() => _TutorHomeScreenState();
@@ -149,6 +154,7 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
     final level = snapshot.level;
     return TutorScreen(
       gateway: _gateway,
+      chatStore: widget.chatStore,
       vocabularyLookup: widget.vocabularyLookup,
       level: level,
       // The Tutor answers from these lessons and at this level on its own.
@@ -316,9 +322,8 @@ class _ProgressSection extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           'Saved on this device.',
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: AppColors.gray),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColors.gray),
         ),
       ],
     );

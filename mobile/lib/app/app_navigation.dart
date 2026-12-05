@@ -20,6 +20,7 @@ import '../features/modules/lesson_screen.dart';
 import '../features/modules/modules_screen.dart';
 import '../features/profile/avatar_screen.dart';
 import '../features/rewards/rewards_screen.dart';
+import '../features/tutor/tutor_chat_store.dart';
 import '../features/tutor/tutor_gateway.dart';
 import '../features/tutor/tutor_home_screen.dart';
 import '../features/tutor/tutor_learning_service.dart';
@@ -417,6 +418,9 @@ class _AppShellState extends State<AppShell> {
           ),
           idTokenProvider: tokenProvider,
           onProgressChanged: _refreshProfileQuietly,
+          chatStore: gateway is TutorChatStore
+              ? gateway as TutorChatStore
+              : null,
           vocabularyLookup: gateway is DictionaryGateway
               ? _cachedVocabularyLookup(gateway as DictionaryGateway)
               : null,

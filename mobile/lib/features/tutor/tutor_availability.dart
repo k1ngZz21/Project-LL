@@ -118,6 +118,8 @@ class TutorAvailabilityController extends ChangeNotifier {
   /// The learner tapped Retry.
   void retry() {
     if (_inFlight) return;
+    // Check the Internet and classroom Wi-Fi addresses again.
+    gateway.resetEndpoints();
     _timer?.cancel();
     _timer = null;
     _beginRound();
