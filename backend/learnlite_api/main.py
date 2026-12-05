@@ -1090,6 +1090,39 @@ TEACHING_RULE = (
     "explain your previous answer again in simpler words with one small example."
 )
 
+# The learner asked for a Subanen word and the workbook lists it: the answer is
+# that word and its review note, nothing more (no examples or practice that a
+# small model fills with invented Subanen).
+VOCAB_ANSWER_RULE = (
+    "\n\nThe learner is asking for a Subanen word or phrase from the list below. "
+    "Reply with only the one answer sentence and the note in brackets. Do not "
+    "add examples, practice, explanations, greetings or any other sentence."
+)
+
+
+def no_word_rule(language: str) -> str:
+    """A Subanen question with no workbook word: one fixed reply."""
+    return (
+        "\n\nIf the learner asks how to say a word or phrase in Subanen, reply "
+        f'exactly: "{NO_VERIFIED_WORD.get(language, NO_VERIFIED_WORD["English"])}" '
+        "and nothing else. Never say that Subanen has no word for something."
+    )
+
+
+def cut_after_note(content: str, note: str) -> str:
+    """A workbook-word answer that ends with "(<note>)" and nothing after it.
+
+    The model sometimes copies the list label "(Pending review)" or leaves
+    the note out; both become the full note, so every answer names the
+    fluent-speaker review.
+    """
+    content = re.sub(r"\(\s*pending review[^)]*\)", f"({note})", content, flags=re.IGNORECASE)
+    match = re.search(r"\(\s*" + re.escape(note) + r"\s*\)\.?", content, re.IGNORECASE)
+    if match:
+        return content[: match.end()].strip()
+    return f"{content.rstrip()} ({note})"
+
+
 # A question that matched no LearnLite material and does not mention Subanen
 # ("Explain photosynthesis"). Without this the small model answered every
 # such question with "Subanen has no word for that" instead of explaining.
@@ -1655,6 +1688,9 @@ class TutorChat:
     reference_text: str = ""
     # Lesson passages were sent: guard every quote (see guard_subanen_words).
     strict_quotes: bool = False
+    # Workbook-word answers: the pending-review note that ends the reply.
+    # finish() drops anything the model wrote after it (examples, practice).
+    answer_ends_with: str = ""
     # Set by finish(): the model stopped at the reply token limit.
     truncated: bool = False
 
@@ -1666,6 +1702,10 @@ class TutorChat:
         self.truncated = done_reason == "length"
         if self.truncated:
             content = trim_cut_off_reply(content)
+        if self.answer_ends_with and any(
+            form.lower() in content.lower() for form in self.subanen_forms
+        ):
+            content = cut_after_note(content, self.answer_ends_with)
         return guard_subanen_words(
             content,
             self.subanen_forms,
@@ -1757,13 +1797,19 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     system_message = tutor_system_message(
         language, has_workbook_words=bool(lines), has_lesson_material=bool(passages)
     )
+    # A free question answered by a workbook word: the word and its note only.
+    vocab_answer = bool(lines) and not passages and not lesson_rule and not small_talk
     if small_talk:
         system_message += SMALL_TALK_RULE
+    elif vocab_answer:
+        system_message += VOCAB_ANSWER_RULE
     elif not lesson_rule:
         # A Learning Room step has its own, more precise rule.
         system_message += TEACHING_RULE
-        if not lines and not passages and "subanen" not in latest.lower():
-            system_message += GENERAL_RULE
+        if not lines and not passages:
+            system_message += (
+                no_word_rule(language) if "subanen" in latest.lower() else GENERAL_RULE
+            )
     if level:
         system_message += "\n" + LEVEL_RULES[level]
     system_message += lesson_rule
@@ -1825,6 +1871,12 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
         # English replies only: a Cebuano or Filipino reply quotes everyday
         # words of that language, which the guard cannot tell apart.
         strict_quotes=bool(passages) and language == "English",
+        # Only unverified words get the review note.
+        answer_ends_with=(
+            PENDING_NOTE.get(language, PENDING_NOTE["English"])
+            if vocab_answer and not any(line.endswith("(Verified)") for line in lines)
+            else ""
+        ),
     )
 
 

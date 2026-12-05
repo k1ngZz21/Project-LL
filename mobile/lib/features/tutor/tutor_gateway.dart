@@ -247,7 +247,10 @@ class OllamaTutorGateway {
   final http.Client _client;
   final Duration timeout;
 
-  /// True for 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 IPv4 literals.
+  /// True for 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 IPv4 literals,
+  /// and for 127.0.0.0/8: a phone on a USB cable reaches the classroom
+  /// computer at 127.0.0.1 through `adb reverse tcp:8000 tcp:8000` (needed
+  /// when the Wi-Fi router isolates devices from each other).
   static bool isPrivateNetworkAddress(String host) {
     final parts = host.split('.');
     if (parts.length != 4) return false;
@@ -260,6 +263,7 @@ class OllamaTutorGateway {
       octets.add(value);
     }
     return octets[0] == 10 ||
+        octets[0] == 127 ||
         (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) ||
         (octets[0] == 192 && octets[1] == 168);
   }
