@@ -48,9 +48,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _isContinuingLearning = false;
   DashboardMessage _message = DashboardMessage.fallback;
 
+  /// False while the first activity read is running, so the fallback is not
+  /// shown for a moment and then replaced by the learner's own message.
+  bool _messageReady = true;
+
   @override
   void initState() {
     super.initState();
+    _messageReady = widget.gateway is! LearnerActivityGateway;
     _modulesFuture = widget.gateway.fetchModules();
     _rewardsFuture = widget.gateway.fetchRewards();
     final gateway = widget.gateway;
@@ -70,10 +75,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final activity = await activityGateway.fetchLearnerActivity();
       final message = selectDashboardMessage(activity, now: DateTime.now());
       if (!mounted) return;
-      setState(() => _message = message);
+      setState(() {
+        _message = message;
+        _messageReady = true;
+      });
       await activityGateway.rememberDashboardMessage(message.id);
     } on Object catch (error) {
       appLog('LearnLite: dashboard message skipped: $error');
+      // The fallback stays and is shown.
+      if (mounted && !_messageReady) setState(() => _messageReady = true);
     }
   }
 
@@ -132,7 +142,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _WelcomeHero(snapshot: widget.snapshot, message: _message),
+                  _WelcomeHero(
+                    snapshot: widget.snapshot,
+                    message: _message,
+                    messageReady: _messageReady,
+                  ),
                   const SizedBox(height: AppSpace.xl),
                   LayoutBuilder(
                     builder: (context, contentConstraints) {
@@ -369,13 +383,37 @@ String _displayName(LearningSnapshot snapshot) =>
         .map((value) => value?.trim() ?? '')
         .firstWhere((value) => value.isNotEmpty, orElse: () => 'learner');
 
+/// Whether [message]'s headline greets the learner again ("Welcome back!")
+/// right below `Welcome, <name>`. The hero then shows only the body, so
+/// the learner is greeted once.
+bool repeatsHeroGreeting(DashboardMessage message) {
+  switch (message.kind) {
+    case DashboardMessageKind.newUser:
+    case DashboardMessageKind.returning:
+    case DashboardMessageKind.inactive:
+      final headline = message.headline.trim().toLowerCase();
+      return headline.startsWith('welcome') ||
+          headline.startsWith('good to see you');
+    default:
+      return false;
+  }
+}
+
 /// The one raised block on Home: who you are, one message, and where you
 /// stand (level, XP to the next level, streak, lessons done).
 class _WelcomeHero extends StatelessWidget {
-  const _WelcomeHero({required this.snapshot, required this.message});
+  const _WelcomeHero({
+    required this.snapshot,
+    required this.message,
+    required this.messageReady,
+  });
 
   final LearningSnapshot snapshot;
   final DashboardMessage message;
+
+  /// False while the message is loading: its space is kept, but it is not
+  /// shown or read out.
+  final bool messageReady;
 
   @override
   Widget build(BuildContext context) {
@@ -411,14 +449,30 @@ class _WelcomeHero extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpace.lg),
-          Text(
-            message.headline,
-            style: textTheme.headlineSmall?.copyWith(color: AppColors.white),
-          ),
-          const SizedBox(height: AppSpace.xs),
-          Text(
-            message.body,
-            style: textTheme.bodyMedium?.copyWith(color: soft),
+          Visibility(
+            key: const ValueKey('dashboard-message'),
+            visible: messageReady,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!repeatsHeroGreeting(message)) ...[
+                  Text(
+                    message.headline,
+                    style: textTheme.headlineSmall?.copyWith(
+                      color: AppColors.white,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpace.xs),
+                ],
+                Text(
+                  message.body,
+                  style: textTheme.bodyMedium?.copyWith(color: soft),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: AppSpace.xl - 4),
           // Wraps onto two lines at large text sizes instead of overflowing.
