@@ -4,14 +4,19 @@ import '../../core/auth/account_role.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
+import '../../core/learning_experience/experience_strings.dart';
+import '../../core/learning_experience/learning_experience.dart';
 import '../../core/user_message.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/language_selector.dart';
+import '../../widgets/learning_experience_selector.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -38,6 +43,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isSendingReset = false;
   bool _isSigningOut = false;
 
+  /// Switches Standard / Easy Mode for this account. Only the interface
+  /// changes: account, learner ID and every learning record stay as they
+  /// are, and the learner stays signed in.
+  Future<void> _changeExperience(LearningExperience experience) async {
+    final controller = LearningExperienceScope.controllerOf(context);
+    if (controller == null || controller.experience == experience) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final message = ExperienceStrings.of(context).updatedConfirmation;
+    await controller.setExperience(experience);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Switches the interface language for this account. Applied at once
+  /// everywhere; the learner stays signed in, and the Learning Experience,
+  /// progress and every learning record stay as they are.
+  Future<void> _changeLanguage(AppLanguage language) async {
+    final controller = LanguageScope.controllerOf(context);
+    if (controller == null || controller.language == language) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    // Confirmed in the language just chosen.
+    final message = AppTranslator(language)('Your language has been updated.');
+    await controller.setLanguage(language);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -61,7 +95,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await widget.gateway.sendPasswordResetEmail(email);
       if (mounted) {
         _showMessage(
-          'If an account matches that email, a password reset link is on its way.',
+          context.tr(
+            'If an account matches that email, a password reset link is on its way.',
+          ),
         );
       }
     } on AuthFailure catch (error) {
@@ -77,7 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (_) => _ChangePasswordDialog(gateway: widget.gateway),
     );
     if (changed == true && mounted) {
-      _showMessage('Your password has been updated.');
+      _showMessage(context.tr('Your password has been updated.'));
     }
   }
 
@@ -98,7 +134,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('Your account has been deleted.')),
+        const SnackBar(content: TrText('Your account has been deleted.')),
       );
   }
 
@@ -110,19 +146,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text(
+        title: const TrText('Sign out?'),
+        content: const TrText(
           'Your progress stays saved. You will need Internet to log in again.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: const TrText('Cancel'),
           ),
           FilledButton(
             key: const ValueKey('settings-sign-out-confirm'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Sign out'),
+            child: const TrText('Sign out'),
           ),
         ],
       ),
@@ -141,7 +177,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: TrText(message)));
   }
 
   String _formatSize(int bytes) {
@@ -181,7 +217,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         _AccountDetail(
                           label: 'Email',
-                          value: widget.accountEmail ?? 'Not available',
+                          value:
+                              widget.accountEmail ??
+                              context.tr('Not available'),
                         ),
                       ],
                     ),
@@ -189,6 +227,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 22),
+              if (LanguageScope.controllerOf(context) != null) ...[
+                const SectionHeader(
+                  title: 'App language',
+                  subtitle:
+                      'Choose the language for buttons and messages. Lessons '
+                      'and Subanen words stay the same.',
+                ),
+                const SizedBox(height: 12),
+                LanguageSelector(
+                  key: const ValueKey('settings-language'),
+                  value: LanguageScope.of(context),
+                  onChanged: _changeLanguage,
+                ),
+                const SizedBox(height: 22),
+              ],
+              if (LearningExperienceScope.controllerOf(context) != null) ...[
+                SectionHeader(
+                  title: ExperienceStrings.of(context).settingsTitle,
+                  subtitle: ExperienceStrings.of(context).settingsDescription,
+                ),
+                const SizedBox(height: 12),
+                LearningExperienceSelector(
+                  key: const ValueKey('settings-learning-experience'),
+                  value: LearningExperienceScope.of(context),
+                  onChanged: _changeExperience,
+                ),
+                const SizedBox(height: 22),
+              ],
               const SectionHeader(title: 'Security'),
               const SizedBox(height: 12),
               LearnLiteCard(
@@ -232,7 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    TrText(
                       'Lessons, vocabulary, and learning progress are kept on '
                       'this device. Signing out does not erase saved learning '
                       'records.',
@@ -263,7 +329,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
+                              TrText(
                                 userMessage(
                                   snapshot.error,
                                   fallback: 'Downloaded storage could not be loaded right now.',
@@ -274,7 +340,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 onPressed: () => setState(() {
                                   _storageFuture = _loadStorage();
                                 }),
-                                child: const Text('Try again'),
+                                child: const TrText('Try again'),
                               ),
                             ],
                           );
@@ -307,7 +373,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  '${storage.downloadedPacks} downloaded packs · '
+                                  '${context.tr('{count} downloaded packs', {'count': storage.downloadedPacks})} · '
                                   '${_formatSize(storage.bytes)}',
                                   style: Theme.of(context).textTheme.labelLarge,
                                 ),
@@ -324,12 +390,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: OutlinedButton.icon(
                           onPressed: widget.onManageDownloads,
                           icon: const Icon(Icons.download_for_offline_outlined),
-                          label: const Text('Manage offline content'),
+                          label: const TrText('Manage offline content'),
                         ),
                       ),
                     ],
                   ],
                 ),
+              ),
+              ValueListenableBuilder<String?>(
+                valueListenable: AdminAccess.roleCheckUnavailable,
+                builder: (context, reason, _) {
+                  if (reason == null) return const SizedBox.shrink();
+                  return Container(
+                    key: const ValueKey('settings-role-check-unavailable'),
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 24),
+                    padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.creamSecondary.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_outline_rounded,
+                          size: 18,
+                          color: AppColors.inkSoft,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            context.tr(
+                              'Account role not checked: {reason} Lessons '
+                              'still work offline.',
+                              {'reason': context.tr(reason)},
+                            ),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Dismiss'),
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () =>
+                              AdminAccess.roleCheckUnavailable.value = null,
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
               ValueListenableBuilder<AccountRole?>(
                 valueListenable: AdminAccess.role,
@@ -348,7 +458,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         open();
                       },
                       icon: const Icon(Icons.admin_panel_settings_outlined),
-                      label: Text('Open admin dashboard (${role.label})'),
+                      label: Text(
+                        context.tr('Open admin dashboard ({role})', {
+                          'role': role.label,
+                        }),
+                      ),
                     ),
                   );
                 },
@@ -364,7 +478,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.logout_rounded),
-                  label: const Text('Sign out'),
+                  label: const TrText('Sign out'),
                 ),
               ],
             ],
@@ -387,7 +501,7 @@ class _AccountDetail extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        TrText(
           label,
           style: Theme.of(context).textTheme.labelMedium
               ?.copyWith(color: AppColors.inkSoft),
@@ -437,7 +551,7 @@ class _SettingsRow extends StatelessWidget {
           ),
           const SizedBox(width: AppSpace.lg),
           Expanded(
-            child: Text(
+            child: TrText(
               label,
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 color: onTap == null && !busy
@@ -510,7 +624,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Delete account?'),
+    title: const TrText('Delete account?'),
     content: SingleChildScrollView(
       child: Form(
         key: _formKey,
@@ -518,7 +632,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            const TrText(
               'This permanently deletes your LearnLite account and removes '
               'its progress, quiz results, avatar and history from this phone. '
               'It cannot be undone. Lessons and the dictionary stay. '
@@ -533,7 +647,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
               onChanged: _isDeleting
                   ? null
                   : (value) => setState(() => _understood = value ?? false),
-              title: const Text('I understand this cannot be undone.'),
+              title: const TrText('I understand this cannot be undone.'),
             ),
             const SizedBox(height: 4),
             TextFormField(
@@ -541,17 +655,17 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
               controller: _password,
               obscureText: true,
               enabled: !_isDeleting,
-              decoration: const InputDecoration(
-                labelText: 'Current password',
-                prefixIcon: Icon(Icons.lock_outline_rounded),
+              decoration: InputDecoration(
+                labelText: context.tr('Current password'),
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
               ),
               validator: (value) => value == null || value.isEmpty
-                  ? 'Enter your current password.'
+                  ? context.tr('Enter your current password.')
                   : null,
             ),
             if (_errorMessage != null) ...[
               const SizedBox(height: 12),
-              Text(
+              TrText(
                 _errorMessage!,
                 key: const ValueKey('delete-account-error'),
                 style: const TextStyle(color: AppColors.primary),
@@ -564,21 +678,21 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
     actions: [
       TextButton(
         onPressed: _isDeleting ? null : () => Navigator.of(context).pop(false),
-        child: const Text('Cancel'),
+        child: const TrText('Cancel'),
       ),
       FilledButton(
         key: const ValueKey('delete-account-confirm'),
         style: FilledButton.styleFrom(backgroundColor: AppColors.redDark),
         onPressed: _isDeleting || !_understood ? null : _delete,
         child: _isDeleting
-            ? const SizedBox.square(
+            ? SizedBox.square(
                 dimension: 18,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  semanticsLabel: 'Deleting account',
+                  semanticsLabel: context.tr('Deleting account'),
                 ),
               )
-            : const Text('Delete account'),
+            : const TrText('Delete account'),
       ),
     ],
   );
@@ -610,15 +724,19 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
   }
 
   String? _validateNewPassword(String? value) {
-    if (value == null || value.isEmpty) return 'Enter a new password.';
+    if (value == null || value.isEmpty) {
+      return context.tr('Enter a new password.');
+    }
     if (value.length < 10 ||
         !RegExp(r'[a-z]').hasMatch(value) ||
         !RegExp(r'[A-Z]').hasMatch(value) ||
         !RegExp(r'\d').hasMatch(value)) {
-      return 'Use 10+ characters with uppercase, lowercase, and a number.';
+      return context.tr(
+        'Use 10+ characters with uppercase, lowercase, and a number.',
+      );
     }
     if (value == _currentPassword.text) {
-      return 'Choose a password different from your current one.';
+      return context.tr('Choose a password different from your current one.');
     }
     return null;
   }
@@ -644,7 +762,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Change password'),
+    title: const TrText('Change password'),
     content: SingleChildScrollView(
       child: Form(
         key: _formKey,
@@ -655,12 +773,12 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               key: const ValueKey('current-password'),
               controller: _currentPassword,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Current password',
-                prefixIcon: Icon(Icons.lock_outline_rounded),
+              decoration: InputDecoration(
+                labelText: context.tr('Current password'),
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
               ),
               validator: (value) => value == null || value.isEmpty
-                  ? 'Enter your current password.'
+                  ? context.tr('Enter your current password.')
                   : null,
             ),
             const SizedBox(height: 12),
@@ -668,9 +786,9 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               key: const ValueKey('new-password'),
               controller: _newPassword,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'New password',
-                prefixIcon: Icon(Icons.password_rounded),
+              decoration: InputDecoration(
+                labelText: context.tr('New password'),
+                prefixIcon: const Icon(Icons.password_rounded),
               ),
               validator: _validateNewPassword,
             ),
@@ -679,16 +797,17 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
               key: const ValueKey('confirm-new-password'),
               controller: _confirmPassword,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Confirm new password',
-                prefixIcon: Icon(Icons.lock_reset_rounded),
+              decoration: InputDecoration(
+                labelText: context.tr('Confirm new password'),
+                prefixIcon: const Icon(Icons.lock_reset_rounded),
               ),
-              validator: (value) =>
-                  value != _newPassword.text ? 'Passwords do not match.' : null,
+              validator: (value) => value != _newPassword.text
+                  ? context.tr('Passwords do not match.')
+                  : null,
             ),
             if (_errorMessage != null) ...[
               const SizedBox(height: 12),
-              Text(
+              TrText(
                 _errorMessage!,
                 style: const TextStyle(color: AppColors.primary),
               ),
@@ -700,7 +819,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
     actions: [
       TextButton(
         onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
-        child: const Text('Cancel'),
+        child: const TrText('Cancel'),
       ),
       FilledButton(
         onPressed: _isSaving ? null : _save,
@@ -709,7 +828,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
                 dimension: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Update password'),
+            : const TrText('Update password'),
       ),
     ],
   );

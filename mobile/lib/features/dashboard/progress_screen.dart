@@ -15,6 +15,7 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import 'daily_engagement_card.dart';
+import '../../core/localization/app_language.dart';
 
 class ProgressScreen extends StatefulWidget {
   const ProgressScreen({
@@ -81,10 +82,15 @@ class _ProgressScreenState extends State<ProgressScreen> {
               completedAt: attempt.completedAt,
               answerDetails: [
                 for (final question in attempt.questions)
-                  '${question.question}\n'
-                      'Your answer: '
-                      '${question.choices[question.selectedAnswerIndex]}'
-                      '${question.selectedAnswerIndex == question.correctAnswerIndex ? '' : '\nCorrect answer: ${question.choices[question.correctAnswerIndex]}'}',
+                  (
+                    prompt: question.question,
+                    answer: question.choices[question.selectedAnswerIndex],
+                    correction:
+                        question.selectedAnswerIndex ==
+                            question.correctAnswerIndex
+                        ? null
+                        : question.choices[question.correctAnswerIndex],
+                  ),
               ],
             ),
           ),
@@ -96,16 +102,20 @@ class _ProgressScreenState extends State<ProgressScreen> {
       history.addAll(
         attempts.map(
           (attempt) => _QuizHistoryEntry(
-            title: 'Vocabulary · ${attempt.category}',
+            title: '${context.tr('Vocabulary')} · ${attempt.category}',
             score: attempt.score,
             correctAnswers: attempt.correctAnswers,
             totalQuestions: attempt.totalQuestions,
             completedAt: attempt.completedAt,
             answerDetails: [
               for (final response in attempt.responses)
-                '${response.english}\n'
-                    'Your answer: ${response.selectedAnswer}'
-                    '${response.isCorrect ? '' : '\nCorrect answer: ${response.correctAnswer}'}',
+                (
+                  prompt: response.english,
+                  answer: response.selectedAnswer,
+                  correction: response.isCorrect
+                      ? null
+                      : response.correctAnswer,
+                ),
             ],
           ),
         ),
@@ -155,7 +165,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       title: 'Progress by module',
                       trailing: TextButton(
                         onPressed: widget.onOpenRewards,
-                        child: const Text('Rewards'),
+                        child: const TrText('Rewards'),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -177,7 +187,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                   _modulesFuture = widget.gateway
                                       .fetchModules();
                                 }),
-                                child: const Text('Try again'),
+                                child: const TrText('Try again'),
                               ),
                             ),
                           );
@@ -225,7 +235,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                 onPressed: () => setState(() {
                                   _quizHistoryFuture = _loadQuizHistory();
                                 }),
-                                child: const Text('Try again'),
+                                child: const TrText('Try again'),
                               ),
                             ),
                           );
@@ -252,8 +262,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                     title: Text(attempt.title),
                                     subtitle: Text(
                                       '${attempt.score}% · '
-                                      '${attempt.correctAnswers} of '
-                                      '${attempt.totalQuestions} correct · '
+                                      '${context.tr('{correct} of {total} correct', {'correct': attempt.correctAnswers, 'total': attempt.totalQuestions})} · '
                                       '${friendlyDateTime(attempt.completedAt)}',
                                     ),
                                     childrenPadding: const EdgeInsets.fromLTRB(
@@ -271,7 +280,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                           ),
                                           child: Align(
                                             alignment: Alignment.centerLeft,
-                                            child: Text(detail),
+                                            child: Text(
+                                              _answerDetailText(
+                                                context,
+                                                detail,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                     ],
@@ -310,7 +324,25 @@ class _QuizHistoryEntry {
   final int correctAnswers;
   final int totalQuestions;
   final DateTime completedAt;
-  final List<String> answerDetails;
+  final List<_AnswerDetail> answerDetails;
+}
+
+/// One reviewed answer: the question, the learner's answer and, when it
+/// was wrong, the right one. Worded at display time, in the current
+/// interface language.
+typedef _AnswerDetail = ({String prompt, String answer, String? correction});
+
+String _answerDetailText(BuildContext context, _AnswerDetail detail) {
+  final buffer = StringBuffer(detail.prompt)
+    ..write('\n')
+    ..write(context.tr('Your answer: {answer}', {'answer': detail.answer}));
+  final correction = detail.correction;
+  if (correction != null) {
+    buffer
+      ..write('\n')
+      ..write(context.tr('Correct answer: {answer}', {'answer': correction}));
+  }
+  return buffer.toString();
 }
 
 /// "1 day", "2 days": correct singular/plural for day counts.
@@ -326,7 +358,6 @@ class _LevelHeroCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final levelXp = snapshot.xp.remainder(100);
-    final lessons = snapshot.completedLessons == 1 ? 'lesson' : 'lessons';
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
       padding: const EdgeInsets.all(AppSpace.xl - 4),
@@ -344,7 +375,7 @@ class _LevelHeroCard extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
+                  TrText(
                     'LEVEL',
                     style: textTheme.labelSmall?.copyWith(
                       color: AppColors.white.withValues(alpha: 0.6),
@@ -372,15 +403,17 @@ class _LevelHeroCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'toward Level ${snapshot.userLevel + 1}',
+                  context.tr('toward Level {level}', {
+                    'level': snapshot.userLevel + 1,
+                  }),
                   style: textTheme.bodySmall?.copyWith(
                     color: AppColors.white.withValues(alpha: 0.7),
                   ),
                 ),
                 const SizedBox(height: AppSpace.md),
                 Text(
-                  '${snapshot.xp} XP in total · '
-                  '${snapshot.completedLessons} $lessons completed',
+                  '${context.tr('{xp} XP in total', {'xp': snapshot.xp})} · '
+                  '${context.tr(snapshot.completedLessons == 1 ? '{count} lesson completed' : '{count} lessons completed', {'count': snapshot.completedLessons})}',
                   style: textTheme.labelMedium?.copyWith(
                     color: AppColors.white,
                   ),
@@ -486,7 +519,10 @@ class _ModuleProgressCard extends StatelessWidget {
                 LearnLiteProgressIndicator(progress: progress),
                 const SizedBox(height: 6),
                 Text(
-                  '${module.completedLessons} of ${module.lessonCount} lessons completed',
+                  context.tr('{done} of {total} lessons completed', {
+                    'done': module.completedLessons,
+                    'total': module.lessonCount,
+                  }),
                   style: textTheme.labelMedium?.copyWith(color: AppColors.gray),
                 ),
               ],

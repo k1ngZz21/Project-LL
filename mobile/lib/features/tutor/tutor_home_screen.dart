@@ -9,6 +9,7 @@ import 'tutor_chat_store.dart';
 import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart';
+import '../../core/localization/app_language.dart';
 
 /// The AI Tutor opens straight on the conversation.
 ///
@@ -112,7 +113,7 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
     } on Object {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Your level could not be saved.')),
+          const SnackBar(content: TrText('Your level could not be saved.')),
         );
       }
     }
@@ -138,7 +139,7 @@ class _TutorHomeScreenState extends State<TutorHomeScreen> {
     if (snapshot == null) {
       return Scaffold(
         appBar: AppBar(
-          title: const Text('AI Tutor'),
+          title: const TrText('AI Tutor'),
           bottom: weaveAppBarBottom,
         ),
         body: SafeArea(
@@ -251,14 +252,19 @@ class _LevelSection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('Level', style: Theme.of(context).textTheme.titleMedium),
+      TrText('Level', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 4),
       Text(
         isChosen
-            ? 'You chose ${level.label}. Your results suggest '
-                  '${recommended.label}.'
-            : 'Based on your quiz and practice results: ${level.label}. '
-                  '${level.description}',
+            ? context.tr(
+                'You chose {level}. Your results suggest {suggested}.',
+                {
+                  'level': context.tr(level.label),
+                  'suggested': context.tr(recommended.label),
+                },
+              )
+            : '${context.tr('Based on your quiz and practice results: {level}.', {'level': context.tr(level.label)})} '
+                  '${context.tr(level.description)}',
       ),
       const SizedBox(height: 10),
       SegmentedButton<LearnerLevel>(
@@ -270,7 +276,7 @@ class _LevelSection extends StatelessWidget {
               // Never break a level name mid-word on a narrow phone.
               label: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(value.label, maxLines: 1, softWrap: false),
+                child: TrText(value.label, maxLines: 1, softWrap: false),
               ),
             ),
         ],
@@ -295,8 +301,10 @@ class _ProgressSection extends StatelessWidget {
     final stats = [
       (
         'Lessons completed',
-        '${snapshot.completedLessons} of '
-            '${snapshot.lessons.length}',
+        context.tr('{done} of {total}', {
+          'done': snapshot.completedLessons,
+          'total': snapshot.lessons.length,
+        }),
       ),
       ('Topics mastered', '${snapshot.masteredTopics}'),
       ('Topics to review', '${snapshot.topicsToReview}'),
@@ -307,7 +315,7 @@ class _ProgressSection extends StatelessWidget {
       key: const ValueKey('tutor-progress'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        TrText(
           'Learning progress',
           style: Theme.of(context).textTheme.titleMedium,
         ),
@@ -317,7 +325,7 @@ class _ProgressSection extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: Row(
               children: [
-                Expanded(child: Text(label)),
+                Expanded(child: TrText(label)),
                 Text(
                   value,
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -326,7 +334,7 @@ class _ProgressSection extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 4),
-        Text(
+        TrText(
           'Saved on this device.',
           style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: AppColors.gray),

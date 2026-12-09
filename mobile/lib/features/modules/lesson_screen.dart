@@ -21,6 +21,7 @@ import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
 import '../../widgets/formatted_text.dart';
+import '../../core/localization/app_language.dart';
 
 enum _LessonView { lesson, quiz, results }
 
@@ -288,9 +289,11 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
   Widget _buildScaffold(String title) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: TrText(title),
         leading: IconButton(
-          tooltip: _view == _LessonView.lesson ? 'Back to module' : 'Back',
+          tooltip: context.tr(
+            _view == _LessonView.lesson ? 'Back to module' : 'Back',
+          ),
           onPressed: _goBack,
           icon: const Icon(Icons.arrow_back),
         ),
@@ -317,7 +320,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           ),
           if (_errorMessage != null) ...[
             const SizedBox(height: 16),
-            Text(
+            TrText(
               _errorMessage!,
               style: const TextStyle(color: AppColors.primary),
             ),
@@ -357,7 +360,10 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           runSpacing: 8,
           children: [
             StatusPill(
-              label: 'Lesson ${_lesson.index + 1} of ${_module.lessonCount}',
+              label: context.tr('Lesson {number} of {total}', {
+                'number': _lesson.index + 1,
+                'total': _module.lessonCount,
+              }),
               icon: Icons.menu_book_rounded,
               tone: IconBadgeTone.dark,
             ),
@@ -390,7 +396,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('About this lesson', style: textTheme.titleMedium),
+              TrText('About this lesson', style: textTheme.titleMedium),
               const SizedBox(height: AppSpace.md),
               FormattedText(
                 _lesson.content,
@@ -424,7 +430,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                                 color: AppColors.goldDeep,
                               ),
                               const SizedBox(width: 6),
-                              Text(
+                              TrText(
                                 'Cultural note',
                                 style: textTheme.titleSmall?.copyWith(
                                   color: AppColors.goldDeep,
@@ -472,8 +478,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Quiz', style: textTheme.titleMedium),
-                          Text(
+                          TrText('Quiz', style: textTheme.titleMedium),
+                          TrText(
                             'A quiz is available for this lesson.',
                             style: textTheme.bodySmall?.copyWith(
                               color: AppColors.inkSoft,
@@ -483,9 +489,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                       ),
                     ),
                     StatusPill(
-                      label:
-                          '${_lesson.quiz.length} '
-                          '${_lesson.quiz.length == 1 ? 'question' : 'questions'}',
+                      label: context.tr(
+                        _lesson.quiz.length == 1
+                            ? '{count} question'
+                            : '{count} questions',
+                        {'count': _lesson.quiz.length},
+                      ),
                       tone: IconBadgeTone.gold,
                     ),
                   ],
@@ -511,9 +520,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           children: [
             SectionHeader(
               title: 'Words in this lesson',
-              subtitle:
-                  '${words.length} workbook '
-                  '${words.length == 1 ? 'entry' : 'entries'} · pending review',
+              subtitle: context.tr(
+                words.length == 1
+                    ? '{count} workbook entry · pending review'
+                    : '{count} workbook entries · pending review',
+                {'count': words.length},
+              ),
             ),
             const SizedBox(height: 12),
             for (final word in words) ...[
@@ -595,7 +607,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  TrText(
                     'Phrase',
                     style: textTheme.labelLarge?.copyWith(
                       color: AppColors.gold,
@@ -614,7 +626,9 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                   if (_lesson.pronunciation != null) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Pronunciation: ${_lesson.pronunciation}',
+                      context.tr('Pronunciation: {text}', {
+                        'text': _lesson.pronunciation,
+                      }),
                       style: textTheme.bodyMedium?.copyWith(
                         color: AppColors.white.withValues(alpha: 0.75),
                       ),
@@ -634,7 +648,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                             ? Icons.pause_rounded
                             : Icons.volume_up_rounded,
                       ),
-                      label: Text(
+                      label: TrText(
                         _playerState == PlayerState.playing
                             ? 'Pause audio'
                             : 'Play pronunciation',
@@ -643,7 +657,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                     if (_audioError != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: Text(
+                        child: TrText(
                           _audioError!,
                           style: const TextStyle(color: AppColors.gold),
                         ),
@@ -672,12 +686,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Quiz history could not be loaded.'),
+              const TrText('Quiz history could not be loaded.'),
               TextButton(
                 onPressed: () => setState(() {
                   _quizHistory = _loadQuizHistory();
                 }),
-                child: const Text('Retry'),
+                child: const TrText('Retry'),
               ),
             ],
           );
@@ -692,7 +706,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             const SizedBox(height: 12),
             const Divider(),
             const SizedBox(height: 10),
-            Text(
+            TrText(
               'Previous attempts',
               style: Theme.of(context).textTheme.titleSmall,
             ),
@@ -701,10 +715,15 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
-                  '${attempt.correctAnswers} of ${attempt.totalQuestions} correct',
+                  context.tr('{correct} of {total} correct', {
+                    'correct': attempt.correctAnswers,
+                    'total': attempt.totalQuestions,
+                  }),
                 ),
                 subtitle: Text(
-                  'Completed ${friendlyDateTime(attempt.completedAt)}',
+                  context.tr('Completed {date}', {
+                    'date': friendlyDateTime(attempt.completedAt),
+                  }),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -736,7 +755,10 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             ),
             const SizedBox(width: 12),
             Text(
-              '$answeredQuestions of ${_lesson.quiz.length} answered',
+              context.tr('{answered} of {total} answered', {
+                'answered': answeredQuestions,
+                'total': _lesson.quiz.length,
+              }),
               style: textTheme.labelMedium?.copyWith(color: AppColors.inkSoft),
             ),
           ],
@@ -763,7 +785,10 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Question ${questionIndex + 1} of ${_lesson.quiz.length}',
+            context.tr('Question {number} of {total}', {
+              'number': questionIndex + 1,
+              'total': _lesson.quiz.length,
+            }),
             style: Theme.of(context).textTheme.labelLarge
                 ?.copyWith(color: AppColors.primary),
           ),
@@ -817,7 +842,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 padding: const EdgeInsets.all(AppSpace.xl),
                 child: Column(
                   children: [
-                    Text(
+                    TrText(
                       _showReview ? 'Quiz review' : 'Quiz complete',
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
@@ -838,8 +863,8 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                     const SizedBox(height: 12),
                     Text(
                       result.totalQuestions == 0
-                          ? 'correct answers'
-                          : 'correct answers · '
+                          ? context.tr('correct answers')
+                          : '${context.tr('correct answers')} · '
                                 '${(100 * result.correctAnswers / result.totalQuestions).round()}%',
                       style: Theme.of(context).textTheme.labelLarge
                           ?.copyWith(color: AppColors.inkSoft),
@@ -883,10 +908,16 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                                   ?.copyWith(color: AppColors.goldDeep),
                             ),
                             const SizedBox(height: 2),
-                            Text('Quiz XP: +${result.xpAwarded}'),
+                            Text(
+                              context.tr('Quiz XP: +{xp}', {
+                                'xp': result.xpAwarded,
+                              }),
+                            ),
                             if (result.lessonXpAwarded > 0)
                               Text(
-                                'Lesson completion XP: +${result.lessonXpAwarded}',
+                                context.tr('Lesson completion XP: +{xp}', {
+                                  'xp': result.lessonXpAwarded,
+                                }),
                               ),
                           ],
                         ),
@@ -902,7 +933,9 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                           borderRadius: BorderRadius.circular(AppRadius.md),
                         ),
                         child: Text(
-                          'Level up! You reached Level ${result.currentLevel}.',
+                          context.tr('Level up! You reached Level {level}.', {
+                            'level': result.currentLevel,
+                          }),
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(color: AppColors.gold),
                           textAlign: TextAlign.center,
@@ -917,7 +950,10 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         ),
         if (_showReview) ...[
           const SizedBox(height: 20),
-          Text('Review answers', style: Theme.of(context).textTheme.titleLarge),
+          TrText(
+            'Review answers',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 8),
           for (var index = 0; index < result.questions.length; index++)
             _buildReviewedAnswer(index, result.questions[index]),
@@ -944,11 +980,13 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                   isCorrect ? Icons.check_circle_rounded : Icons.cancel_rounded,
                   size: 20,
                   color: isCorrect ? AppColors.success : AppColors.primary,
-                  semanticLabel: isCorrect ? 'Correct' : 'Incorrect',
+                  semanticLabel: context.tr(
+                    isCorrect ? 'Correct' : 'Incorrect',
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'Question ${index + 1}',
+                  context.tr('Question {number}', {'number': index + 1}),
                   style: Theme.of(context).textTheme.labelLarge,
                 ),
               ],
@@ -960,15 +998,21 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${isCorrect ? 'Your answer' : 'Correct answer'}: '
-              '${question.choices[question.correctAnswerIndex]}',
+              context.tr(
+                isCorrect
+                    ? 'Your answer: {answer}'
+                    : 'Correct answer: {answer}',
+                {'answer': question.choices[question.correctAnswerIndex]},
+              ),
               style: const TextStyle(color: AppColors.primary),
             ),
             if (!isCorrect)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  'Your answer: ${question.choices[question.selectedAnswerIndex]}',
+                  context.tr('Your answer: {answer}', {
+                    'answer': question.choices[question.selectedAnswerIndex],
+                  }),
                   style: const TextStyle(color: AppColors.gray),
                 ),
               ),
@@ -991,7 +1035,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 dimension: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Check Answer'),
+            : const TrText('Check Answer'),
       );
     }
     if (_view == _LessonView.results) {
@@ -1001,12 +1045,12 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         children: [
           OutlinedButton(
             onPressed: () => setState(() => _showReview = !_showReview),
-            child: Text(_showReview ? 'Hide Answers' : 'Review Answers'),
+            child: TrText(_showReview ? 'Hide Answers' : 'Review Answers'),
           ),
           const SizedBox(height: 8),
           FilledButton(
             onPressed: _isSaving ? null : _openNextLesson,
-            child: Text(
+            child: TrText(
               _lesson.index + 1 < _module.lessonCount
                   ? 'Next Lesson'
                   : 'Back to Module',
@@ -1022,7 +1066,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
         if (_lesson.quiz.isNotEmpty)
           FilledButton(
             onPressed: _isSaving ? null : _startQuiz,
-            child: Text(_lesson.completed ? 'Retake Quiz' : 'Start Quiz'),
+            child: TrText(_lesson.completed ? 'Retake Quiz' : 'Start Quiz'),
           )
         else if (!_lesson.completed)
           FilledButton(
@@ -1032,10 +1076,10 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Complete Lesson'),
+                : const TrText('Complete Lesson'),
           )
         else
-          const Text(
+          const TrText(
             'Lesson completed',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.primary),
@@ -1048,7 +1092,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _isSaving ? null : _openPreviousLesson,
-                    child: const Text('Previous Lesson'),
+                    child: const TrText('Previous Lesson'),
                   ),
                 ),
               if (_lesson.index > 0 && _lesson.index + 1 < _module.lessonCount)
@@ -1057,7 +1101,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _isSaving ? null : _openNextLesson,
-                    child: const Text('Next Lesson'),
+                    child: const TrText('Next Lesson'),
                   ),
                 ),
             ],
@@ -1073,7 +1117,7 @@ class _ModuleLessonScreenState extends State<ModuleLessonScreen> {
 
   Widget _buildNextLessonButton() => OutlinedButton(
     onPressed: _isSaving ? null : _openNextLesson,
-    child: Text(
+    child: TrText(
       _lesson.index + 1 < _module.lessonCount
           ? 'Next Lesson'
           : 'Back to Module',
@@ -1106,7 +1150,7 @@ class _WorkbookWordCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   entry.subanen.trim().isEmpty
-                      ? 'Subanen form not recorded'
+                      ? context.tr('Subanen form not recorded')
                       : entry.subanen,
                   style: textTheme.titleLarge?.copyWith(
                     color: entry.subanen.trim().isEmpty
@@ -1124,21 +1168,23 @@ class _WorkbookWordCard extends StatelessWidget {
           if (entry.bisaya.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
             Text(
-              'Cebuano/Bisaya: ${entry.bisaya}',
+              context.tr('Cebuano/Bisaya: {word}', {'word': entry.bisaya}),
               style: textTheme.bodySmall?.copyWith(color: AppColors.inkSoft),
             ),
           ],
           if (variety.isNotEmpty && variety.toLowerCase() != 'not stated') ...[
             const SizedBox(height: 2),
             Text(
-              'Dialect: $variety',
+              context.tr('Dialect: {variety}', {'variety': variety}),
               style: textTheme.bodySmall?.copyWith(color: AppColors.inkSoft),
             ),
           ],
           if (entry.alternateForms.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
             Text(
-              'Other forms: ${entry.alternateForms}',
+              context.tr('Other forms: {forms}', {
+                'forms': entry.alternateForms,
+              }),
               style: textTheme.bodySmall?.copyWith(color: AppColors.inkSoft),
             ),
           ],
@@ -1157,7 +1203,9 @@ class _WorkbookWordCard extends StatelessWidget {
               ),
               _WordMeta(
                 icon: Icons.description_outlined,
-                text: 'Workbook row ${entry.sourceRow}',
+                text: context.tr('Workbook row {row}', {
+                  'row': entry.sourceRow,
+                }),
               ),
             ],
           ),
@@ -1181,7 +1229,7 @@ class _WordMeta extends StatelessWidget {
       const SizedBox(width: 4),
       Flexible(
         child: Text(
-          text,
+          context.tr(text),
           style: Theme.of(context).textTheme.labelSmall
               ?.copyWith(color: AppColors.gray),
         ),

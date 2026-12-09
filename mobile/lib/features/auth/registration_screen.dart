@@ -5,13 +5,18 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
+import '../../core/learning_experience/experience_strings.dart';
+import '../../core/learning_experience/learning_experience.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/learnlite_button.dart';
+import '../../widgets/language_selector.dart';
 import '../../widgets/learnlite_brand_mark.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learning_experience_selector.dart';
 import '../../widgets/learnlite_text_field.dart';
 import '../../widgets/section_header.dart';
 import 'auth_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 enum LearningPreference { language, culture, both }
 
@@ -36,6 +41,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   // Both is the sensible default; the learner can still choose one focus.
   LearningPreference? _preference = LearningPreference.both;
   bool _termsAccepted = false;
+
+  /// Standard unless this phone is already showing Easy Mode. Never chosen
+  /// from age or any other detail: only the learner picks it.
+  LearningExperience _experience = LearningExperience.standard;
+
+  /// The language this phone already shows (English for a new phone).
+  /// Applied at once, so the rest of sign-up is read in it.
+  AppLanguage _language = AppLanguage.english;
+  bool _experienceInitialized = false;
   bool _isSubmitting = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
@@ -46,6 +60,37 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   AuthGateway get _gateway =>
       widget.authGateway ?? const UnavailableAuthGateway();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_experienceInitialized) return;
+    _experienceInitialized = true;
+    _experience =
+        LearningExperienceScope.controllerOf(context)?.experience ??
+        LearningExperience.standard;
+    _language =
+        LanguageScope.controllerOf(context)?.language ?? AppLanguage.english;
+  }
+
+  void _chooseLanguage(AppLanguage language) {
+    setState(() {
+      _language = language;
+      _errorMessage = null;
+    });
+    LanguageScope.controllerOf(context)?.previewSignupChoice(language);
+  }
+
+  /// The choice applies at once, so the rest of sign-up already looks the
+  /// way the learner asked for.
+  void _chooseExperience(LearningExperience experience) {
+    setState(() {
+      _experience = experience;
+      _errorMessage = null;
+    });
+    LearningExperienceScope.controllerOf(context)
+        ?.previewSignupChoice(experience);
+  }
 
   @override
   void dispose() {
@@ -123,11 +168,17 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       _isSubmitting = true;
       _errorMessage = null;
     });
+    // Captured now: the screen is replaced as soon as the account signs in.
+    final experience = LearningExperienceScope.controllerOf(context);
+    final language = LanguageScope.controllerOf(context);
+    var created = false;
     try {
       final username = _usernameController.text.trim();
       final available = await _gateway.isUsernameAvailable(username);
       if (!mounted) return;
       if (!available) {
+        experience?.cancelSignup();
+        language?.cancelSignup();
         setState(() {
           _usernameAvailable = false;
           _usernameMessage =
@@ -140,6 +191,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         _usernameAvailable = true;
         _usernameMessage = 'Username is available.';
       });
+      // Tied to the sign-up email, so only the account created here can
+      // receive these choices.
+      final signupEmail = _emailController.text.trim();
+      experience?.beginSignup(_experience, email: signupEmail);
+      language?.beginSignup(_language, email: signupEmail);
       await _gateway.register(
         fullName: _fullNameController.text.trim(),
         username: username,
@@ -147,9 +203,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         password: _passwordController.text,
         learningPreference: _preference!.name,
       );
+      created = true;
+      await experience?.finishSignup();
+      await language?.finishSignup();
     } on AuthFailure catch (error) {
       if (mounted) setState(() => _errorMessage = error.message);
     } finally {
+      if (!created) {
+        experience?.cancelSignup();
+        language?.cancelSignup();
+      }
       if (mounted) setState(() => _isSubmitting = false);
     }
   }
@@ -182,7 +245,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         titleTextStyle: Theme.of(context).textTheme.titleLarge
             ?.copyWith(color: AppColors.gold),
         leading: IconButton(
-          tooltip: 'Back to login',
+          tooltip: context.tr('Back to login'),
           onPressed: _isSubmitting ? null : _returnToLogin,
           icon: const Icon(Icons.arrow_back),
         ),
@@ -204,12 +267,18 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        'Create Account',
+                        _easy
+                            ? _strings.createAccountTitleEasy
+                            : _strings.createAccountTitle,
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Set up your learner profile to get started.',
+                        _easy
+                            ? _strings.createAccountSubtitleEasy
+                            : context.tr(
+                                'Set up your learner profile to get started.',
+                              ),
                         style: Theme.of(context).textTheme.bodyMedium
                             ?.copyWith(color: AppColors.inkSoft),
                       ),
@@ -220,6 +289,40 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (LanguageScope.controllerOf(context) !=
+                                  null) ...[
+                                const SectionHeader(
+                                  title: 'App language',
+                                  subtitle:
+                                      'Choose the language for buttons and '
+                                      'messages. Lessons and Subanen words '
+                                      'stay the same.',
+                                ),
+                                const SizedBox(height: 12),
+                                LanguageSelector(
+                                  key: const ValueKey('registration-language'),
+                                  value: _language,
+                                  onChanged: _isSubmitting
+                                      ? null
+                                      : _chooseLanguage,
+                                ),
+                                const SizedBox(height: 22),
+                              ],
+                              SectionHeader(
+                                title: _strings.sectionTitle,
+                                subtitle: _strings.sectionDescription,
+                              ),
+                              const SizedBox(height: 12),
+                              LearningExperienceSelector(
+                                key: const ValueKey(
+                                  'registration-learning-experience',
+                                ),
+                                value: _experience,
+                                onChanged: _isSubmitting
+                                    ? null
+                                    : _chooseExperience,
+                              ),
+                              const SizedBox(height: 22),
                               LearnLiteTextField(
                                 key: const ValueKey('registration-full-name'),
                                 controller: _fullNameController,
@@ -231,7 +334,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 autofillHints: const [AutofillHints.name],
                                 validator: (value) =>
                                     value == null || value.trim().isEmpty
-                                    ? 'Enter your full name.'
+                                    ? context.tr('Enter your full name.')
                                     : null,
                               ),
                               const SizedBox(height: 14),
@@ -271,10 +374,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 onChanged: _usernameChanged,
                                 validator: (value) {
                                   if (value == null || value.trim().isEmpty) {
-                                    return 'Choose a username.';
+                                    return context.tr('Choose a username.');
                                   }
                                   if (!_validUsername(value.trim())) {
-                                    return 'Use 3–30 letters, numbers, or underscores.';
+                                    return context.tr(
+                                      'Use 3–30 letters, numbers, or underscores.',
+                                    );
                                   }
                                   return null;
                                 },
@@ -283,7 +388,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                               if (_usernameMessage != null) ...[
                                 const SizedBox(height: 5),
                                 Text(
-                                  _usernameMessage!,
+                                  context.tr(_usernameMessage!),
                                   style: TextStyle(
                                     color: _usernameAvailable == false
                                         ? AppColors.danger
@@ -310,9 +415,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                   key: const ValueKey(
                                     'toggle-registration-password-visibility',
                                   ),
-                                  tooltip: _obscurePassword
-                                      ? 'Show password'
-                                      : 'Hide password',
+                                  tooltip: context.tr(
+                                    _obscurePassword
+                                        ? 'Show password'
+                                        : 'Hide password',
+                                  ),
                                   onPressed: () => setState(
                                     () => _obscurePassword = !_obscurePassword,
                                   ),
@@ -339,9 +446,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                   key: const ValueKey(
                                     'toggle-confirm-password-visibility',
                                   ),
-                                  tooltip: _obscureConfirmPassword
-                                      ? 'Show password'
-                                      : 'Hide password',
+                                  tooltip: context.tr(
+                                    _obscureConfirmPassword
+                                        ? 'Show password'
+                                        : 'Hide password',
+                                  ),
                                   onPressed: () => setState(
                                     () => _obscureConfirmPassword =
                                         !_obscureConfirmPassword,
@@ -354,10 +463,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 ),
                                 validator: (value) {
                                   if (value == null || value.isEmpty) {
-                                    return 'Confirm your password.';
+                                    return context.tr('Confirm your password.');
                                   }
                                   if (value != _passwordController.text) {
-                                    return 'Passwords do not match.';
+                                    return context.tr(
+                                      'Passwords do not match.',
+                                    );
                                   }
                                   return null;
                                 },
@@ -372,7 +483,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                   for (final preference
                                       in LearningPreference.values)
                                     ChoiceChip(
-                                      label: Text(_preferenceLabel(preference)),
+                                      label: Text(
+                                        context.tr(
+                                          _preferenceLabel(preference),
+                                        ),
+                                      ),
                                       selected: _preference == preference,
                                       onSelected: _isSubmitting
                                           ? null
@@ -411,19 +526,23 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                         padding: EdgeInsets.symmetric(
                                           vertical: 12,
                                         ),
-                                        child: Text(
+                                        child: TrText(
                                           'I agree to the Terms and Conditions',
                                           style: TextStyle(fontSize: 13),
                                         ),
                                       ),
                                     ),
                                   ),
-                                  TextButton(
-                                    key: const ValueKey(
-                                      'registration-read-terms',
+                                  // Flexible: a longer word than "Read" at
+                                  // 200% text must not push the row wide.
+                                  Flexible(
+                                    child: TextButton(
+                                      key: const ValueKey(
+                                        'registration-read-terms',
+                                      ),
+                                      onPressed: () => showTermsDialog(context),
+                                      child: const TrText('Read'),
                                     ),
-                                    onPressed: () => showTermsDialog(context),
-                                    child: const Text('Read'),
                                   ),
                                 ],
                               ),
@@ -432,7 +551,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 Semantics(
                                   liveRegion: true,
                                   child: Text(
-                                    _errorMessage!,
+                                    context.tr(_errorMessage!),
                                     style: const TextStyle(
                                       color: AppColors.danger,
                                     ),
@@ -441,7 +560,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                               ],
                               const SizedBox(height: 12),
                               LearnLiteButton(
-                                label: 'Create Account',
+                                label: _easy
+                                    ? _strings.createAccountButtonEasy
+                                    : 'Create Account',
                                 icon: Icons.person_add_alt_1,
                                 isLoading: _isSubmitting,
                                 onPressed: _isSubmitting ? null : _submit,
@@ -451,7 +572,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                 onPressed: _isSubmitting
                                     ? null
                                     : _returnToLogin,
-                                child: const Text(
+                                child: const TrText(
                                   'Already have an account? Login',
                                 ),
                               ),
@@ -469,6 +590,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       ),
     );
   }
+
+  ExperienceStrings get _strings => ExperienceStrings.of(context);
+
+  /// Follows the app-wide experience (also changed by the cards above).
+  bool get _easy => LearningExperienceScope.isEasy(context);
 
   String get _usernameHelpText {
     if (_checkingUsername) return 'Checking username…';
@@ -503,22 +629,24 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   }
 
   String? _validatePassword(String? value) {
-    if (value == null || value.isEmpty) return 'Create a password.';
+    if (value == null || value.isEmpty) return context.tr('Create a password.');
     if (value.length < 10 ||
         !RegExp(r'[a-z]').hasMatch(value) ||
         !RegExp(r'[A-Z]').hasMatch(value) ||
         !RegExp(r'\d').hasMatch(value)) {
-      return 'Use 10+ characters with uppercase, lowercase, and a number.';
+      return context.tr(
+        'Use 10+ characters with uppercase, lowercase, and a number.',
+      );
     }
     return null;
   }
 
   String? _validateEmail(String? value) {
     if (value == null || value.trim().isEmpty) {
-      return 'Enter your email address.';
+      return context.tr('Enter your email address.');
     }
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())) {
-      return 'Enter a valid email address.';
+      return context.tr('Enter a valid email address.');
     }
     return null;
   }
@@ -537,13 +665,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 Future<void> showTermsDialog(BuildContext context) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
-    title: const Text('Terms and Conditions'),
+    title: const TrText('Terms and Conditions'),
     content: const SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          TrText(
             'The full Terms and Conditions have not been published yet. '
             'This is how LearnLite handles your information today:',
           ),
@@ -552,9 +680,19 @@ Future<void> showTermsDialog(BuildContext context) => showDialog<void>(
             'Your name, email and password are managed by Firebase '
             'Authentication (Google) so you can log in.',
           ),
+          // D2 (revised 2026-12-05): progress is also kept in the account's
+          // own online backup (Cloud Firestore), so this must not say it is
+          // stored only on the device.
           _TermsPoint(
             'Your lessons, quiz results, XP, avatar and saved words are '
-            'stored only on this device. Uninstalling the app removes them.',
+            'saved on this device. Once your email is verified, they are '
+            'also backed up to your own account (Google Cloud Firestore), '
+            'so they come back if you reinstall the app. Only you can see '
+            'the backup, and deleting your account deletes it.',
+          ),
+          _TermsPoint(
+            'Your dictionary searches and AI Tutor conversation stay on '
+            'this device and are not in the backup.',
           ),
           _TermsPoint(
             'AI Tutor questions are sent to the LearnLite classroom computer '
@@ -570,7 +708,7 @@ Future<void> showTermsDialog(BuildContext context) => showDialog<void>(
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Close'),
+        child: const TrText('Close'),
       ),
     ],
   ),
@@ -591,7 +729,7 @@ class _TermsPoint extends StatelessWidget {
           padding: EdgeInsets.only(top: 6, right: 8),
           child: Icon(Icons.circle, size: 6),
         ),
-        Expanded(child: Text(text)),
+        Expanded(child: TrText(text)),
       ],
     ),
   );

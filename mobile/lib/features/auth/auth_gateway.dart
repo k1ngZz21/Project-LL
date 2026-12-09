@@ -34,6 +34,35 @@ import 'auth_models.dart';
 
 export 'auth_models.dart';
 
+/// Account deletion's first step: delete the account's online backup, so no
+/// copy of the learner's data is left behind (D2 revised).
+///
+/// Only a verified account can have a backup: the app writes one only for
+/// verified accounts, and firestore.rules refuse every backup read, write and
+/// delete without a verified email. For an unverified account the step is
+/// skipped; trying it would always be refused and block the deletion.
+/// For a verified account a failure throws [AuthFailure], so the caller keeps
+/// the account rather than leave an orphaned backup.
+///
+/// It only ever touches [uid], the signed-in account being deleted.
+Future<void> deleteOnlineBackupBeforeAccount({
+  required LearnerCloudStore? store,
+  required String uid,
+  required bool emailVerified,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  if (store == null || !emailVerified) return;
+  try {
+    await store.delete(uid).timeout(timeout);
+  } on Object catch (error) {
+    appLog('LearnLite: online backup not deleted (${error.runtimeType})');
+    throw const AuthFailure(
+      'Your saved progress online could not be deleted, so the account '
+      'was kept. Check your internet connection and try again.',
+    );
+  }
+}
+
 class FirebaseAuthGateway
     implements
         AuthGateway,
@@ -713,18 +742,22 @@ class FirebaseAuthGateway
       );
       _cloudPushTimer?.cancel();
       _cloudPushUid = null;
-      final store = cloudStore;
-      if (store != null) {
-        try {
-          await store.delete(uid).timeout(_cloudTimeout);
-        } on Object catch (error) {
-          appLog('LearnLite: online backup not deleted (${error.runtimeType})');
-          throw const AuthFailure(
-            'Your saved progress online could not be deleted, so the account '
-            'was kept. Check your internet connection and try again.',
-          );
-        }
+      // Read the verification state from Firebase, not the cached user: a
+      // stale "not verified" would skip deleting a real backup. If the reload
+      // fails, assume verified so the backup is still deleted first.
+      var emailVerified = true;
+      try {
+        await user.reload();
+        emailVerified = auth.currentUser?.emailVerified ?? user.emailVerified;
+      } on Object catch (error) {
+        appLog('LearnLite: verification state not reloaded (${error.runtimeType})');
       }
+      await deleteOnlineBackupBeforeAccount(
+        store: cloudStore,
+        uid: uid,
+        emailVerified: emailVerified,
+        timeout: _cloudTimeout,
+      );
       await user.delete();
     } on FirebaseAuthException catch (error) {
       final code = _codeOf(error);

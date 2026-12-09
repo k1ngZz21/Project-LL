@@ -14,6 +14,7 @@ import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import '../content/offline_content_screen.dart';
 import '../settings/settings_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class AvatarScreen extends StatefulWidget {
   const AvatarScreen({
@@ -148,7 +149,7 @@ class _AvatarScreenState extends State<AvatarScreen> {
       MaterialPageRoute(
         builder: (settingsContext) => Scaffold(
           appBar: AppBar(
-            title: const Text('Settings'),
+            title: const TrText('Settings'),
             bottom: weaveAppBarBottom,
           ),
           body: SafeArea(
@@ -173,7 +174,7 @@ class _AvatarScreenState extends State<AvatarScreen> {
                       MaterialPageRoute(
                         builder: (_) => Scaffold(
                           appBar: AppBar(
-                            title: const Text('Offline Content Packs'),
+                            title: const TrText('Offline Content Packs'),
                             bottom: weaveAppBarBottom,
                           ),
                           body: SafeArea(
@@ -233,7 +234,7 @@ class _ProfileHero extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 4),
-                Text(
+                TrText(
                   hasDesign
                       ? 'Your LearnLite character'
                       : 'Create your character',
@@ -251,7 +252,7 @@ class _ProfileHero extends StatelessWidget {
                       foregroundColor: AppColors.ink,
                     ),
                     icon: const Icon(Icons.brush_rounded, size: 18),
-                    label: Text(
+                    label: TrText(
                       hasDesign ? 'Edit Character' : 'Create Character',
                     ),
                   ),
@@ -261,7 +262,9 @@ class _ProfileHero extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Level ${profile.userLevel}',
+                        context.tr('Level {level}', {
+                          'level': profile.userLevel,
+                        }),
                         style: textTheme.titleMedium?.copyWith(
                           color: AppColors.white,
                         ),
@@ -285,7 +288,9 @@ class _ProfileHero extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '${profile.xp.remainder(100)} of 100 XP toward the next level',
+                    context.tr('{xp} of 100 XP toward the next level', {
+                      'xp': profile.xp.remainder(100),
+                    }),
                     style: textTheme.bodySmall?.copyWith(
                       color: AppColors.white.withValues(alpha: 0.65),
                     ),
@@ -323,7 +328,7 @@ class _ProfileMenuRow extends StatelessWidget {
           IconBadge(icon: icon, tone: tone, size: 40),
           const SizedBox(width: 14),
           Expanded(
-            child: Text(label, style: Theme.of(context).textTheme.titleSmall),
+            child: TrText(label, style: Theme.of(context).textTheme.titleSmall),
           ),
           const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
         ],
@@ -344,7 +349,7 @@ class _AvatarStats extends StatelessWidget {
       future: rewardsFuture,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return const Text(
+          return const TrText(
             'Badge count could not be loaded.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.gray),
@@ -358,7 +363,14 @@ class _AvatarStats extends StatelessWidget {
             .length;
         return LayoutBuilder(
           builder: (context, constraints) {
-            final itemWidth = (constraints.maxWidth - 12) / 2;
+            // At very large text sizes two tiles per row clip their labels
+            // mid-word ("Lessons complet", phone pass 2026-12-05): use one
+            // tile per row instead.
+            final largeText =
+                MediaQuery.textScalerOf(context).scale(14) / 14 >= 1.5;
+            final itemWidth = largeText
+                ? constraints.maxWidth
+                : (constraints.maxWidth - 12) / 2;
             return Wrap(
               spacing: 12,
               runSpacing: 12,
@@ -430,7 +442,7 @@ class _StatCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(value, style: Theme.of(context).textTheme.titleLarge),
-                  Text(
+                  TrText(
                     label,
                     maxLines: 2,
                     style: Theme.of(context).textTheme.labelSmall

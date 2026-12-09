@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
 import '../app/app_theme.dart';
+import '../core/localization/app_language.dart';
 
 enum InfoNoteTone { neutral, warning, danger }
 
@@ -48,7 +49,7 @@ class InfoNote extends StatelessWidget {
           const SizedBox(width: AppSpace.sm),
           Expanded(
             child: Text(
-              message,
+              context.tr(message),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: tone == InfoNoteTone.neutral
                     ? AppColors.inkSoft

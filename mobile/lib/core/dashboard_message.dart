@@ -65,6 +65,8 @@ class DashboardMessage {
     required this.eyebrow,
     required this.headline,
     required this.body,
+    this.bodyTemplate,
+    this.args = const {},
   });
 
   /// `<kind>.<variant>`, stored to avoid repeating the same wording.
@@ -73,6 +75,13 @@ class DashboardMessage {
   final String eyebrow;
   final String headline;
   final String body;
+
+  /// [body] with `{placeholders}` instead of values, for translation (see
+  /// `core/localization`). Null when [body] has no values in it.
+  final String? bodyTemplate;
+
+  /// The values for [bodyTemplate].
+  final Map<String, Object?> args;
 
   /// Shown while activity is loading or when it cannot be read. It makes no
   /// claim about the learner's history.
@@ -266,11 +275,13 @@ DashboardMessage _wordingFor(
   if (variant < 0) variant = 0;
 
   var (headline, body) = wordings[variant];
+  String? bodyTemplate;
   final topic = activity.lastQuizTopic?.trim() ?? '';
   if (kind == DashboardMessageKind.lowQuiz && topic.isNotEmpty) {
-    body = variant == 0
-        ? 'Review “$topic” to strengthen your understanding.'
-        : 'Another look at “$topic” will help it stick.';
+    bodyTemplate = variant == 0
+        ? 'Review “{topic}” to strengthen your understanding.'
+        : 'Another look at “{topic}” will help it stick.';
+    body = bodyTemplate.replaceAll('{topic}', topic);
   }
   return DashboardMessage(
     id: '$prefix$variant',
@@ -278,6 +289,8 @@ DashboardMessage _wordingFor(
     eyebrow: eyebrow,
     headline: headline,
     body: body,
+    bodyTemplate: bodyTemplate,
+    args: bodyTemplate == null ? const {} : {'topic': topic},
   );
 }
 

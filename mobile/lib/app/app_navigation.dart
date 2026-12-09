@@ -4,6 +4,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../core/app_log.dart';
+import '../core/connectivity/connectivity_monitor.dart';
+import '../core/learning_experience/experience_strings.dart';
+import '../core/learning_experience/learning_experience.dart';
 import '../core/learning_snapshot.dart';
 import '../core/server_content_sync.dart';
 import '../core/vocabulary_context.dart';
@@ -11,6 +14,7 @@ import '../features/auth/auth_gateway.dart';
 import '../features/auth/avatar_creation_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/dashboard/progress_screen.dart';
+import '../features/help/learning_help.dart';
 import '../features/content/content_gateway.dart';
 import '../features/content/dictionary_screen.dart';
 import '../features/content/local_vocabulary.dart';
@@ -24,12 +28,14 @@ import '../features/tutor/tutor_chat_store.dart';
 import '../features/tutor/tutor_gateway.dart';
 import '../features/tutor/tutor_home_screen.dart';
 import '../features/tutor/tutor_learning_service.dart';
+import '../features/connectivity/connectivity_status.dart';
 import '../features/content/vocabulary_practice_screen.dart';
 import '../widgets/decorative_border.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/learnlite_brand_mark.dart';
 import 'app_colors.dart';
 import 'app_theme.dart';
+import '../core/localization/app_language.dart';
 
 enum AppDestination { home, learn, quiz, progress, profile }
 
@@ -64,6 +70,40 @@ class _AppShellState extends State<AppShell> {
     _syncServerContentQuietly();
   }
 
+  ConnectivityMonitor? _connectivity;
+  Reachability? _lastServerReachability;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final monitor = ConnectivityScope.maybeOf(context);
+    if (monitor == _connectivity) return;
+    _connectivity?.removeListener(_connectivityChanged);
+    _connectivity = monitor?..addListener(_connectivityChanged);
+    _lastServerReachability = monitor?.snapshot.classroomServer;
+  }
+
+  /// When the classroom computer answers again after not answering, new
+  /// lessons are fetched (still at most every 30 minutes, see
+  /// [_syncServerContentQuietly]). The first check at start does not count:
+  /// [initState] already syncs.
+  void _connectivityChanged() {
+    final server = _connectivity?.snapshot.classroomServer;
+    final cameBack =
+        server == Reachability.reachable &&
+        _lastServerReachability == Reachability.unreachable;
+    _lastServerReachability = server;
+    if (cameBack) _syncServerContentQuietly();
+  }
+
+  @override
+  void dispose() {
+    _connectivity?.removeListener(_connectivityChanged);
+    super.dispose();
+  }
+
+  bool _syncingContent = false;
+
   /// Bumped after a server sync changed content, so the open tab reloads.
   int _contentVersion = 0;
 
@@ -72,17 +112,23 @@ class _AppShellState extends State<AppShell> {
   /// devices are left as they are, without an error.
   Future<void> _syncServerContentQuietly() async {
     final gateway = widget.authGateway;
-    if (gateway is! ContentSyncProvider) return;
-    final result = await (gateway as ContentSyncProvider).contentSync
-        .syncIfDue();
+    if (gateway is! ContentSyncProvider || _syncingContent) return;
+    _syncingContent = true;
+    final ContentSyncResult? result;
+    try {
+      result = await (gateway as ContentSyncProvider).contentSync.syncIfDue();
+    } finally {
+      _syncingContent = false;
+    }
     if (result == null || !mounted) return;
     final c = result.counts;
     if (c.modules + c.entries + c.unpublishedModules + c.hiddenEntries == 0) {
       return;
     }
     setState(() => _contentVersion++);
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(result.summary)));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(result.localizedSummary(context.tr))),
+    );
   }
 
   /// Reloads XP, level, streak and lessons from the device database without
@@ -150,10 +196,20 @@ class _AppShellState extends State<AppShell> {
         ),
         bottom: weaveAppBarBottom,
         actions: [
+          const Center(child: ConnectionStatusChip()),
+          // Easy Mode only: Standard keeps its existing app bar.
+          if (LearningExperienceScope.isEasy(context))
+            IconButton(
+              key: const ValueKey('app-help'),
+              tooltip: ExperienceStrings.of(context).helpTooltip,
+              onPressed: () => showLearningHelp(context),
+              style: IconButton.styleFrom(foregroundColor: AppColors.gold),
+              icon: const Icon(Icons.help_outline_rounded),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 4),
             child: IconButton(
-              tooltip: 'Open AI Tutor',
+              tooltip: context.tr('Open AI Tutor'),
               onPressed: _openTutor,
               style: IconButton.styleFrom(foregroundColor: AppColors.gold),
               icon: const Icon(Icons.forum_outlined),
@@ -169,6 +225,11 @@ class _AppShellState extends State<AppShell> {
               : const Duration(milliseconds: 220),
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
+          // Every page fills the body, so during a crossfade the old and
+          // new page line up at the top instead of being centred by their
+          // own heights (two greetings apart on tall screens).
+          layoutBuilder: (current, previous) =>
+              Stack(fit: StackFit.expand, children: [...previous, ?current]),
           child: KeyedSubtree(
             key: ValueKey((_destination, _contentVersion)),
             child: _buildDestination(context),
@@ -201,6 +262,11 @@ class _AppShellState extends State<AppShell> {
         onContinueLearning: _continueLearning,
         onOpenRewards: _openRewards,
         onOpenVocabulary: _openVocabularyReference,
+        onOpenQuiz: () => _selectDestination(AppDestination.quiz),
+        onOpenProgress: () => _selectDestination(AppDestination.progress),
+        onOpenDictionary: _openDictionary,
+        onOpenTutor: _openTutor,
+        onOpenHelp: () => showLearningHelp(context),
       ),
       AppDestination.learn => ModulesScreen(
         key: const ValueKey(AppDestination.learn),
@@ -295,7 +361,7 @@ class _AppShellState extends State<AppShell> {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: Text(title), bottom: weaveAppBarBottom),
+          appBar: AppBar(title: TrText(title), bottom: weaveAppBarBottom),
           body: SafeArea(child: child),
         ),
       ),
@@ -349,7 +415,7 @@ class _AppShellState extends State<AppShell> {
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     } finally {
       if (mounted) setState(() => _isOpeningLearning = false);
@@ -373,7 +439,7 @@ class _AppShellState extends State<AppShell> {
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
           appBar: AppBar(
-            title: const Text('Badges & Certificates'),
+            title: const TrText('Badges & Certificates'),
             bottom: weaveAppBarBottom,
           ),
           body: RewardsScreen(gateway: widget.authGateway),
@@ -464,7 +530,7 @@ class _AppShellState extends State<AppShell> {
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
   }
@@ -557,7 +623,7 @@ class LearnLiteNavigationBar extends StatelessWidget {
     var widest = 0.0;
     for (final item in destinations) {
       final painter = TextPainter(
-        text: TextSpan(text: item.label, style: labelStyle),
+        text: TextSpan(text: context.tr(item.label), style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout();
       widest = math.max(widest, painter.width);
@@ -591,7 +657,7 @@ class LearnLiteNavigationBar extends StatelessWidget {
             NavigationDestination(
               icon: Icon(item.icon),
               selectedIcon: Icon(item.selectedIcon),
-              label: item.label,
+              label: context.tr(item.label),
             ),
         ],
       ),

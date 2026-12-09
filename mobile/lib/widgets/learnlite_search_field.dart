@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/localization/app_language.dart';
 
 /// The one search box used across the app. A clear button appears as soon
 /// as there is text, and the keyboard closes when the learner clears,
@@ -35,7 +36,7 @@ class LearnLiteSearchField extends StatelessWidget {
     textInputAction: TextInputAction.search,
     autocorrect: false,
     decoration: InputDecoration(
-      hintText: hint,
+      hintText: context.tr(hint),
       prefixIcon: const Icon(Icons.search_rounded),
       // Rebuilds with the text itself, not after a search debounce, so the
       // button never lags behind what is typed.
@@ -44,7 +45,7 @@ class LearnLiteSearchField extends StatelessWidget {
         builder: (context, value, _) => value.text.isEmpty
             ? const SizedBox.shrink()
             : IconButton(
-                tooltip: 'Clear search',
+                tooltip: context.tr('Clear search'),
                 icon: const Icon(Icons.close_rounded),
                 onPressed: () {
                   controller.clear();

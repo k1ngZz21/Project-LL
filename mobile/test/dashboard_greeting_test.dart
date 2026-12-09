@@ -50,9 +50,7 @@ void main() {
     return text.startsWith('welcome') || text.startsWith('good to see you');
   });
 
-  testWidgets('the fallback is not shown while activity loads', (
-    tester,
-  ) async {
+  testWidgets('the fallback is not shown while activity loads', (tester) async {
     final gateway = _ActivityGateway();
     await pumpDashboard(tester, gateway);
     await tester.pump();
@@ -158,64 +156,64 @@ void main() {
     expect(gateway.remembered, isEmpty);
   });
 
-  testWidgets(
-    'a content sync crossfade overlays the two greetings in one place',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  for (final size in const [Size(390, 844), Size(390, 1400)]) {
+    testWidgets(
+      'a content sync crossfade overlays the two greetings in one place '
+      '(${size.width.toInt()}x${size.height.toInt()})',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final sync = Completer<ContentSyncResult?>();
-      final gateway = _SyncingGateway(sync.future);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: AppShell(
-            profile: const LearnerProfile(
-              username: 'test_user',
-              fullName: name,
+        final sync = Completer<ContentSyncResult?>();
+        final gateway = _SyncingGateway(sync.future);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AppShell(
+              profile: const LearnerProfile(
+                username: 'test_user',
+                fullName: name,
+              ),
+              authGateway: gateway,
             ),
-            authGateway: gateway,
           ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Welcome, $name'), findsOneWidget);
-      expect(find.text('Welcome back!'), findsNothing);
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Welcome, $name'), findsOneWidget);
+        expect(find.text('Welcome back!'), findsNothing);
 
-      // A sync with new content rebuilds Home inside the AnimatedSwitcher.
-      sync.complete(
-        ContentSyncResult(
-          counts: const ServerSyncCounts(
-            modules: 1,
-            entries: 0,
-            unpublishedModules: 0,
-            hiddenEntries: 0,
+        // A sync with new content rebuilds Home inside the AnimatedSwitcher.
+        sync.complete(
+          ContentSyncResult(
+            counts: const ServerSyncCounts(
+              modules: 1,
+              entries: 0,
+              unpublishedModules: 0,
+              hiddenEntries: 0,
+            ),
+            syncedAt: now,
           ),
-          syncedAt: now,
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 110));
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
 
-      // Mid-crossfade the old and new Home are both in the tree. On a phone
-      // Home is taller than the screen, so both fill it and their greeting
-      // lines sit at the same place and read as one. On a screen taller
-      // than Home (e.g. 390x1400) the AnimatedSwitcher centres two
-      // differently sized pages and the lines are apart for 220 ms; that
-      // is not covered by this fix.
-      final lines = find.text('Welcome, $name');
-      expect(lines, findsNWidgets(2));
-      expect(tester.getRect(lines.first), tester.getRect(lines.last));
-      expect(find.text('Welcome back!'), findsNothing);
+        // Mid-crossfade the old and new Home are both in the tree. Both fill
+        // the body, so their greeting lines sit at the same place and read
+        // as one, also on a screen taller than Home (390x1400).
+        final lines = find.text('Welcome, $name');
+        expect(lines, findsNWidgets(2));
+        expect(tester.getRect(lines.first), tester.getRect(lines.last));
+        expect(find.text('Welcome back!'), findsNothing);
 
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Welcome, $name'), findsOneWidget);
-      expect(greetings(), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5)); // SnackBar timer
-    },
-  );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Welcome, $name'), findsOneWidget);
+        expect(greetings(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5)); // SnackBar timer
+      },
+    );
+  }
 }
 
 /// Learner activity under the test's control; everything else on Home is
@@ -252,9 +250,7 @@ class _SyncingGateway extends _ActivityGateway implements ContentSyncProvider {
         completedLessons: 3,
         startedLessons: 3,
         previousActiveAt: DateTime.now().subtract(const Duration(days: 1)),
-        lastLessonCompletedAt: DateTime.now().subtract(
-          const Duration(days: 5),
-        ),
+        lastLessonCompletedAt: DateTime.now().subtract(const Duration(days: 5)),
         sessionMessageId: 'returning.0',
       ),
     );

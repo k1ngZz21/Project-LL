@@ -6,6 +6,7 @@ import '../app/app_theme.dart';
 import '../core/startup/startup_progress.dart';
 import 'decorative_border.dart';
 import 'learnlite_brand_mark.dart';
+import '../core/localization/app_language.dart';
 
 /// The LearnLite startup screen, shared by the student (Android) and admin
 /// (web) builds: brand, an animated spinner and a progress bar together.
@@ -85,7 +86,7 @@ class StartupScreen extends StatelessWidget {
 
   Widget _content(BuildContext context, StartupProgress? p) {
     final failed = p?.failed ?? false;
-    final text = p?.status ?? status ?? 'Loading…';
+    final text = context.tr(p?.status ?? status ?? 'Loading…');
     final muted = AppColors.cream.withValues(alpha: 0.72);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -98,7 +99,7 @@ class StartupScreen extends StatelessWidget {
               ?.copyWith(color: AppColors.cream),
         ),
         const SizedBox(height: AppSpace.xs),
-        Text(
+        TrText(
           'Learn the Subanen language',
           style: TextStyle(fontSize: 13, color: muted),
         ),
@@ -129,7 +130,7 @@ class StartupScreen extends StatelessWidget {
                   children: [...previous, ?current],
                 ),
                 child: Text(
-                  failed ? 'Startup stopped' : text,
+                  failed ? context.tr('Startup stopped') : text,
                   key: ValueKey(failed ? 'failed' : text),
                   style: const TextStyle(
                     fontSize: 15,
@@ -159,7 +160,7 @@ class StartupScreen extends StatelessWidget {
         if (p?.notice case final notice?) ...[
           const SizedBox(height: 14),
           Text(
-            notice,
+            context.tr(notice),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: muted),
           ),
@@ -167,7 +168,7 @@ class StartupScreen extends StatelessWidget {
         if (failed) ...[
           const SizedBox(height: 16),
           Text(
-            p!.error!,
+            context.tr(p!.error!),
             key: const ValueKey('startup-error'),
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 14, height: 1.4),
@@ -183,7 +184,7 @@ class StartupScreen extends StatelessWidget {
               ),
               onPressed: onRetry,
               icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Try again'),
+              label: const TrText('Try again'),
             ),
           ],
         ],
@@ -218,12 +219,12 @@ class _Bar extends StatelessWidget {
     );
     final p = progress;
     if (p == null) {
-      return Semantics(label: 'Loading', child: bar(null));
+      return Semantics(label: context.tr('Loading'), child: bar(null));
     }
     final target = p.fraction;
     return Semantics(
-      label: 'Startup progress',
-      value: '${p.percent} percent',
+      label: context.tr('Startup progress'),
+      value: context.tr('{percent} percent', {'percent': p.percent}),
       child: StartupScreen._motion(context, 1) == Duration.zero
           ? bar(target)
           : TweenAnimationBuilder<double>(

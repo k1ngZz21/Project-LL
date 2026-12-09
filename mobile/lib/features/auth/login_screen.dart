@@ -5,11 +5,13 @@ import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/info_note.dart';
+import '../../widgets/language_selector.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_brand_mark.dart';
 import '../../widgets/learnlite_text_field.dart';
 import 'auth_gateway.dart';
 import 'registration_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -113,14 +115,14 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
+                                TrText(
                                   'Log in to your account',
                                   style: Theme.of(context)
                                       .textTheme
                                       .headlineSmall,
                                 ),
                                 const SizedBox(height: 4),
-                                Text(
+                                TrText(
                                   'Use your email or username and your password.',
                                   style: Theme.of(context).textTheme.bodyMedium
                                       ?.copyWith(color: AppColors.inkSoft),
@@ -162,9 +164,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                     key: const ValueKey(
                                       'toggle-login-password-visibility',
                                     ),
-                                    tooltip: _obscurePassword
-                                        ? 'Show password'
-                                        : 'Hide password',
+                                    tooltip: context.tr(
+                                      _obscurePassword
+                                          ? 'Show password'
+                                          : 'Hide password',
+                                    ),
                                     onPressed: () => setState(
                                       () =>
                                           _obscurePassword = !_obscurePassword,
@@ -182,14 +186,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                   },
                                   validator: (value) =>
                                       value == null || value.isEmpty
-                                      ? 'Enter your password.'
+                                      ? context.tr('Enter your password.')
                                       : null,
                                 ),
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: TextButton(
                                     onPressed: _showPasswordRecovery,
-                                    child: const Text('Forgot password?'),
+                                    child: const TrText('Forgot password?'),
                                   ),
                                 ),
                                 if (_errorMessage != null)
@@ -208,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                       padding: EdgeInsets.symmetric(
                                         horizontal: 12,
                                       ),
-                                      child: Text(
+                                      child: TrText(
                                         'or',
                                         style: TextStyle(color: AppColors.gray),
                                       ),
@@ -240,7 +244,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 if (!_gateway.isConfigured) ...[
                                   const SizedBox(height: 8),
-                                  const Text(
+                                  const TrText(
                                     'Sign-in is not configured yet.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
@@ -285,15 +289,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String? _validateIdentifier(String? value) {
     final text = value?.trim() ?? '';
-    if (text.isEmpty) return 'Enter your email or username.';
+    if (text.isEmpty) return context.tr('Enter your email or username.');
     if (text.contains('@')) {
       return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)
           ? null
-          : 'Enter a valid email address.';
+          : context.tr('Enter a valid email address.');
     }
     return RegExp(r'^[A-Za-z0-9_]{3,30}$').hasMatch(text)
         ? null
-        : 'Usernames use 3–30 letters, numbers, or underscores.';
+        : context.tr('Usernames use 3–30 letters, numbers, or underscores.');
   }
 }
 
@@ -354,19 +358,19 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Reset your password'),
+    title: const TrText('Reset your password'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Enter the email address linked to your account.'),
+        const TrText('Enter the email address linked to your account.'),
         const SizedBox(height: 12),
         TextField(
           key: const ValueKey('password-reset-email'),
           controller: _emailController,
           keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            labelText: 'Email',
+          decoration: InputDecoration(
+            labelText: context.tr('Email'),
             hintText: 'name@example.com',
           ),
         ),
@@ -375,7 +379,7 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
           Semantics(
             liveRegion: true,
             child: Text(
-              _message!,
+              context.tr(_message!),
               style: TextStyle(
                 color: _messageIsError ? AppColors.danger : AppColors.inkSoft,
               ),
@@ -387,7 +391,7 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
     actions: [
       TextButton(
         onPressed: _isSending ? null : () => Navigator.of(context).pop(),
-        child: const Text('Close'),
+        child: const TrText('Close'),
       ),
       FilledButton(
         onPressed: _isSending ? null : _sendResetEmail,
@@ -396,7 +400,7 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
                 dimension: 18,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('Send reset email'),
+            : const TrText('Send reset email'),
       ),
     ],
   );
@@ -420,6 +424,10 @@ class _BrandHeader extends StatelessWidget {
             ),
             child: Column(
               children: [
+                const Align(
+                  alignment: Alignment.centerRight,
+                  child: _LanguageButton(),
+                ),
                 const LearnLiteBrandMark(size: 68),
                 const SizedBox(height: 12),
                 Text(
@@ -430,7 +438,7 @@ class _BrandHeader extends StatelessWidget {
                 const SizedBox(height: 6),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 260),
-                  child: Text(
+                  child: TrText(
                     'Learn the Subanen language and culture, even without internet.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall
@@ -442,6 +450,54 @@ class _BrandHeader extends StatelessWidget {
           ),
           const DecorativeBorder(),
         ],
+      ),
+    );
+  }
+}
+
+/// Shows the language this phone last used, and changes it before sign-in.
+/// The choice becomes this device's default; after sign-in each account's
+/// own language takes over.
+class _LanguageButton extends StatelessWidget {
+  const _LanguageButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = LanguageScope.controllerOf(context);
+    if (controller == null) return const SizedBox.shrink();
+    final language = LanguageScope.of(context);
+    return TextButton.icon(
+      key: const ValueKey('login-language'),
+      style: TextButton.styleFrom(
+        foregroundColor: AppColors.gold,
+        minimumSize: const Size(48, 48),
+      ),
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const TrText('App language'),
+          content: SingleChildScrollView(
+            child: LanguageSelector(
+              value: language,
+              compact: true,
+              onChanged: (choice) {
+                controller.setLanguage(choice);
+                Navigator.of(dialogContext).pop();
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const TrText('Close'),
+            ),
+          ],
+        ),
+      ),
+      icon: const Icon(Icons.translate_rounded, size: 20),
+      label: Text(
+        language.nativeName,
+        semanticsLabel: '${context.tr('App language')}: ${language.nativeName}',
       ),
     );
   }
@@ -472,7 +528,7 @@ class _ErrorMessage extends StatelessWidget {
             const SizedBox(width: AppSpace.sm),
             Expanded(
               child: Text(
-                message,
+                context.tr(message),
                 style: const TextStyle(color: AppColors.danger),
               ),
             ),

@@ -4,6 +4,7 @@ import '../../admin/data/admin_store.dart';
 import '../../admin/learnlite/config.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/learning_experience/learning_experience.dart';
 import '../../app/app_navigation.dart';
 import 'auth_gateway.dart';
 import 'avatar_creation_screen.dart';
@@ -13,6 +14,7 @@ import 'registration_screen.dart';
 import 'role_router.dart';
 import '../../core/startup/startup_progress.dart';
 import '../../widgets/startup_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({
@@ -94,15 +96,28 @@ class _AuthGateState extends State<AuthGate> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           _startup?.begin(StartupProgress.session);
-          return _splash('Restoring your sign-in');
+          return _splash(context.tr('Restoring your sign-in'));
         }
         _startup?.complete(StartupProgress.session);
+        // Loads this account's Standard / Easy choice and its interface
+        // language. They only change how screens look; nothing below
+        // depends on them.
+        // The email lets a sign-up choice reach only the account created
+        // with that email.
+        if (!snapshot.hasError) {
+          final session = snapshot.data;
+          LearningExperienceScope.controllerOf(context)
+              ?.bindAccount(session?.uid, email: session?.email);
+          LanguageScope.controllerOf(context)
+              ?.bindAccount(session?.uid, email: session?.email);
+        }
         if (snapshot.hasError) {
           _startup?.finishRemaining();
           return LoginScreen(
             authGateway: widget.gateway,
-            initialErrorMessage:
-                'Could not read your sign-in state. Please try again.',
+            initialErrorMessage: context.tr(
+              'Could not read your sign-in state. Please try again.',
+            ),
           );
         }
         if (snapshot.data == null) {
@@ -125,6 +140,7 @@ class _AuthGateState extends State<AuthGate> {
               email: session.email!,
               authGateway: widget.gateway,
               onSignOut: _signOut,
+              onChangeEmail: _startAgainWithNewEmail,
               onVerified: () {
                 if (!mounted) return;
                 setState(() {
@@ -146,15 +162,17 @@ class _AuthGateState extends State<AuthGate> {
             builder: (context, profileSnapshot) {
               if (profileSnapshot.connectionState == ConnectionState.waiting) {
                 _startup?.begin(StartupProgress.profile);
-                return _splash('Loading your profile');
+                return _splash(context.tr('Loading your profile'));
               }
               _startup?.complete(StartupProgress.profile);
               if (profileSnapshot.hasError || !profileSnapshot.hasData) {
                 _startup?.finishRemaining();
                 return _ProfileLoadFailure(
                   message: profileSnapshot.error is AuthFailure
-                      ? (profileSnapshot.error as AuthFailure).message
-                      : 'Could not load your learner profile.',
+                      ? context.tr(
+                          (profileSnapshot.error as AuthFailure).message,
+                        )
+                      : context.tr('Could not load your learner profile.'),
                   onRetry: () {
                     setState(() {
                       _profileFuture = widget.gateway.fetchProfile();
@@ -172,6 +190,7 @@ class _AuthGateState extends State<AuthGate> {
                 key: ValueKey('role:${session.uid}'),
                 uid: session.uid,
                 roleClient: _roleClient,
+                roleUnavailableReason: _roleUnavailableReason,
                 adminStoreFactory: _adminStore,
                 startup: _startup,
                 learnerView: profile.avatarCompleted
@@ -239,11 +258,31 @@ class _AuthGateState extends State<AuthGate> {
     );
   }
 
+  /// The build-configuration reason [_roleClient] is null, for the notice in
+  /// Settings. Null when a client exists, or when there is no Firebase sign-in
+  /// to check a role for (nothing a rebuild with a server address would fix).
+  String? get _roleUnavailableReason {
+    if (widget.roleClientFactory != null) return null;
+    final gateway = widget.gateway;
+    if (gateway is! FirebaseAuthGateway || gateway.firebaseAuth == null) {
+      return null;
+    }
+    return LearnLiteConfig.fromEnvironment().configurationError;
+  }
+
   AdminStore _adminStore() {
     final factory = widget.adminStoreFactory;
     if (factory != null) return factory();
     final auth = (widget.gateway as FirebaseAuthGateway).firebaseAuth!;
     return AdminStore(identity: PluginFirebaseIdentity(auth));
+  }
+
+  /// "Wrong email?": signs out of the unverified account and opens Sign Up
+  /// again. The unverified account is not deleted; an abandoned sign-up's
+  /// username is released when it is used again (see `register`).
+  Future<void> _startAgainWithNewEmail() async {
+    await _signOut();
+    if (mounted) setState(() => _showRegistration = true);
   }
 
   Future<void> _signOut() async {
@@ -255,7 +294,7 @@ class _AuthGateState extends State<AuthGate> {
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
   }
@@ -282,23 +321,23 @@ class _ProfileLoadFailure extends StatelessWidget {
           children: [
             const Icon(Icons.cloud_off_outlined, size: 44),
             const SizedBox(height: 16),
-            const Text(
+            const TrText(
               'Your profile could not be loaded.',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
-            Text(message, textAlign: TextAlign.center),
+            TrText(message, textAlign: TextAlign.center),
             const SizedBox(height: 18),
             Wrap(
               spacing: 12,
               children: [
                 OutlinedButton(
                   onPressed: onSignOut,
-                  child: const Text('Sign out'),
+                  child: const TrText('Sign out'),
                 ),
                 FilledButton(
                   onPressed: onRetry,
-                  child: const Text('Try again'),
+                  child: const TrText('Try again'),
                 ),
               ],
             ),

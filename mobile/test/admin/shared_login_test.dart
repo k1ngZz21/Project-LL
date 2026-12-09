@@ -52,6 +52,7 @@ Future<void> _pumpRouter(
   required AccountRoleClient? client,
   required FakeServer server,
   StartupProgress? startup,
+  String? roleUnavailableReason,
 }) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
@@ -68,6 +69,7 @@ Future<void> _pumpRouter(
       ),
       learnerView: _learnerView,
       startup: startup,
+      roleUnavailableReason: roleUnavailableReason,
     ),
   ));
   await tester.pumpAndSettle();
@@ -97,6 +99,61 @@ void main() {
       await _pumpRouter(tester, client: null, server: server);
       expect(find.text('Learner dashboard'), findsOneWidget);
       expect(server.requests, isEmpty);
+      // No configuration problem was reported, so Settings shows no notice.
+      expect(AdminAccess.roleCheckUnavailable.value, isNull);
+    });
+
+    testWidgets('a build without a server address opens the learner view and reports why', (tester) async {
+      final server = FakeServer();
+      const reason = 'The classroom server is not configured in this build (LEARNLITE_API_BASE_URL).';
+      await _pumpRouter(tester, client: null, server: server, roleUnavailableReason: reason);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(find.byType(AdminShell), findsNothing);
+      expect(server.requests, isEmpty);
+      expect(AdminAccess.roleCheckUnavailable.value, reason);
+      expect(AdminAccess.role.value, isNull);
+    });
+
+    testWidgets('a role client without an address is reported too', (tester) async {
+      final server = FakeServer();
+      await _pumpRouter(
+        tester,
+        client: AccountRoleClient(apiBaseUrl: '', idToken: () async => 'id-token'),
+        server: server,
+      );
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(server.requests, isEmpty);
+      expect(AdminAccess.roleCheckUnavailable.value, contains('not configured'));
+    });
+
+    testWidgets('a role check that times out falls back to the learner dashboard', (tester) async {
+      final server = FakeServer();
+      final client = AccountRoleClient(
+        apiBaseUrl: 'http://learnlite.test:8000',
+        idToken: () async => 'id-token',
+        timeout: const Duration(milliseconds: 20),
+        client: MockClient((req) => Completer<http.Response>().future),
+      );
+      await _pumpRouter(tester, client: client, server: server);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(server.to('POST', '/admin/sessions'), isEmpty);
+      // A reachable-but-slow server is not a build configuration problem.
+      expect(AdminAccess.roleCheckUnavailable.value, isNull);
+    });
+
+    testWidgets('an admin whose session route is blocked (404) stays in the learner view with a message', (tester) async {
+      final server = FakeServer(adminStatus: 404, adminDetail: 'Not Found');
+      await _pumpRouter(
+        tester,
+        client: _roleClient(() => _json(_role(['SUPER_ADMIN'], ['roles.manage']))),
+        server: server,
+      );
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(find.byType(AdminShell), findsNothing);
+      expect(find.textContaining('could not be opened'), findsOneWidget);
+      expect(server.identity.signOuts, 0);
     });
 
     testWidgets('an unreachable server falls back to the learner dashboard', (tester) async {

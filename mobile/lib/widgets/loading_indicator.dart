@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
 import 'skeleton.dart';
+import '../core/localization/app_language.dart';
 
 class LearnLiteLoadingIndicator extends StatelessWidget {
   const LearnLiteLoadingIndicator({this.label = 'Loading', super.key});
@@ -11,8 +12,8 @@ class LearnLiteLoadingIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: label,
-      value: 'In progress',
+      label: context.tr(label),
+      value: context.tr('In progress'),
       child: const Center(
         child: SizedBox.square(
           dimension: 30,

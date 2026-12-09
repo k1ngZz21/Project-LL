@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/localization/app_language.dart';
 
 class LearnLiteTextField extends StatelessWidget {
   const LearnLiteTextField({
@@ -75,9 +76,9 @@ class LearnLiteTextField extends StatelessWidget {
       // Tapping anywhere else closes the keyboard.
       onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        helperText: helperText,
+        labelText: label == null ? null : context.tr(label!),
+        hintText: hint == null ? null : context.tr(hint!),
+        helperText: helperText == null ? null : context.tr(helperText!),
         // Room for the whole hint: the username hint needs 3-4 lines on a
         // 320-390 px phone, and more with large system text.
         helperMaxLines: 10,

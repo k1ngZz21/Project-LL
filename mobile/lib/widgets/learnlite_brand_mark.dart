@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import '../core/localization/app_language.dart';
 
 class LearnLiteBrandMark extends StatelessWidget {
   const LearnLiteBrandMark({this.size = 48, super.key});
@@ -9,7 +10,7 @@ class LearnLiteBrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'LearnLite logo',
+    label: context.tr('LearnLite logo'),
     image: true,
     child: SizedBox.square(
       dimension: size,

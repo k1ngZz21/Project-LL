@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
 import '../app/app_theme.dart';
+import '../core/localization/app_language.dart';
 
 class EmptyState extends StatelessWidget {
   const EmptyState({
@@ -40,13 +41,13 @@ class EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: AppSpace.md),
             Text(
-              title,
+              context.tr(title),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: AppSpace.xs),
             Text(
-              message,
+              context.tr(message),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: AppColors.inkSoft),

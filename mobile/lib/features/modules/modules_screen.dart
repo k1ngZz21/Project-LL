@@ -17,6 +17,7 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import 'lesson_screen.dart';
+import '../../core/localization/app_language.dart';
 
 /// A tappable tool shortcut shown on the Lessons screen (Dictionary,
 /// Offline downloads). At least 56 px tall, so it is an easy touch target.
@@ -118,7 +119,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
   }
@@ -355,8 +356,16 @@ class _ModuleCard extends StatelessWidget {
                     children: [
                       Text(
                         showProgress
-                            ? '${module.completedLessons} of ${module.lessonCount} lessons'
-                            : '${module.lessonCount} ${module.lessonCount == 1 ? 'lesson' : 'lessons'}',
+                            ? context.tr('{done} of {total} lessons', {
+                                'done': module.completedLessons,
+                                'total': module.lessonCount,
+                              })
+                            : context.tr(
+                                module.lessonCount == 1
+                                    ? '{count} lesson'
+                                    : '{count} lessons',
+                                {'count': module.lessonCount},
+                              ),
                         style: textTheme.labelMedium?.copyWith(
                           color: AppColors.inkSoft,
                         ),
@@ -437,8 +446,8 @@ class _ToolRow extends StatelessWidget {
       onTap: onTap,
       minVerticalPadding: AppSpace.md,
       leading: Icon(icon, color: AppColors.primary),
-      title: Text(label),
-      subtitle: Text(caption),
+      title: TrText(label),
+      subtitle: TrText(caption),
       trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
     ),
   );
@@ -459,7 +468,7 @@ class _LoadError extends StatelessWidget {
           message: 'Check your connection and try again.',
         ),
         const SizedBox(height: 12),
-        OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+        OutlinedButton(onPressed: onRetry, child: const TrText('Try again')),
       ],
     );
   }
@@ -530,7 +539,7 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
       appBar: AppBar(
         title: Text(_module.title),
         leading: IconButton(
-          tooltip: 'Back to modules',
+          tooltip: context.tr('Back to modules'),
           onPressed: _closeModule,
           icon: const Icon(Icons.arrow_back),
         ),
@@ -612,7 +621,10 @@ class _ModuleHeroCard extends StatelessWidget {
           Row(
             children: [
               Text(
-                '${module.completedLessons} of ${module.lessonCount} lessons',
+                context.tr('{done} of {total} lessons', {
+                  'done': module.completedLessons,
+                  'total': module.lessonCount,
+                }),
                 style: textTheme.labelLarge?.copyWith(color: AppColors.white),
               ),
               const Spacer(),
@@ -695,7 +707,7 @@ class _LessonRow extends StatelessWidget {
                 Text(lesson.title, style: textTheme.titleSmall),
                 const SizedBox(height: 2),
                 Text(
-                  status,
+                  context.tr(status),
                   style: textTheme.labelMedium?.copyWith(
                     color: lesson.completed || isResume
                         ? AppColors.primary

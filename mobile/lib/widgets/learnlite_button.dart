@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import '../core/learning_experience/learning_experience.dart';
 import 'pressable.dart';
+import '../core/localization/app_language.dart';
 
 enum LearnLiteButtonVariant { filled, outlined }
 
@@ -12,6 +14,7 @@ class LearnLiteButton extends StatelessWidget {
     this.icon,
     this.isLoading = false,
     this.variant = LearnLiteButtonVariant.filled,
+    this.maxLines = 1,
     super.key,
   });
 
@@ -21,9 +24,17 @@ class LearnLiteButton extends StatelessWidget {
   final bool isLoading;
   final LearnLiteButtonVariant variant;
 
+  /// Label lines before it is cut with "…". One everywhere by default; a
+  /// label whose end must stay readable (a countdown) can allow more.
+  final int maxLines;
+
   @override
   Widget build(BuildContext context) {
     final isFilled = variant == LearnLiteButtonVariant.filled;
+    // Easy Mode makes buttons taller; Standard keeps 52.
+    final height = ExperiencePresentation.of(
+      LearningExperienceScope.of(context),
+    ).buttonHeight;
     final child = isLoading
         ? SizedBox.square(
             dimension: 20,
@@ -42,8 +53,8 @@ class LearnLiteButton extends StatelessWidget {
               ],
               Flexible(
                 child: Text(
-                  label,
-                  maxLines: 1,
+                  context.tr(label),
+                  maxLines: maxLines,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                 ),
@@ -63,7 +74,7 @@ class LearnLiteButton extends StatelessWidget {
             color: AppColors.primary.withValues(alpha: 0.35),
             width: 1.5,
           ),
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: Size.fromHeight(height),
         ),
         child: child,
       );
@@ -84,7 +95,7 @@ class LearnLiteButton extends StatelessWidget {
         child: FilledButton(
           onPressed: isLoading ? null : onPressed,
           style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(52),
+            minimumSize: Size.fromHeight(height),
             disabledBackgroundColor: isLoading
                 ? AppColors.primary.withValues(alpha: 0.75)
                 : null,

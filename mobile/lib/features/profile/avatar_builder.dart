@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_colors.dart';
 import '../../core/avatar_design.dart';
 import '../../widgets/subanen_avatar.dart';
+import '../../core/localization/app_language.dart';
 
 /// Controls for building an [AvatarDesign]. The caller shows the preview and
 /// saves; this widget only reports changes.
@@ -47,12 +48,12 @@ class AvatarBuilder extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text('Character', style: textTheme.titleSmall)),
+            Expanded(child: TrText('Character', style: textTheme.titleSmall)),
             TextButton.icon(
               key: const ValueKey('avatar-surprise'),
               onPressed: _surprise,
               icon: const Icon(Icons.casino_outlined, size: 18),
-              label: const Text('Surprise me'),
+              label: const TrText('Surprise me'),
             ),
           ],
         ),
@@ -170,7 +171,7 @@ class AvatarBuilder extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
-        Text(
+        TrText(
           'Drawn in LearnLite\'s woven red, gold and black style. It is an '
           'inspired design, not official or ceremonial Subanen attire. No '
           'photos are used or uploaded.',
@@ -193,7 +194,7 @@ class _Section extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleSmall),
+        TrText(title, style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 10),
         child,
       ],
@@ -219,7 +220,7 @@ class _CharacterChoice extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     selected: selected,
-    label: '$label character',
+    label: context.tr('{gender} character', {'gender': context.tr(label)}),
     excludeSemantics: true,
     child: InkWell(
       onTap: onTap,
@@ -276,10 +277,10 @@ class _SwatchRow extends StatelessWidget {
         Semantics(
           button: true,
           selected: i == selected,
-          label: names[i],
+          label: context.tr(names[i]),
           excludeSemantics: true,
           child: Tooltip(
-            message: names[i],
+            message: context.tr(names[i]),
             child: InkResponse(
               key: ValueKey('$keyPrefix-$i'),
               onTap: () => onSelected(i),
@@ -334,7 +335,7 @@ class _ChipRow extends StatelessWidget {
       for (var i = 0; i < labels.length; i++)
         ChoiceChip(
           key: ValueKey('$keyPrefix-$i'),
-          label: Text(labels[i]),
+          label: TrText(labels[i]),
           selected: i == selected,
           onSelected: (_) => onSelected(i),
           selectedColor: AppColors.lightPink,
@@ -365,7 +366,7 @@ class _Toggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FilterChip(
-    label: Text(label),
+    label: TrText(label),
     selected: value,
     onSelected: onChanged,
     selectedColor: AppColors.goldSoft,

@@ -617,6 +617,37 @@ def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     return {**claims, "uid": subject}
 
 
+SIGN_IN_CHECK_UNAVAILABLE = (
+    "The LearnLite server cannot check your sign-in right now because it "
+    "cannot reach Google. Check the classroom computer's internet connection "
+    "and try again."
+)
+
+
+def _is_sign_in_service_unreachable(error: Exception) -> bool:
+    """True when the token could not be checked because Google could not be
+    reached (signing keys or the revoked-token lookup), not because the token
+    is bad. Verifying any Firebase ID token needs Google: the public signing
+    keys, and with a service-account file also the revocation lookup."""
+    from google.auth import exceptions as google_exceptions
+
+    if isinstance(error, google_exceptions.TransportError):
+        return True
+    try:
+        from firebase_admin import auth as firebase_admin_auth
+        from firebase_admin import exceptions as firebase_exceptions
+    except ImportError:  # pragma: no cover - firebase-admin is a requirement
+        return False
+    return isinstance(
+        error,
+        (
+            firebase_admin_auth.CertificateFetchError,
+            firebase_exceptions.UnavailableError,
+            firebase_exceptions.DeadlineExceededError,
+        ),
+    )
+
+
 def get_current_uid(request: Request) -> str:
     settings: Settings = request.app.state.settings
     if not settings.firebase_enabled:
@@ -630,6 +661,15 @@ def get_current_uid(request: Request) -> str:
     except HTTPException:
         raise
     except Exception as error:
+        # Google unreachable is a server problem (503), not a bad token. A 401
+        # here made the app refresh the token and then show "The Firebase ID
+        # token is invalid." on a classroom computer without Internet.
+        if _is_sign_in_service_unreachable(error):
+            logger.warning(
+                "Sign-in check failed: Google could not be reached (%s).",
+                type(error).__name__,
+            )
+            raise HTTPException(status_code=503, detail=SIGN_IN_CHECK_UNAVAILABLE) from error
         raise HTTPException(status_code=401, detail="The Firebase ID token is invalid.") from error
     # A token without the claim is treated as unverified.
     if decoded.get("email_verified") is not True:

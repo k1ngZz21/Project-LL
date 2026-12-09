@@ -44,6 +44,42 @@ class ContentSyncResult {
     }
     return 'Updated ${parts.join(' and ')} from the classroom server.';
   }
+
+  /// [summary] in the learner's interface language. [t] translates English
+  /// text with `{placeholders}` (see `core/localization`).
+  String localizedSummary(
+    String Function(String english, Map<String, Object?> args) t,
+  ) {
+    final parts = [
+      t(counts.modules == 1 ? '{count} module' : '{count} modules', {
+        'count': counts.modules,
+      }),
+      t(
+        counts.entries == 1
+            ? '{count} dictionary entry'
+            : '{count} dictionary entries',
+        {'count': counts.entries},
+      ),
+      if (counts.mediaDownloaded > 0)
+        t(
+          counts.mediaDownloaded == 1
+              ? '{count} audio or picture file'
+              : '{count} audio or picture files',
+          {'count': counts.mediaDownloaded},
+        ),
+    ];
+    if (parts.length == 3) {
+      return t('Updated {a}, {b} and {c} from the classroom server.', {
+        'a': parts[0],
+        'b': parts[1],
+        'c': parts[2],
+      });
+    }
+    return t('Updated {a} and {b} from the classroom server.', {
+      'a': parts[0],
+      'b': parts[1],
+    });
+  }
 }
 
 /// Downloads published modules and dictionary entries from the LearnLite
@@ -176,7 +212,9 @@ class ServerContentSync {
           )
           .timeout(timeout);
       if (response.statusCode != 200) {
-        appLog('LearnLite: progress report refused (HTTP ${response.statusCode})');
+        appLog(
+          'LearnLite: progress report refused (HTTP ${response.statusCode})',
+        );
         return false;
       }
       return true;

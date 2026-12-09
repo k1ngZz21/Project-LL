@@ -1,13 +1,108 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:learnlite/core/learner_cloud_store.dart';
 import 'package:learnlite/core/learning_database.dart';
 import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+/// Records which backups were deleted; can fail or hang on request.
+class _FakeCloudStore implements LearnerCloudStore {
+  _FakeCloudStore({this.failWith, this.hang = false});
+
+  final Object? failWith;
+  final bool hang;
+  final List<String> deleted = [];
+
+  @override
+  Future<void> delete(String uid) async {
+    if (hang) await Completer<void>().future;
+    if (failWith != null) throw failWith!;
+    deleted.add(uid);
+  }
+
+  @override
+  Future<Map<String, Object?>?> read(String uid) async => null;
+
+  @override
+  Future<void> write(String uid, Map<String, Object?> backup) async {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
+
+  // Account deletion's online-backup step (firestore.rules allow backup
+  // access only to the verified owner). Release-readiness review 2026-12-05:
+  // an unverified account could not delete itself, because this step was
+  // always tried and always refused.
+  group('deleteOnlineBackupBeforeAccount', () {
+    test('an unverified account skips the backup step and is not blocked',
+        () async {
+      final store = _FakeCloudStore(
+        failWith: Exception('PERMISSION_DENIED'),
+      );
+      await deleteOnlineBackupBeforeAccount(
+        store: store,
+        uid: 'unverified-uid',
+        emailVerified: false,
+      );
+      expect(store.deleted, isEmpty);
+    });
+
+    test('a verified account deletes only its own backup', () async {
+      final store = _FakeCloudStore();
+      await deleteOnlineBackupBeforeAccount(
+        store: store,
+        uid: 'owner-uid',
+        emailVerified: true,
+      );
+      expect(store.deleted, ['owner-uid']);
+    });
+
+    test('a verified account is kept when its backup cannot be deleted',
+        () async {
+      final store = _FakeCloudStore(failWith: Exception('offline'));
+      await expectLater(
+        deleteOnlineBackupBeforeAccount(
+          store: store,
+          uid: 'owner-uid',
+          emailVerified: true,
+        ),
+        throwsA(
+          isA<AuthFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('the account was kept'),
+          ),
+        ),
+      );
+      expect(store.deleted, isEmpty);
+    });
+
+    test('a backup delete that hangs times out and keeps the account',
+        () async {
+      await expectLater(
+        deleteOnlineBackupBeforeAccount(
+          store: _FakeCloudStore(hang: true),
+          uid: 'owner-uid',
+          emailVerified: true,
+          timeout: const Duration(milliseconds: 20),
+        ),
+        throwsA(isA<AuthFailure>()),
+      );
+    });
+
+    test('without an online store there is nothing to delete', () async {
+      await deleteOnlineBackupBeforeAccount(
+        store: null,
+        uid: 'owner-uid',
+        emailVerified: true,
+      );
+    });
+  });
 
   group('deleteLearnerData', () {
     late LearningDatabase database;

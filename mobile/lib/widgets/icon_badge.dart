@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import '../core/localization/app_language.dart';
 
 enum IconBadgeTone { red, gold, dark, cream }
 
@@ -86,7 +87,7 @@ class StatusPill extends StatelessWidget {
           ],
           Flexible(
             child: Text(
-              label,
+              context.tr(label),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

@@ -14,8 +14,11 @@ plugins {
 //   2. %USERPROFILE%\.learnlite-signing\key.properties (created by
 //      tool/create_release_keystore.ps1; outside OneDrive and git),
 //   3. android/key.properties (git-ignored).
-// Without one, release builds use the debug key so local test builds still
-// work; such APKs are for testing only and a warning is printed.
+// Without one, a release build stops with an error: a debug-signed release
+// APK cannot be installed over the real one without uninstalling it, which
+// deletes the learner's progress on that phone. For a throwaway test build
+// only, set LEARNLITE_ALLOW_DEBUG_SIGNED_RELEASE=true to sign with the debug
+// key instead (a warning is printed).
 val keystorePropertiesFile = listOfNotNull(
     System.getenv("LEARNLITE_KEY_PROPERTIES")?.let { file(it) },
     File(System.getProperty("user.home"), ".learnlite-signing/key.properties"),
@@ -69,6 +72,16 @@ android {
                 signingConfigs.getByName("release")
             } else {
                 if (gradle.startParameter.taskNames.any { it.contains("Release") }) {
+                    if (System.getenv("LEARNLITE_ALLOW_DEBUG_SIGNED_RELEASE") != "true") {
+                        throw GradleException(
+                            "LearnLite: no release key.properties found " +
+                                "(LEARNLITE_KEY_PROPERTIES, " +
+                                "%USERPROFILE%\\.learnlite-signing\\key.properties or " +
+                                "android/key.properties). Release builds must be signed " +
+                                "with the release key. For a throwaway test build, set " +
+                                "LEARNLITE_ALLOW_DEBUG_SIGNED_RELEASE=true.",
+                        )
+                    }
                     logger.warn(
                         "LearnLite: no release key.properties found; this release " +
                             "build is signed with the DEBUG key (testing only).",

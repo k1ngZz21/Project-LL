@@ -281,6 +281,15 @@ class OllamaTutorGateway {
     return null;
   }
 
+  /// The configured classroom-computer addresses this build is allowed to
+  /// use (Internet address first, classroom Wi-Fi second). The connection
+  /// status checks these, so it never reports a server the Tutor would
+  /// refuse to talk to.
+  List<String> get usableServerAddresses => [
+    for (final base in _candidates)
+      if (_addressProblem(base) == null) base,
+  ];
+
   String? _addressProblem(String base) {
     final uri = Uri.tryParse(base);
     if (uri == null ||

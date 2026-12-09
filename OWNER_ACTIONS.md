@@ -176,7 +176,8 @@ To enable it:
 Registration asks learners to agree to the Terms and Conditions, but no
 approved text exists in the project. The "Read" link now opens a short
 statement of what the app actually does with data (Firebase Authentication
-for login, learning data only on the device, Tutor questions only to the
+for login, learning data on the device plus the account's own Firestore
+backup (D2 revised; wording updated 2026-12-05), Tutor questions only to the
 classroom computer, vocabulary pending review) and says the full terms are
 not published yet. Provide the approved text (or a link to it), and it will
 replace that statement. It was not written for you, because legal wording
@@ -243,3 +244,73 @@ accounts were created and no passwords were chosen. For each address:
 3. The owner signs in on the phone (or the web admin): the app opens the
    admin dashboard with the role "Admin". Check that Security → Roles and
    Security settings cannot be changed (Super Admin only).
+
+## 13. Production web app cannot reach the API (CORS) — added 2026-12-05
+
+`https://learnlite-f1dd5.web.app` calls `https://project-ll-kappa.vercel.app`
+from another origin, but the Vercel server sends no CORS headers (checked
+2026-12-05 with a preflight from that origin: no
+`Access-Control-Allow-Origin`). So the hosted web app's admin, Tutor and
+content sync fail in the browser. The same-origin web app on Vercel itself
+(`/` and `/admin`) is not affected. Choose one:
+
+- In the Vercel project `project-ll` → Settings → Environment Variables
+  (Production), set
+  `CORS_ORIGINS=https://learnlite-f1dd5.web.app,https://learnlite-f1dd5.firebaseapp.com`
+  and redeploy; or
+- stop using Firebase Hosting for the web app and use the Vercel address only.
+
+Remember the Vercel limits in docs/DEPLOYMENT.md: storage in `/tmp` is
+temporary (admin sessions, audit log and reports can be lost) and the Tutor
+cannot run there.
+
+## 14. Rest of the physical-phone pass — added 2026-12-05
+
+Done on 2026-12-05 on the vivo V2344 (PHASE_PROGRESS.md, last section):
+offline learning, quiz, avatar, Tutor over USB, large text, and an update
+that kept all data. Still needs you, with your accounts:
+
+1. Register a new account with an email you can open; verify it; check it
+   appears in Firebase Console → Authentication (also closes §4).
+2. Wrong password shows a clear message; sign out (the app asks first) and
+   sign back in.
+3. Unverified email stays on the verification screen after a restart.
+4. Admin vs learner on the phone once §12 is done.
+5. Tutor error paths: stop the server on the PC while the Tutor is open,
+   then start it again and tap Try again.
+
+The phone's Wi-Fi did not reconnect by itself after airplane mode was
+turned off during the test; reconnect it in Settings → Wi-Fi if it is
+still off. `adb reverse tcp:8000 tcp:8000` (for the Tutor over USB) ends
+when the cable is unplugged. The phone locked itself at the end of the test, so two things are left
+on it: the AI Tutor's unsent message box still holds about 2,900
+characters of test text ("abcdefghij…"), which you should delete by hand,
+and the "Subanen word list (PDF)" download (85 KB), which you can keep or
+remove under Settings → Manage offline content.
+
+## 15. Review and commit the 2026-12-05 changes
+
+The fixes and document updates from 2026-12-05 are **not committed**
+(`git status` on `feat/hybrid-tutor`). Commits `35265d4` and `090e2b7` are
+local only. Review, then commit and push when you are ready.
+
+## 16. Deploy the Firestore backup rules — added 2026-12-05
+
+The live project still has the deny-all rules from 2026-11-28, so every
+backup read and write is refused (`PERMISSION_DENIED` on the phone,
+2026-12-05 17:17) and **account deletion fails for every account** (it
+deletes the backup first). The reviewed rules are in `firestore.rules`
+(owner-only, verified email, part IDs `0`–`39`, field types checked,
+everything else denied) and pass `firestore_tests/` (12 tests).
+
+1. Review `firestore.rules`, then run the tests (see firestore_tests/README.md):
+   `firebase emulators:exec --only firestore --project demo-learnlite "python -B -m unittest discover -s firestore_tests -v"`
+2. Deploy: `firebase deploy --only firestore:rules --project learnlite-f1dd5`
+3. Firebase Console → Firestore → Rules: the new text and today's publish
+   time. In the Rules Playground, `get /learner_backups/U` as U with a
+   verified email is allowed; as another UID, signed out, or unverified it
+   is denied; `create /learner_backups/U/parts/40` is denied.
+4. Phone: sign in, finish a flashcard or quiz, wait about 5 seconds, then
+   `adb logcat -d | findstr /i "PERMISSION_DENIED"` shows nothing new, and
+   Console → Firestore → Data shows `learner_backups/<your uid>` with a
+   `parts` subcollection.

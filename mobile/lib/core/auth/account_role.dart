@@ -157,8 +157,15 @@ abstract final class AdminAccess {
   static final ValueNotifier<AccountRole?> role = ValueNotifier(null);
   static VoidCallback? openDashboard;
 
+  /// Why this build could not ask the classroom server for the role (for
+  /// example no LEARNLITE_API_BASE_URL at build time), or null. Settings
+  /// shows it once; dismissing it sets it back to null. It never changes
+  /// routing: the learner view opens either way.
+  static final ValueNotifier<String?> roleCheckUnavailable = ValueNotifier(null);
+
   static void clear() {
     role.value = null;
     openDashboard = null;
+    roleCheckUnavailable.value = null;
   }
 }

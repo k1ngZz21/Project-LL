@@ -45,11 +45,31 @@ bool isTutorSmallTalk(String text) {
       words.every(_smallTalkWords.contains);
 }
 
+/// Opening words of a question that continues the previous one.
+final _followUpStart = RegExp(
+  r"^\s*(and|or|but|so|then|also|why|how come|what about|how about|again|"
+  r"another|more|same|give me|tell me more|show me another)\b",
+);
+
+/// Words that point back at the previous answer ("is it formal?", "use that
+/// in a sentence", "give another example").
+final _followUpReference = RegExp(
+  r"\b(it|its|that|this|those|these|them|they|one|ones|another|again|more|"
+  r"else|example|examples|instead|too)\b",
+);
+
 /// A short follow-up ("why?", "and at night?", "give another example") that
 /// should keep the previous question's workbook words.
+///
+/// Being short is not enough: "What is a flashcard?" is a new question, and
+/// treating it as a follow-up attached the previous question's words to its
+/// reply (phone pass 2026-12-05). The question must also refer back.
 bool isTutorFollowUp(String text) {
   final words = RegExp(r"[A-Za-z']+").allMatches(text).length;
-  return words > 0 && words <= 8 && !isTutorSmallTalk(text);
+  if (words == 0 || words > 8 || isTutorSmallTalk(text)) return false;
+  final lowered = text.toLowerCase();
+  return _followUpStart.hasMatch(lowered) ||
+      _followUpReference.hasMatch(lowered);
 }
 
 final _confused = RegExp(

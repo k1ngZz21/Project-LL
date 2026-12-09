@@ -5,6 +5,8 @@ import '../../app/app_theme.dart';
 import '../../app/responsive_layout.dart';
 import '../../core/app_log.dart';
 import '../../core/dashboard_message.dart';
+import '../../core/learning_experience/experience_strings.dart';
+import '../../core/learning_experience/learning_experience.dart';
 import '../../core/learning_snapshot.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/info_note.dart';
@@ -18,6 +20,8 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
+import '../help/learning_help.dart';
+import '../../core/localization/app_language.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -27,6 +31,11 @@ class DashboardScreen extends StatefulWidget {
     required this.onContinueLearning,
     required this.onOpenRewards,
     required this.onOpenVocabulary,
+    this.onOpenQuiz,
+    this.onOpenProgress,
+    this.onOpenDictionary,
+    this.onOpenTutor,
+    this.onOpenHelp,
     super.key,
   });
 
@@ -36,6 +45,13 @@ class DashboardScreen extends StatefulWidget {
   final Future<void> Function(LearningModule module) onContinueLearning;
   final VoidCallback onOpenRewards;
   final VoidCallback onOpenVocabulary;
+
+  /// Shortcuts shown on Home in Easy Mode (each only when given).
+  final VoidCallback? onOpenQuiz;
+  final VoidCallback? onOpenProgress;
+  final VoidCallback? onOpenDictionary;
+  final VoidCallback? onOpenTutor;
+  final VoidCallback? onOpenHelp;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -148,6 +164,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     messageReady: _messageReady,
                   ),
                   const SizedBox(height: AppSpace.xl),
+                  if (ExperiencePresentation.of(
+                    LearningExperienceScope.of(context),
+                  ).showQuickActions) ...[
+                    EasyHomeStart(
+                      actions: _quickActions(context),
+                      onOpenHelp: widget.onOpenHelp,
+                    ),
+                    const SizedBox(height: AppSpace.xl),
+                  ],
                   LayoutBuilder(
                     builder: (context, contentConstraints) {
                       final continueLearning = _buildContinueLearning();
@@ -189,6 +214,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Easy Mode's labelled shortcuts to the main learning areas.
+  List<QuickAction> _quickActions(BuildContext context) {
+    final strings = ExperienceStrings.of(context);
+    return [
+      QuickAction(
+        id: 'lessons',
+        icon: Icons.auto_stories_rounded,
+        label: strings.actionLessons,
+        hint: strings.actionLessonsHint,
+        onTap: widget.onOpenModules,
+      ),
+      if (widget.onOpenQuiz != null)
+        QuickAction(
+          id: 'quiz',
+          icon: Icons.quiz_rounded,
+          label: strings.actionQuiz,
+          hint: strings.actionQuizHint,
+          onTap: widget.onOpenQuiz!,
+        ),
+      if (widget.onOpenDictionary != null)
+        QuickAction(
+          id: 'dictionary',
+          icon: Icons.menu_book_rounded,
+          label: strings.actionDictionary,
+          hint: strings.actionDictionaryHint,
+          onTap: widget.onOpenDictionary!,
+        ),
+      if (widget.onOpenTutor != null)
+        QuickAction(
+          id: 'tutor',
+          icon: Icons.forum_rounded,
+          label: strings.actionTutor,
+          hint: strings.actionTutorHint,
+          onTap: widget.onOpenTutor!,
+        ),
+      if (widget.onOpenProgress != null)
+        QuickAction(
+          id: 'progress',
+          icon: Icons.insights_rounded,
+          label: strings.actionProgress,
+          hint: strings.actionProgressHint,
+          onTap: widget.onOpenProgress!,
+        ),
+    ];
+  }
+
   Widget _buildContinueLearning() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,7 +282,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onPressed: () => setState(() {
                       _modulesFuture = widget.gateway.fetchModules();
                     }),
-                    child: const Text('Try again'),
+                    child: const TrText('Try again'),
                   ),
                 ),
               );
@@ -222,13 +293,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
               return LearnLiteCard(
                 child: Column(
                   children: [
-                    Text(
+                    TrText(
                       'No learning modules are available yet.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 6),
-                    Text(
+                    TrText(
                       'Approved modules will appear here when content is uploaded.',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium
@@ -283,7 +354,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${module.completedLessons} of ${module.lessonCount} lessons',
+                          context.tr('{done} of {total} lessons', {
+                            'done': module.completedLessons,
+                            'total': module.lessonCount,
+                          }),
                           style: textTheme.labelLarge,
                         ),
                       ),
@@ -420,7 +494,6 @@ class _WelcomeHero extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final levelXp = snapshot.xp.remainder(100);
     final soft = AppColors.white.withValues(alpha: 0.86);
-    final lessons = snapshot.completedLessons == 1 ? 'lesson' : 'lessons';
     return LearnLiteCard(
       backgroundColor: AppColors.primary,
       elevated: true,
@@ -440,7 +513,11 @@ class _WelcomeHero extends StatelessWidget {
               const SizedBox(width: AppSpace.md),
               Expanded(
                 child: Text(
-                  'Welcome, ${_displayName(snapshot)}',
+                  context.tr('Welcome, {name}', {
+                    'name': _displayName(snapshot) == 'learner'
+                        ? context.tr('learner')
+                        : _displayName(snapshot),
+                  }),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleMedium?.copyWith(color: soft),
@@ -460,7 +537,7 @@ class _WelcomeHero extends StatelessWidget {
               children: [
                 if (!repeatsHeroGreeting(message)) ...[
                   Text(
-                    message.headline,
+                    context.tr(message.headline),
                     style: textTheme.headlineSmall?.copyWith(
                       color: AppColors.white,
                     ),
@@ -468,7 +545,10 @@ class _WelcomeHero extends StatelessWidget {
                   const SizedBox(height: AppSpace.xs),
                 ],
                 Text(
-                  message.body,
+                  context.tr(
+                    message.bodyTemplate ?? message.body,
+                    message.args,
+                  ),
                   style: textTheme.bodyMedium?.copyWith(color: soft),
                 ),
               ],
@@ -486,7 +566,7 @@ class _WelcomeHero extends StatelessWidget {
               runSpacing: AppSpace.xs,
               children: [
                 Text(
-                  'Level ${snapshot.userLevel}',
+                  context.tr('Level {level}', {'level': snapshot.userLevel}),
                   style: textTheme.labelLarge?.copyWith(color: AppColors.white),
                 ),
                 Text(
@@ -509,11 +589,18 @@ class _WelcomeHero extends StatelessWidget {
             children: [
               _HeroFact(
                 icon: Icons.local_fire_department_rounded,
-                label: '${snapshot.streak}-day streak',
+                label: context.tr('{count}-day streak', {
+                  'count': snapshot.streak,
+                }),
               ),
               _HeroFact(
                 icon: Icons.check_circle_outline_rounded,
-                label: '${snapshot.completedLessons} $lessons done',
+                label: context.tr(
+                  snapshot.completedLessons == 1
+                      ? '{count} lesson done'
+                      : '{count} lessons done',
+                  {'count': snapshot.completedLessons},
+                ),
               ),
             ],
           ),
@@ -538,9 +625,8 @@ class _HeroFact extends StatelessWidget {
       Flexible(
         child: Text(
           label,
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(color: AppColors.white),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: AppColors.white),
         ),
       ),
     ],
@@ -588,7 +674,10 @@ class _DailyWordCard extends StatelessWidget {
               spacing: AppSpace.md,
               runSpacing: AppSpace.xs,
               children: [
-                for (final meta in [place, word.reviewStatus.trim()])
+                for (final meta in [
+                  place,
+                  context.tr(word.reviewStatus.trim()),
+                ])
                   if (meta.isNotEmpty)
                     Text(
                       meta,
@@ -606,7 +695,7 @@ class _DailyWordCard extends StatelessWidget {
               style: TextButton.styleFrom(foregroundColor: AppColors.gold),
               iconAlignment: IconAlignment.end,
               icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-              label: const Text('Browse vocabulary'),
+              label: const TrText('Browse vocabulary'),
             ),
           ),
         ],
@@ -637,7 +726,7 @@ class _TodayQuest extends StatelessWidget {
           title: 'Today’s quest',
           trailing: TextButton(
             onPressed: onOpenRewards,
-            child: const Text('Rewards'),
+            child: const TrText('Rewards'),
           ),
         ),
         const SizedBox(height: AppSpace.sm),
@@ -653,7 +742,7 @@ class _TodayQuest extends StatelessWidget {
                 message: 'Quests are unavailable right now.',
                 action: TextButton(
                   onPressed: onRetry,
-                  child: const Text('Try again'),
+                  child: const TrText('Try again'),
                 ),
               );
             }
@@ -671,12 +760,14 @@ class _TodayQuest extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: Text(quest.title, style: textTheme.titleSmall),
+                        child: TrText(quest.title, style: textTheme.titleSmall),
                       ),
                       const SizedBox(width: AppSpace.sm),
                       StatusPill(
                         label: quest.completed
-                            ? '+${quest.xpAwarded} XP earned'
+                            ? context.tr('+{xp} XP earned', {
+                                'xp': quest.xpAwarded,
+                              })
                             : '${quest.xpReward} XP',
                         icon: quest.completed ? Icons.check_rounded : null,
                         tone: quest.completed
@@ -688,7 +779,7 @@ class _TodayQuest extends StatelessWidget {
                   if (quest.description.isNotEmpty) ...[
                     const SizedBox(height: AppSpace.xs),
                     Text(
-                      quest.description,
+                      context.tr(quest.description),
                       style: textTheme.bodySmall?.copyWith(
                         color: AppColors.inkSoft,
                       ),
@@ -698,7 +789,10 @@ class _TodayQuest extends StatelessWidget {
                   LearnLiteProgressIndicator(progress: fraction, minHeight: 6),
                   const SizedBox(height: AppSpace.xs),
                   Text(
-                    '${quest.progress} of ${quest.target} lessons',
+                    context.tr('{done} of {total} lessons', {
+                      'done': quest.progress,
+                      'total': quest.target,
+                    }),
                     style: textTheme.labelSmall?.copyWith(
                       color: AppColors.inkSoft,
                     ),
@@ -727,7 +821,7 @@ class _TranslationLine extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          label,
+          context.tr(label),
           style: textTheme.labelSmall?.copyWith(
             color: AppColors.white.withValues(alpha: 0.72),
           ),

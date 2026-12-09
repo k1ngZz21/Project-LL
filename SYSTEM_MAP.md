@@ -4,6 +4,12 @@ A plain-language guide to what this project is, how it is built, and what
 state each part is in. Written on 2026-12-01 from branch
 `fix/tester-priority-1` (commit `28759ec`).
 
+> **Note for branch `feat/hybrid-tutor` (2026-12-05):** this branch has no
+> `/learner/backup` route and no `progress_backup_sync.dart`. Progress is
+> backed up to Cloud Firestore instead (`learner_backups/{uid}`, D2 revised in
+> MASTER_ROADMAP.md), and the privacy wording in the app and README was
+> corrected. The rows marked "Updated 2026-12-05" below reflect this branch.
+
 **How this was made.** I read the source code, configuration and project
 documents, and I ran the automated tests. I did not change any project file
 except creating this one. I did not run the app on a phone, emulator or
@@ -105,7 +111,7 @@ on every tab.
 | Startup screen | Shows one message while the database opens, vocabulary is checked, lessons are prepared and Firebase starts. "Try again" if a step fails. | Working | `mobile/lib/app/startup_app.dart`; `test/startup_test.dart` |
 | Login | Email + password sign-in, password reset, "Continue with downloaded lessons" (guest). | Working (code-level) | `features/auth/login_screen.dart`; `test/widget_test.dart`. Live Firebase sign-in with the new app ID is **not tested** (OWNER_ACTIONS.md §2 "Still to do"). |
 | Registration | Name, username, email, password, learning preference, agree to Terms. | Working (code-level) | `features/auth/registration_screen.dart`. Device run against the Firebase **emulator** passed 7/7 per `PHASE_PROGRESS.md` Phase 2; I did not rerun `integration_test/auth_flow_test.dart` (needs an emulator). |
-| Terms and Conditions text | Shows a short "how we handle data" note instead of real terms. | **Incomplete** | No approved legal text (OWNER_ACTIONS.md §8). The note is also out of date — see §9 risk R4. |
+| Terms and Conditions text | Shows a short "how we handle data" note instead of real terms. | **Incomplete** | No approved legal text (OWNER_ACTIONS.md §8). The note was corrected on 2026-12-05 for the Firestore backup (§9 risk R4). |
 | Email verification gate | Unverified accounts see only the verification screen. | Working (code-level) | `features/auth/auth_gate.dart`, `email_verification_screen.dart` |
 | Guest (offline) mode | Learn without an account; progress kept separately on the device. | Working | `test/offline_learning_test.dart` |
 | Avatar creation / editor | Drawn avatar (no photos): gender, skin, hair, outfit, woven band, beads, background. Required before first use. | Working | `features/auth/avatar_creation_screen.dart`, `widgets/subanen_avatar.dart`; `test/avatar_design_test.dart`, `test/avatar_editor_test.dart`. Phone responsiveness recheck still open (PHASE_PROGRESS.md "Outstanding"). |
@@ -159,8 +165,10 @@ Nobody becomes an admin by registering.
 
 By default the server only serves "bridge" routes
 (`backend/learnlite_api/main.py`, `BRIDGE_PATHS` near line 3435):
-`/`, `/health`, `/auth/role`, `/ai/chat`, `/ai/chat/stream`, `/content/sync`,
-`/content/progress`, `/content/resources/{id}`, `/learner/backup`.
+`/`, `/health`, `/auth/role`, `/ai/status`, `/ai/prepare`, `/ai/chat`,
+`/ai/chat/stream`, `/content/sync`, `/content/progress` (only with
+`LEARNLITE_PROGRESS_REPORTS=true`), `/content/resources/{id}`. (Updated
+2026-12-05 for `feat/hybrid-tutor`; there is no `/learner/backup` here.)
 With `LEARNLITE_ADMIN_ROUTES=true` it also serves `/admin/*`.
 About 30 older "legacy" routes (including a server-side password login) stay
 in the code but are removed unless `LEARNLITE_LEGACY_ROUTES=true`.
@@ -279,7 +287,7 @@ but see R6).
 | R1 | **Sign-in tokens over plain HTTP on classroom Wi-Fi** when the APK is built with `LEARNLITE_ALLOW_LAN_HTTP=true` (the classroom build script does this). | Anyone on the same Wi-Fi can capture a learner's token (valid up to 1 hour). | `mobile/tool/build_classroom_apk.ps1:76-77`; README "Set up the AI Tutor" |
 | R2 | **Revoked tokens are accepted** until they expire, unless a service-account file is set. | A disabled account or signed-out device can still call the server for up to 1 hour. | `main.py:516-545`; OWNER_ACTIONS.md §7 says it is not active |
 | R3 | **Admin session secret in browser localStorage.** | Any script injection on the admin site could read it. It still needs a valid Firebase token for the same account. No Content-Security-Policy header is set (see §9). | `admin/data/session_vault.dart:84-101`; `admin/learnlite/learnlite_api.dart:62-63` |
-| R4 | **Privacy text is wrong.** The in-app note says lessons, quiz results, XP and avatar are "stored only on this device", and README says "Nothing is synced to a cloud database". The app now sends progress backups and progress reports to the classroom server. | Learners are told something untrue about their data. | `features/auth/registration_screen.dart` ~line 650; README "Data and privacy"; `core/progress_backup_sync.dart`; `core/server_content_sync.dart` |
+| R4 | **Privacy text was wrong.** **Updated 2026-12-05 (`feat/hybrid-tutor`): fixed.** The Terms note, the Offline Content note and README now say progress is backed up to the account's own Firestore backup (D2 revised); progress reports are off. The privacy notice itself is still a draft awaiting the owner/DPO. | — | `features/auth/registration_screen.dart`; `features/content/offline_content_screen.dart`; README "Data and privacy"; `core/learner_cloud_store.dart` |
 | R5 | Learners cannot delete their server report or backup. | Privacy requests cannot be honoured from the app. | PHASE_PROGRESS.md Phase 12 "Open" |
 | R6 | Firebase API key restriction not confirmed. | An unrestricted key can be used by other apps against the project's Auth quota. | OWNER_ACTIONS.md §3 (owner action; I could not check the Google Cloud console) |
 | R7 | **Vercel deployment stores data in `/tmp`.** | Admin accounts, sessions, audit log, reports and backups can disappear; rate limits are per instance. | `docs/DEPLOYMENT.md` "Limits on Vercel"; `main.py:1855-1893` |
@@ -393,7 +401,7 @@ Cloudflare serve the committed `backend/public/` (rebuild steps in
 | Topic | One place says | Another place says |
 |---|---|---|
 | Web learner app | README: "Android only"; "The web build is the admin interface only… a learner who signs in there is told to use the Android app". | `mobile/lib/entry/web_entry.dart` and `docs/DEPLOYMENT.md`: web `/` **is** the learner app with a browser database. |
-| Data leaving the phone | README "Data and privacy" and the in-app Terms note: progress stays only on the phone. | Code sends backups (`/learner/backup`) and reports (`/content/progress`). |
+| Data leaving the phone | **Updated 2026-12-05 (`feat/hybrid-tutor`): resolved.** README and the in-app Terms note now describe the Firestore backup. | Code: Firestore `learner_backups/{uid}`; progress reports (`/content/progress`) off by default. |
 | Bridge routes | PHASE_PROGRESS.md (2026-11-21): only `/health` and `/ai/chat`. | Code today: 9 bridge paths (§4.3). Newer docs are correct; older entry is historical. |
 | APK app ID in `release/2026-11-28/` | PHASE_PROGRESS.md Release audit: "package `com.example.learnlite`". | OWNER_ACTIONS.md §2: app ID changed to `com.innobytes.learnlite` on 2026-11-28. I did not inspect the APK files, so I cannot tell which ID they have. |
 | Test counts | PHASE_PROGRESS.md: 97 / 82 backend tests at different dates. | My run: 157 backend tests. (Tests were added since; not a defect.) |

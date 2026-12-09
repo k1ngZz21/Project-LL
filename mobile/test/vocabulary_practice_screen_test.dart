@@ -34,6 +34,43 @@ void main() {
     expect(find.text('Learned'), findsOneWidget);
   });
 
+  testWidgets('practice toggles stack vertically at 2x text', (tester) async {
+    // Phone pass 2026-12-05: "English to Subanen" was clipped side by side
+    // at the largest Android font size.
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<Axis> directionAt(double scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: VocabularyPracticeScreen(gateway: _PracticeGateway()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final quiz = find.text('Quiz');
+      await tester.ensureVisible(quiz);
+      await tester.tap(quiz);
+      await tester.pumpAndSettle();
+      return tester
+          .widget<SegmentedButton<bool>>(
+            find.byKey(const ValueKey('practice-direction')),
+          )
+          .direction;
+    }
+
+    expect(await directionAt(1), Axis.horizontal);
+    expect(await directionAt(2), Axis.vertical);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('quiz mode starts from workbook entries and shows source rows', (
     tester,
   ) async {

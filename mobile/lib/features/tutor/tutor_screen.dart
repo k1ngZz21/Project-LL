@@ -18,6 +18,7 @@ import 'tutor_chat_store.dart';
 import 'tutor_gateway.dart';
 import 'tutor_knowledge.dart';
 import '../../widgets/formatted_text.dart';
+import '../../core/localization/app_language.dart';
 
 /// Ask Your Tutor: a free conversation with the AI Tutor.
 ///
@@ -347,8 +348,11 @@ class _TutorScreenState extends State<TutorScreen> {
       try {
         related = await lookup(prompt);
         // A follow-up such as "what about at night?" names no word itself;
-        // look again with the learner's last two questions as well.
-        if (related.isEmpty) {
+        // look again with the learner's last two questions as well. Only for
+        // a real follow-up: a new question that matches no word must not
+        // pick up the previous question's words.
+        if (related.isEmpty &&
+            (isTutorFollowUp(prompt) || isTutorConfused(prompt))) {
           final earlier = [
             for (final message in history)
               if (message.role == TutorMessageRole.user) message.content,
@@ -610,13 +614,19 @@ class _TutorScreenState extends State<TutorScreen> {
     });
   }
 
+  /// In the interface language: the Tutor answers questions in English,
+  /// Cebuano or Filipino, so a suggestion is sent as it is shown.
   List<String> get _suggestions {
     final lesson = widget.lessonTitle?.trim();
-    if (lesson == null || lesson.isEmpty) return tutorSuggestedPrompts;
+    if (lesson == null || lesson.isEmpty) {
+      return [for (final prompt in tutorSuggestedPrompts) context.tr(prompt)];
+    }
     return [
-      'What is the lesson "$lesson" about?',
-      'Explain the words of "$lesson" in simple words.',
-      'When do I use these words?',
+      context.tr('What is the lesson "{lesson}" about?', {'lesson': lesson}),
+      context.tr('Explain the words of "{lesson}" in simple words.', {
+        'lesson': lesson,
+      }),
+      context.tr('When do I use these words?'),
     ];
   }
 
@@ -637,12 +647,12 @@ class _TutorScreenState extends State<TutorScreen> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.title),
+          TrText(widget.title),
           if (_availability case final availability?)
             _StatusLine(controller: availability)
           else if (widget.lessonTitle case final lesson? when lesson.isNotEmpty)
             Text(
-              'About: $lesson',
+              context.tr('About: {lesson}', {'lesson': lesson}),
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: AppColors.gray),
             ),
@@ -678,7 +688,7 @@ class _TutorScreenState extends State<TutorScreen> {
   /// Secondary actions, kept out of the way of the conversation.
   Widget _buildMenu() => PopupMenuButton<VoidCallback>(
     key: const ValueKey('tutor-menu'),
-    tooltip: 'More options',
+    tooltip: context.tr('More options'),
     icon: const Icon(Icons.more_vert),
     onSelected: (action) => action(),
     itemBuilder: (context) => [
@@ -689,7 +699,7 @@ class _TutorScreenState extends State<TutorScreen> {
         child: const ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.edit_outlined),
-          title: Text('New conversation'),
+          title: TrText('New conversation'),
         ),
       ),
       for (final entry in widget.menuEntries)
@@ -699,14 +709,14 @@ class _TutorScreenState extends State<TutorScreen> {
           child: ListTile(
             contentPadding: EdgeInsets.zero,
             leading: Icon(entry.icon),
-            title: Text(entry.label),
+            title: TrText(entry.label),
           ),
         ),
       if (_modelName case final model?)
         PopupMenuItem<VoidCallback>(
           enabled: false,
           child: Text(
-            'Model: $model',
+            context.tr('Model: {model}', {'model': model}),
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: AppColors.gray),
           ),
@@ -757,7 +767,7 @@ class _TutorScreenState extends State<TutorScreen> {
                       )
                     : null,
                 icon: const Icon(Icons.more_horiz),
-                label: const Text('Continue the answer'),
+                label: const TrText('Continue the answer'),
               ),
             ),
         ],
@@ -795,7 +805,7 @@ class _TutorScreenState extends State<TutorScreen> {
                 action: TextButton(
                   key: const ValueKey('tutor-service-retry'),
                   onPressed: availability.retry,
-                  child: const Text('Retry'),
+                  child: const TrText('Retry'),
                 ),
               ),
             );
@@ -834,13 +844,15 @@ class _TutorScreenState extends State<TutorScreen> {
             children: [
               Text(
                 lesson == null || lesson.isEmpty
-                    ? 'What would you like to learn?'
-                    : 'Questions about "$lesson"',
+                    ? context.tr('What would you like to learn?')
+                    : context.tr('Questions about "{lesson}"', {
+                        'lesson': lesson,
+                      }),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineSmall,
               ),
               const SizedBox(height: AppSpace.sm),
-              Text(
+              TrText(
                 'Ask in English, Cebuano or Filipino. Answers come from '
                 "LearnLite's local AI, which never invents Subanen words.",
                 textAlign: TextAlign.center,
@@ -860,7 +872,7 @@ class _TutorScreenState extends State<TutorScreen> {
                 ),
               if (widget.shortcuts.isNotEmpty) ...[
                 const SizedBox(height: AppSpace.lg),
-                Text(
+                TrText(
                   'From your lessons · works offline',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: AppColors.gray,
@@ -942,7 +954,7 @@ class _TutorScreenState extends State<TutorScreen> {
                               ),
                             ),
                       decoration: InputDecoration(
-                        hintText: 'Ask the Tutor',
+                        hintText: context.tr('Ask the Tutor'),
                         filled: true,
                         fillColor: AppColors.white,
                         isDense: true,
@@ -964,7 +976,7 @@ class _TutorScreenState extends State<TutorScreen> {
                   child: _isSending
                       ? IconButton.filled(
                           key: const ValueKey('tutor-stop'),
-                          tooltip: 'Stop the reply',
+                          tooltip: context.tr('Stop the reply'),
                           onPressed: _stop,
                           style: IconButton.styleFrom(
                             backgroundColor: AppColors.ink,
@@ -976,7 +988,7 @@ class _TutorScreenState extends State<TutorScreen> {
                           valueListenable: _inputController,
                           builder: (context, value, _) => IconButton.filled(
                             key: const ValueKey('tutor-send'),
-                            tooltip: 'Send question',
+                            tooltip: context.tr('Send question'),
                             // Disabled while empty or while the Tutor is not
                             // set up, so it never looks usable when it
                             // cannot work.
@@ -1033,21 +1045,28 @@ class _MessageView extends StatelessWidget {
 
   /// Quiet lines under a reply saying what it was based on, so learners can
   /// tell LearnLite material from a general explanation.
-  static List<String> _sources(_DisplayedMessage message) {
+  static List<String> _sources(
+    BuildContext context,
+    _DisplayedMessage message,
+  ) {
     final passages = message.passages;
     final pending = passages.any(
       (passage) => passage.source == TutorPassageSource.workbook,
     );
     return [
       if (passages.isNotEmpty)
-        'From your lessons: '
-            '${passages.map((passage) => passage.title).join(' · ')}'
-            '${pending ? ' (workbook, pending review)' : ''}',
+        context.tr(
+          pending
+              ? 'From your lessons: {titles} (workbook, pending review)'
+              : 'From your lessons: {titles}',
+          {'titles': passages.map((passage) => passage.title).join(' · ')},
+        ),
       if (message.sharedEntries.isNotEmpty)
-        'Workbook words used (pending review): '
-            '${message.sharedEntries.join(' · ')}',
+        context.tr('Workbook words used (pending review): {words}', {
+          'words': message.sharedEntries.join(' · '),
+        }),
       if (message.isGeneral)
-        'General explanation, not from your LearnLite lessons.',
+        context.tr('General explanation, not from your LearnLite lessons.'),
     ];
   }
 
@@ -1058,7 +1077,7 @@ class _MessageView extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: AppSpace.lg),
         child: Text(
-          message.content,
+          context.tr(message.content),
           style: theme.textTheme.bodySmall?.copyWith(
             color: AppColors.gray,
             fontStyle: FontStyle.italic,
@@ -1100,7 +1119,7 @@ class _MessageView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           FormattedText(message.content, style: body),
-          for (final source in _sources(message))
+          for (final source in _sources(context, message))
             Padding(
               padding: const EdgeInsets.only(top: AppSpace.sm),
               child: Text(
@@ -1153,7 +1172,7 @@ class _Suggestion extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (label case final label?)
-                  Text(
+                  TrText(
                     label,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: AppColors.goldDeep,
@@ -1254,7 +1273,7 @@ class _StatusLine extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                TutorAvailabilityBanner.titleFor(state),
+                context.tr(TutorAvailabilityBanner.titleFor(state)),
                 key: const ValueKey('tutor-service-title'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1295,13 +1314,13 @@ class TutorThinkingIndicator extends StatelessWidget {
                 ),
               ),
               SizedBox(width: 10),
-              Flexible(child: Text('Waiting for the local Tutor service…')),
+              Flexible(child: TrText('Waiting for the local Tutor service…')),
             ],
           ),
           if (isSlow)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text(
+              child: TrText(
                 'Still working. The classroom computer can take up to a '
                 'minute for a long answer.',
                 style: Theme.of(context).textTheme.bodySmall
@@ -1345,7 +1364,7 @@ class _RequestFailure extends StatelessWidget {
             ),
             const SizedBox(width: AppSpace.sm),
             Expanded(
-              child: Text(
+              child: TrText(
                 message,
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: AppColors.ink),
@@ -1360,7 +1379,7 @@ class _RequestFailure extends StatelessWidget {
               key: const ValueKey('tutor-retry'),
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
-              label: const Text('Try again'),
+              label: const TrText('Try again'),
             ),
           ),
       ],

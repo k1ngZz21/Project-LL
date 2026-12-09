@@ -7,6 +7,7 @@ import '../../app/app_colors.dart';
 import '../../widgets/async_states.dart';
 import '../../widgets/learnlite_card.dart';
 import 'tutor_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 /// Waits between progress checks while the classroom computer starts Ollama
 /// or loads the Tutor model.
@@ -223,6 +224,32 @@ class TutorAvailabilityBanner extends StatelessWidget {
     };
   }
 
+  /// [detailFor] in the learner's interface language, sentence by sentence
+  /// so each part comes from the shared translation tables.
+  static String localizedDetailFor(
+    BuildContext context,
+    TutorAvailabilityController controller,
+  ) {
+    final availability = controller.availability;
+    return switch (availability.state) {
+      TutorServiceState.checking ||
+      TutorServiceState.starting ||
+      TutorServiceState.loadingModel => context.tr(
+        'The first start can take up to a minute.',
+      ),
+      TutorServiceState.ready => context.tr(
+        'It runs on your classroom computer over Wi-Fi; no internet needed.',
+      ),
+      _ => [
+        context.tr(
+          availability.message ?? 'The classroom computer cannot be reached.',
+        ),
+        if (controller.isWaitingToRetry) context.tr('Trying again shortly.'),
+        context.tr('Lessons, quizzes and the dictionary still work offline.'),
+      ].join(' '),
+    };
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -231,7 +258,7 @@ class TutorAvailabilityBanner extends StatelessWidget {
       final state = availability.state;
       if (state == TutorServiceState.unknown) return const SizedBox.shrink();
       final failed = isFailure(state);
-      final detail = detailFor(controller);
+      final detail = localizedDetailFor(context, controller);
       final theme = Theme.of(context);
       return Semantics(
         liveRegion: true,
@@ -266,7 +293,7 @@ class TutorAvailabilityBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      titleFor(state),
+                      context.tr(titleFor(state)),
                       key: const ValueKey('tutor-service-title'),
                       style: theme.textTheme.titleSmall,
                     ),
@@ -279,7 +306,7 @@ class TutorAvailabilityBanner extends StatelessWidget {
                 TextButton(
                   key: const ValueKey('tutor-service-retry'),
                   onPressed: controller.retry,
-                  child: const Text('Retry'),
+                  child: const TrText('Retry'),
                 ),
             ],
           ),

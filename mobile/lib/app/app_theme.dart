@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/learning_experience/learning_experience.dart';
 import 'app_colors.dart';
 
 /// Corner radii. Small enough that panels read as panels, not bubbles; the
@@ -128,6 +129,41 @@ abstract final class AppTheme {
         borderRadius: BorderRadius.circular(AppRadius.md),
         borderSide: BorderSide(color: color, width: width),
       );
+
+  /// The theme for a learner's [LearningExperience]. Easy Mode only makes
+  /// controls larger; colours, shapes and the type scale stay the same (the
+  /// text itself is enlarged by [ExperiencePresentation.scaleText]).
+  static ThemeData forExperience(LearningExperience experience) =>
+      experience == LearningExperience.easy ? easy : light;
+
+  static final easy = _easyTheme();
+
+  static ThemeData _easyTheme() {
+    const presentation = ExperiencePresentation.easy;
+    final buttonSize = WidgetStatePropertyAll(
+      Size(64, presentation.buttonHeight),
+    );
+    final iconSize = Size.square(presentation.iconButtonSize);
+    return light.copyWith(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      filledButtonTheme: FilledButtonThemeData(
+        style: light.filledButtonTheme.style!.copyWith(minimumSize: buttonSize),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: light.outlinedButtonTheme.style!.copyWith(
+          minimumSize: buttonSize,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: light.textButtonTheme.style!.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(64, 48)),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(minimumSize: iconSize),
+      ),
+    );
+  }
 
   static final light = ThemeData(
     useMaterial3: true,

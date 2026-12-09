@@ -10,6 +10,7 @@ import '../../widgets/learnlite_card.dart';
 import '../../widgets/learnlite_text_field.dart';
 import 'learning_engine.dart';
 import 'tutor_learning_service.dart';
+import '../../core/localization/app_language.dart';
 
 /// Practice Mode: quizzes made from a lesson's workbook words, with hints,
 /// explanations and results saved on the device. Everything is checked by
@@ -202,7 +203,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text(
+                child: TrText(
                   'This lesson has no workbook words to practise.',
                   textAlign: TextAlign.center,
                 ),
@@ -220,7 +221,9 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
         if (lesson.entries.isNotEmpty) lesson,
     ];
     if (lessons.isEmpty) {
-      return const Center(child: Text('No workbook lessons to practise yet.'));
+      return const Center(
+        child: TrText('No workbook lessons to practise yet.'),
+      );
     }
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -365,7 +368,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
               FilledButton(
                 key: const ValueKey('practice-submit'),
                 onPressed: _submit,
-                child: const Text('Submit'),
+                child: const TrText('Submit'),
               )
             else
               FilledButton(
@@ -455,7 +458,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
                   focusWords: _focusWords,
                 ),
               ),
-              child: const Text('Try again'),
+              child: const TrText('Try again'),
             ),
             if (missed.isNotEmpty)
               OutlinedButton(
@@ -470,11 +473,11 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
                     },
                   ),
                 ),
-                child: const Text('Practise the missed words'),
+                child: const TrText('Practise the missed words'),
               ),
             OutlinedButton(
               onPressed: () => setState(() => _lesson = null),
-              child: const Text('Choose another lesson'),
+              child: const TrText('Choose another lesson'),
             ),
           ],
         ),

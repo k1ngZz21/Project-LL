@@ -15,6 +15,7 @@ import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 class OfflineContentScreen extends StatefulWidget {
   const OfflineContentScreen({required this.gateway, super.key});
@@ -71,21 +72,24 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove this download?'),
+        title: const TrText('Remove this download?'),
         content: Text(
-          '"${pack.title}" will be removed from this phone, so its content '
-          'will no longer be available offline. Downloading it again needs '
-          'an internet connection.',
+          context.tr(
+            '"{title}" will be removed from this phone, so its content '
+            'will no longer be available offline. Downloading it again needs '
+            'an internet connection.',
+            {'title': pack.title},
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: const TrText('Cancel'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: FilledButton.styleFrom(backgroundColor: AppColors.redDark),
-            child: const Text('Remove'),
+            child: const TrText('Remove'),
           ),
         ],
       ),
@@ -189,18 +193,27 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
+                              TrText(
                                 'Downloaded content',
                                 style: Theme.of(context).textTheme.titleSmall,
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 snapshot.hasError
-                                    ? userMessage(
-                                        snapshot.error,
-                                        fallback: 'Storage usage is unavailable right now.',
+                                    ? context.tr(
+                                        userMessage(
+                                          snapshot.error,
+                                          fallback: 'Storage usage is unavailable right now.',
+                                        ),
                                       )
-                                    : '${_formatSize(snapshot.data ?? 0)} stored on this device',
+                                    : context.tr(
+                                        '{size} stored on this device',
+                                        {
+                                          'size': _formatSize(
+                                            snapshot.data ?? 0,
+                                          ),
+                                        },
+                                      ),
                                 style: Theme.of(context).textTheme.bodySmall
                                     ?.copyWith(color: AppColors.inkSoft),
                               ),
@@ -208,7 +221,7 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Refresh content packs',
+                          tooltip: context.tr('Refresh content packs'),
                           onPressed: _refresh,
                           color: AppColors.primary,
                           icon: const Icon(Icons.refresh_rounded),
@@ -226,7 +239,7 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                 ],
                 if (_errorMessage != null) ...[
                   const SizedBox(height: 12),
-                  Text(
+                  TrText(
                     _errorMessage!,
                     style: const TextStyle(
                       color: AppColors.primary,
@@ -251,7 +264,7 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
                           message: 'Connect to LearnLite to check for published resources, or retry if content was downloaded before.',
                           action: TextButton(
                             onPressed: _refresh,
-                            child: const Text('Try again'),
+                            child: const TrText('Try again'),
                           ),
                         ),
                       );
@@ -344,8 +357,8 @@ class _PackCard extends StatelessWidget {
               const SizedBox(height: 3),
               Text(
                 pack.downloaded || pack.sizeBytes > 0
-                    ? '$_kind · ${formatSize(pack.sizeBytes)}'
-                    : _kind,
+                    ? '${context.tr(_kind)} · ${formatSize(pack.sizeBytes)}'
+                    : context.tr(_kind),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: AppColors.gray),
               ),
@@ -366,7 +379,7 @@ class _PackCard extends StatelessWidget {
           )
         else if (pack.downloaded)
           PopupMenuButton<String>(
-            tooltip: 'Downloaded pack options',
+            tooltip: context.tr('Downloaded pack options'),
             onSelected: (value) {
               switch (value) {
                 case 'open':
@@ -379,15 +392,15 @@ class _PackCard extends StatelessWidget {
             },
             itemBuilder: (context) => [
               if (onOpen != null)
-                const PopupMenuItem(value: 'open', child: Text('Open')),
+                const PopupMenuItem(value: 'open', child: TrText('Open')),
               if (onShare != null)
                 const PopupMenuItem(
                   value: 'share',
-                  child: Text('Share or save'),
+                  child: TrText('Share or save'),
                 ),
               const PopupMenuItem(
                 value: 'remove',
-                child: Text('Remove download'),
+                child: TrText('Remove download'),
               ),
             ],
             child: const StatusPill(
@@ -398,7 +411,7 @@ class _PackCard extends StatelessWidget {
           )
         else
           IconButton.filled(
-            tooltip: 'Download content pack',
+            tooltip: context.tr('Download content pack'),
             onPressed: onDownload,
             icon: const Icon(Icons.download_rounded),
           ),
@@ -424,6 +437,7 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
   bool _syncing = false;
   ContentSyncProgress? _progress;
   String? _message;
+  ContentSyncResult? _result;
   bool _failed = false;
 
   Future<void> _syncNow() async {
@@ -432,6 +446,7 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
       _syncing = true;
       _progress = null;
       _message = null;
+      _result = null;
       _failed = false;
     });
     try {
@@ -443,6 +458,7 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
       if (!mounted) return;
       setState(() {
         _message = result.summary;
+        _result = result;
         _lastSync = widget.sync.lastSync();
       });
       widget.onSynced?.call();
@@ -464,16 +480,18 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
   }
 
   String _describe(DateTime? time) {
-    if (time == null) return 'Not synced on this device yet.';
+    if (time == null) return context.tr('Not synced on this device yet.');
     final ago = DateTime.now().difference(time);
     final when = ago.inMinutes < 1
-        ? 'just now'
+        ? context.tr('just now')
         : ago.inMinutes < 60
-        ? '${ago.inMinutes} min ago'
+        ? context.tr('{count} min ago', {'count': ago.inMinutes})
         : ago.inHours < 24
-        ? '${ago.inHours} h ago'
-        : '${ago.inDays} day${ago.inDays == 1 ? '' : 's'} ago';
-    return 'Last synced $when.';
+        ? context.tr('{count} h ago', {'count': ago.inHours})
+        : context.tr(ago.inDays == 1 ? '{count} day ago' : '{count} days ago', {
+            'count': ago.inDays,
+          });
+    return context.tr('Last synced {when}.', {'when': when});
   }
 
   @override
@@ -496,7 +514,7 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    TrText(
                       'Classroom server',
                       style: theme.textTheme.titleMedium,
                     ),
@@ -504,7 +522,9 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
                     FutureBuilder<DateTime?>(
                       future: _lastSync,
                       builder: (context, snapshot) => Text(
-                        configProblem ?? _describe(snapshot.data),
+                        configProblem == null
+                            ? _describe(snapshot.data)
+                            : context.tr(configProblem),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: AppColors.gray,
                         ),
@@ -524,19 +544,27 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
                         label: 'Syncing',
                       )
                     : const Icon(Icons.sync_rounded, size: 18),
-                label: Text(_syncing ? 'Syncing' : 'Sync now'),
+                label: TrText(_syncing ? 'Syncing' : 'Sync now'),
               ),
             ],
           ),
           if (configProblem == null) ...[
             const SizedBox(height: 10),
             Text(
-              ServerContentSync.progressReportsEnabled
-                  ? 'Syncing also shares a progress summary with your teacher: '
-                        'lessons finished, quiz scores and words you often miss. '
-                        'Your individual quiz answers and dictionary searches are not shared.'
-                  : 'Syncing only downloads lessons and dictionary entries. '
-                        'Your progress stays on this phone and is not sent anywhere.',
+              context.tr(
+                ServerContentSync.progressReportsEnabled
+                    ? 'Syncing also shares a progress summary with your teacher: '
+                          'lessons finished, quiz scores and words you often miss. '
+                          'Your individual quiz answers and dictionary searches are not shared.'
+                    // Syncing sends no progress to the classroom server, but a
+                    // verified account's progress is backed up to its own
+                    // online backup (Firestore, D2 revised), so this note must
+                    // not say progress never leaves the phone.
+                    : 'Syncing only downloads lessons and dictionary entries; '
+                          'it sends nothing to your teacher. Your progress is '
+                          'backed up to your own LearnLite account so it comes '
+                          'back if you reinstall the app.',
+              ),
               key: const ValueKey('progress-sharing-note'),
               style: theme.textTheme.bodySmall?.copyWith(color: AppColors.gray),
             ),
@@ -547,13 +575,21 @@ class _ServerSyncCardState extends State<ServerSyncCard> {
               key: const ValueKey('sync-progress'),
               label: _progress?.label ?? 'Checking the classroom server',
               value: _progress?.fraction,
-              detail: _progress?.detail,
+              detail: switch (_progress) {
+                final progress? when progress.detail != null => context.tr(
+                  progress.total == 1
+                      ? '{done} of {total} file'
+                      : '{done} of {total} files',
+                  {'done': progress.done, 'total': progress.total},
+                ),
+                _ => null,
+              },
             ),
           ],
           if (_message != null) ...[
             const SizedBox(height: 10),
             Text(
-              _message!,
+              _result?.localizedSummary(context.tr) ?? context.tr(_message!),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: _failed ? AppColors.primary : AppColors.success,
                 fontWeight: FontWeight.w600,

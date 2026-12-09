@@ -5,11 +5,37 @@ LearnLite has three parts. Only Firebase Authentication is in the cloud.
 | Part | Runs on | Needs the Internet? |
 |---|---|---|
 | Student app (Android APK) | Learners' phones | Only for sign-in and registration. Lessons, vocabulary, dictionary, quizzes, progress and downloaded PDFs work offline (SQLite on the phone). |
-| Classroom server (`backend/`, FastAPI + Ollama `qwen2.5:3b`) | The classroom computer | No. It verifies Firebase ID tokens with Google's public keys (cached), so the first start needs the Internet once. |
+| Classroom server (`backend/`, FastAPI + Ollama `qwen2.5:3b`) | The classroom computer | **Yes, for sign-in checks.** The Tutor model runs locally, but every Tutor, content-sync and admin request checks the Firebase ID token with Google (see "Internet needed for sign-in checks" below). |
 | Admin interface (Flutter web build of `mobile/`) | A browser, normally on the classroom computer | Firebase sign-in only. |
-| Firebase Authentication (`learnlite-f1dd5`) | Google | Yes. Firestore is not used; its rules deny everything (`firestore.rules`). |
+| Firebase Authentication and Cloud Firestore (`learnlite-f1dd5`) | Google | Yes. Firestore holds only each verified account's learner backup (`learner_backups/{uid}`, owner-only); its rules deny everything else (`firestore.rules`, D2 revised 2026-12-05). |
 
 ## 1. Local classroom deployment (supported)
+
+### Internet needed for sign-in checks (corrected 2026-12-05)
+
+The AI Tutor, content sync and the admin are not fully offline, even on the
+classroom Wi-Fi:
+
+- **Classroom computer:** every request is checked against the learner's
+  Firebase ID token, and that check needs Google. Without a service-account
+  file the server fetches Google's public signing keys for each check (it
+  keeps no copy). With one (`FIREBASE_ADMIN_CREDENTIALS`, which `-Tunnel`
+  requires) the keys are cached, but the revoked-token lookup still calls
+  Google every time. If the computer has no Internet, these requests fail
+  with HTTP 503 "The LearnLite server cannot check your sign-in right now
+  because it cannot reach Google…" (before 2026-12-05 this was a misleading
+  401 "The Firebase ID token is invalid.").
+- **Phone:** a Firebase ID token lasts about an hour. The app reuses it and
+  renews it shortly before it expires; renewing needs the Internet. A phone
+  that stays offline loses the Tutor within about an hour of its last
+  renewal and shows "Check your internet connection". Lessons, vocabulary,
+  the dictionary, quizzes and progress keep working offline.
+
+So both the classroom computer and the phones need the Internet at least
+from time to time for the Tutor. This follows from Firebase sign-in (D6: the
+Tutor is local-network AI, not offline AI).
+
+### Steps
 
 1. On the classroom computer, once: install Ollama and run
    `ollama pull qwen2.5:3b`. Then start the server:
@@ -195,10 +221,11 @@ rights):
 8. Build the phone app for both addresses:
    `powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\build_classroom_apk.ps1 -RemoteUrl https://tutor.<DOMAIN>`
 
-Limits: the classroom computer must be on and online; it answers about one
-Tutor reply at a time. Without the Internet, a phone can still use the
-classroom Wi-Fi address while its Firebase sign-in token is valid (up to an
-hour after it was last refreshed online).
+Limits: the classroom computer must be on and online (it needs Google to
+check sign-ins); it answers about one Tutor reply at a time. A phone without
+the Internet can still use the classroom Wi-Fi address while its Firebase
+sign-in token is valid (up to about an hour after it was last renewed
+online), and only while the classroom computer itself is online.
 
 Rollback: `cloudflared service uninstall` (administrator) stops all Internet
 access at once; Wi-Fi phones keep working. `install_autostart.ps1

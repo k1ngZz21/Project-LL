@@ -9,6 +9,7 @@ import '../../core/app_log.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/startup/startup_progress.dart';
 import '../../widgets/startup_screen.dart';
+import '../../core/localization/app_language.dart';
 
 /// After the one shared LearnLite sign-in, sends the account to its
 /// dashboard: administrators (Super Admin, Admin, Analyst, ...) to the admin
@@ -26,10 +27,16 @@ class RoleRouter extends StatefulWidget {
     required this.roleClient,
     required this.adminStoreFactory,
     this.startup,
+    this.roleUnavailableReason,
     super.key,
   });
 
   final String uid;
+
+  /// Why [roleClient] is null because of this build's configuration (for
+  /// example a missing classroom server address), or null when there is no
+  /// such problem. Logged and shown once in Settings; routing is unchanged.
+  final String? roleUnavailableReason;
   final Widget learnerView;
 
   /// Null when this build has no usable classroom server address.
@@ -56,6 +63,15 @@ class _RoleRouterState extends State<RoleRouter> {
     AdminAccess.clear();
     final client = widget.roleClient;
     if (client == null || !client.isConfigured) {
+      final reason =
+          widget.roleUnavailableReason ??
+          (client != null
+              ? 'The classroom server is not configured in this build.'
+              : null);
+      if (reason != null) {
+        appLog('LearnLite: role check skipped: $reason');
+        AdminAccess.roleCheckUnavailable.value = reason;
+      }
       _mode = _Mode.learner;
       widget.startup?.skip(StartupProgress.role);
     } else {
@@ -114,7 +130,7 @@ class _RoleRouterState extends State<RoleRouter> {
         if (!mounted) return;
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(
-            content: Text(
+            content: TrText(
               'The admin dashboard could not be opened. Check your '
               'connection and try again.',
             ),
@@ -198,7 +214,7 @@ class _AdminBanner extends StatelessWidget {
             TextButton.icon(
               onPressed: onLearnerView,
               icon: const Icon(Icons.school_rounded, size: 18),
-              label: const Text('Learner view'),
+              label: const TrText('Learner view'),
             ),
           ],
         ),
