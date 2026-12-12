@@ -19,5 +19,9 @@
   },
   "observability": {
     "enabled": true
-  }
+  },
+  // Pushes to branches other than main run `npx wrangler preview`, which
+  // refuses to run without this block. It can stay empty: the assets and
+  // build settings above apply to Previews too, and there are no bindings.
+  "previews": {}
 }

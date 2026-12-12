@@ -124,8 +124,9 @@ Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
 The web app (learner and administrator sign-in at `/`, the same app at
 `/admin`) is also deployed by Cloudflare Workers Builds, which is connected to
 this repository in the Cloudflare dashboard (project `project-ll`). A push to
-`main` deploys to production; a push to another branch uploads a preview
-version only.
+`main` deploys to production (`npx wrangler deploy`); a push to another
+branch creates a Preview only (`npx wrangler preview`, which needs the
+`previews` block in `wrangler.jsonc`, even when it is empty).
 
 How it works:
 
