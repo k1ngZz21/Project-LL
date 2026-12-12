@@ -63,7 +63,7 @@ No recorded pronunciation audio is bundled.
 | Cloud database | Firestore `learner_backups/{uid}`: each account's profile and progress backup, owner-only; everything else denied | `firestore.rules`, `mobile/lib/core/learner_cloud_store.dart`, `mobile/lib/core/learner_backup.dart` |
 | Classroom server | Python FastAPI app run with uvicorn, its own SQLite file | `backend/learnlite_api/` |
 | AI model | Ollama with `qwen2.5:3b`, on the classroom computer | `backend/learnlite_api/main.py` (settings `OLLAMA_*`) |
-| Web hosting options | Firebase Hosting (Cloudflare removed 2026-12-09, Vercel removed 2026-12-12) | `firebase.json` |
+| Web hosting options | Firebase Hosting and Cloudflare Workers (Vercel removed 2026-12-12) | `firebase.json`, `wrangler.jsonc` |
 | Android build | Gradle (Kotlin DSL), app ID `com.innobytes.learnlite` | `mobile/android/app/build.gradle.kts` |
 
 ---
@@ -355,8 +355,9 @@ cd mobile
 flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
 ```
 
-**Web deploys:** Firebase Hosting `mobile\tool\firebase_deploy.ps1` (Vercel and
-Cloudflare removed; see `docs/DEPLOYMENT.md`).
+**Web deploys:** Firebase Hosting `mobile\tool\firebase_deploy.ps1`; Cloudflare
+Workers Builds on push (`wrangler.jsonc`, `mobile\tool\cloudflare_build.sh`).
+Vercel removed. See `docs/DEPLOYMENT.md`.
 
 ### Test results from my run (2026-12-01)
 
