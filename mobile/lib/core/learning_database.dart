@@ -49,12 +49,13 @@ class LearningDatabase {
     return databaseOpener.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, _) async {
           await _createVersionOne(db);
           await _createVersionTwo(db);
           await _upgradeToThree(db);
+          await _upgradeToFour(db);
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 1 && newVersion >= 1) {
@@ -66,7 +67,17 @@ class LearningDatabase {
           if (oldVersion < 3 && newVersion >= 3) {
             await _upgradeToThree(db);
           }
+          if (oldVersion < 4 && newVersion >= 4) {
+            await _upgradeToFour(db);
+          }
         },
+        // An older app build installed over this one opens a newer
+        // database. Every upgrade only adds tables, columns and indexes
+        // (all IF NOT EXISTS), so the older build simply ignores what it
+        // does not know and nothing is dropped; reinstalling the newer
+        // build runs the upgrade again without harm. Never switch this to
+        // onDatabaseDowngradeDelete: it would erase the learner's progress.
+        onDowngrade: (db, oldVersion, newVersion) async {},
       ),
     );
   }
@@ -195,6 +206,29 @@ class LearningDatabase {
     ''');
   }
 
+  /// Version 4: the AI Tutor conversation, kept on the phone so a closed
+  /// screen, a lost connection or an app restart never loses it. Only
+  /// added; nothing existing changes.
+  Future<void> _upgradeToFour(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tutor_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'notice')),
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'done',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_tutor_messages_owner_conversation
+      ON tutor_messages(uid, conversation, archived, id)
+    ''');
+  }
+
   Future<void> _createVersionTwo(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS learning_progress (
@@ -309,13 +343,18 @@ class LearningDatabase {
   }) async {
     final db = await database;
     await db.transaction((txn) async {
+      // One batch per dataset: the dictionary alone has about 15,000 rows,
+      // and a database round trip per row made the first import slow. Each
+      // row is an UPDATE (no-op for a new row) followed by an INSERT that is
+      // ignored when the row already exists (unique `source_key`).
       Future<void> upsertRows(
         List<LocalVocabularyEntry> entries,
         String dataset,
       ) async {
+        final batch = txn.batch();
         for (final entry in entries) {
           final sourceKey = '$dataset:${entry.sourceFile}:${entry.sourceRow}';
-          final updated = await txn.rawUpdate(
+          batch.rawUpdate(
             'UPDATE vocabulary SET source_file = ?, source_row = ?, '
             'english = ?, bisaya = ?, subanen = ?, module = ?, topic = ?, '
             'variety = ?, alternate_forms = ?, source = ?, notes = ?, '
@@ -337,8 +376,7 @@ class LearningDatabase {
               sourceKey,
             ],
           );
-          if (updated > 0) continue;
-          await txn.insert('vocabulary', {
+          batch.insert('vocabulary', {
             'source_key': sourceKey,
             'source_file': entry.sourceFile,
             'source_row': entry.sourceRow,
@@ -354,11 +392,13 @@ class LearningDatabase {
             'notes': entry.notes,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
+        await batch.commit(noResult: true);
       }
 
       await upsertRows(catalog.vocabulary, 'vocabulary');
       await upsertRows(catalog.stillNeeded, 'still-needed');
       await upsertRows(catalog.starterList, 'starter-list');
+      await upsertRows(catalog.dictionary, 'dictionary');
       await txn.insert('app_metadata', {
         'key': 'vocabulary_source_row_counts_v1',
         'value': jsonEncode(catalog.sourceRowCounts),
@@ -391,6 +431,7 @@ class LearningDatabase {
     final vocabulary = <LocalVocabularyEntry>[];
     final stillNeeded = <LocalVocabularyEntry>[];
     final starterList = <LocalVocabularyEntry>[];
+    final dictionary = <LocalVocabularyEntry>[];
     for (final row in rows) {
       // Entries an admin deactivated are hidden everywhere learners look.
       if (row['is_active'] == 0) continue;
@@ -429,6 +470,8 @@ class LearningDatabase {
           stillNeeded.add(entry);
         case 'starter-list':
           starterList.add(entry);
+        case 'dictionary':
+          dictionary.add(entry);
       }
     }
 
@@ -446,12 +489,14 @@ class LearningDatabase {
       vocabulary: vocabulary,
       starterList: starterList,
       stillNeeded: stillNeeded,
+      dictionary: dictionary,
       sourceRowCounts: {
         'vocabulary': decodedCounts['vocabulary'] as int? ?? vocabulary.length,
         'still_needed':
             decodedCounts['still_needed'] as int? ?? stillNeeded.length,
         'starter_list':
             decodedCounts['starter_list'] as int? ?? starterList.length,
+        'dictionary': decodedCounts['dictionary'] as int? ?? dictionary.length,
       },
     );
   }
@@ -474,6 +519,7 @@ class LearningDatabase {
         'vocabulary_progress',
         'learning_history',
         'dictionary_searches',
+        'tutor_messages',
       ]) {
         await txn.delete(table, where: 'uid = ?', whereArgs: [uid]);
       }
@@ -486,6 +532,103 @@ class LearningDatabase {
     });
   }
 
+  /// Most Tutor messages loaded back into one conversation.
+  static const tutorChatLoadLimit = 200;
+
+  static String tutorDraftKey(String uid, String conversation) =>
+      'tutor_draft_v1:$conversation:$uid';
+
+  /// The conversation's messages, oldest first (the newest
+  /// [tutorChatLoadLimit]). Archived ("New conversation") ones are kept in
+  /// the database but not loaded.
+  Future<List<Map<String, Object?>>> tutorMessages(
+    String uid,
+    String conversation,
+  ) async {
+    final rows = await (await database).query(
+      'tutor_messages',
+      where: 'uid = ? AND conversation = ? AND archived = 0',
+      whereArgs: [uid, conversation],
+      orderBy: 'id DESC',
+      limit: tutorChatLoadLimit,
+    );
+    return rows.reversed.toList();
+  }
+
+  Future<int> addTutorMessage({
+    required String uid,
+    required String conversation,
+    required String role,
+    required String content,
+    required String status,
+  }) async {
+    final now = clock().toUtc().toIso8601String();
+    return (await database).insert('tutor_messages', {
+      'uid': uid,
+      'conversation': conversation,
+      'role': role,
+      'content': content,
+      'status': status,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+
+  /// Changes a message's status; only the owner's own rows.
+  Future<void> updateTutorMessageStatus(
+    String uid,
+    int id,
+    String status,
+  ) async {
+    await (await database).update(
+      'tutor_messages',
+      {'status': status, 'updated_at': clock().toUtc().toIso8601String()},
+      where: 'id = ? AND uid = ?',
+      whereArgs: [id, uid],
+    );
+  }
+
+  /// "New conversation": hides the messages from the Tutor screen without
+  /// deleting them.
+  Future<void> archiveTutorConversation(String uid, String conversation) async {
+    await (await database).update(
+      'tutor_messages',
+      {'archived': 1, 'updated_at': clock().toUtc().toIso8601String()},
+      where: 'uid = ? AND conversation = ? AND archived = 0',
+      whereArgs: [uid, conversation],
+    );
+  }
+
+  Future<String> tutorDraft(String uid, String conversation) async {
+    final rows = await (await database).query(
+      'app_metadata',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [tutorDraftKey(uid, conversation)],
+      limit: 1,
+    );
+    return rows.isEmpty ? '' : (rows.single['value'] as String? ?? '');
+  }
+
+  /// Keeps what the learner typed but has not sent; an empty draft is
+  /// removed.
+  Future<void> saveTutorDraft(
+    String uid,
+    String conversation,
+    String text,
+  ) async {
+    final db = await database;
+    final key = tutorDraftKey(uid, conversation);
+    if (text.trim().isEmpty) {
+      await db.delete('app_metadata', where: 'key = ?', whereArgs: [key]);
+    } else {
+      await db.insert('app_metadata', {
+        'key': key,
+        'value': text,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
   Future<Map<String, Object?>?> learner(String uid) async {
     final rows = await (await database).query(
       'learners',
@@ -496,15 +639,59 @@ class LearningDatabase {
     return rows.isEmpty ? null : rows.first;
   }
 
+  /// A profile left by a sign-up that was never used: no avatar, no XP and
+  /// no finished lesson. Its username is not held against new accounts.
+  static const _abandonedProfile =
+      'avatar_completed = 0 AND xp = 0 AND NOT EXISTS ('
+      'SELECT 1 FROM lesson_completions c WHERE c.uid = learners.uid)';
+
   Future<bool> usernameAvailable(String username) async {
     final rows = await (await database).query(
       'learners',
       columns: ['uid'],
-      where: 'username = ? COLLATE NOCASE',
+      where: 'username = ? COLLATE NOCASE AND NOT ($_abandonedProfile)',
       whereArgs: [username.trim()],
       limit: 1,
     );
     return rows.isEmpty;
+  }
+
+  /// Renames a never-used profile that holds [username], so a new account
+  /// on this phone can take it. The old profile keeps its data and gets a
+  /// placeholder name; nothing is deleted.
+  Future<void> releaseAbandonedUsername(String username) async {
+    final db = await database;
+    final rows = await db.query(
+      'learners',
+      columns: ['uid'],
+      where: 'username = ? COLLATE NOCASE AND $_abandonedProfile',
+      whereArgs: [username.trim()],
+    );
+    for (final row in rows) {
+      final uid = row['uid']! as String;
+      await db.update(
+        'learners',
+        {
+          'username': 'learner_$uid',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        where: 'uid = ?',
+        whereArgs: [uid],
+      );
+    }
+  }
+
+  /// The email of the account that uses [username] on this phone, so
+  /// learners can log in with either. Null when no such profile is saved.
+  Future<String?> emailForUsername(String username) async {
+    final rows = await (await database).query(
+      'learners',
+      columns: ['email'],
+      where: "username = ? COLLATE NOCASE AND email != ''",
+      whereArgs: [username.trim()],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['email'] as String?;
   }
 
   Future<void> createLearner({
@@ -998,7 +1185,7 @@ class LearningDatabase {
     if (stored.isNotEmpty && stored.single['value'] == fingerprint) {
       return false;
     }
-    final catalog = await repository.load();
+    final catalog = await repository.load(includeDictionary: false);
     final seeds = buildWorkbookModules([
       ...catalog.vocabulary,
       ...catalog.starterList,
@@ -1368,21 +1555,28 @@ class LearningDatabase {
       whereArgs: [uid],
     )).firstOrNull;
 
-    int count(List<Map<String, Object?>> rows) => (rows.first['n'] as int?) ?? 0;
-    final lessonsCompleted = count(await db.rawQuery(
-      'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
-      [uid],
-    ));
-    final quizAttempts = count(await db.rawQuery(
-      'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
-      [uid],
-    ));
+    int count(List<Map<String, Object?>> rows) =>
+        (rows.first['n'] as int?) ?? 0;
+    final lessonsCompleted = count(
+      await db.rawQuery(
+        'SELECT COUNT(*) AS n FROM lesson_completions WHERE uid = ?',
+        [uid],
+      ),
+    );
+    final quizAttempts = count(
+      await db.rawQuery(
+        'SELECT COUNT(*) AS n FROM quiz_results WHERE uid = ?',
+        [uid],
+      ),
+    );
     // Average of each lesson's best score: what the learner can do now.
-    final average = (await db.rawQuery(
-      'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
-      'WHERE uid = ? GROUP BY module_id, lesson_index)',
-      [uid],
-    )).first['avg'] as num?;
+    final average =
+        (await db.rawQuery(
+              'SELECT AVG(best) AS avg FROM (SELECT MAX(score) AS best FROM quiz_results '
+              'WHERE uid = ? GROUP BY module_id, lesson_index)',
+              [uid],
+            )).first['avg']
+            as num?;
 
     final serverIdByLocal = <int, int>{};
     for (final row in await db.query(
@@ -1394,7 +1588,9 @@ class LearningDatabase {
         (row['key']! as String).substring(serverModuleKeyPrefix.length),
       );
       final localId = int.tryParse(row['value']! as String);
-      if (serverId != null && localId != null) serverIdByLocal[localId] = serverId;
+      if (serverId != null && localId != null) {
+        serverIdByLocal[localId] = serverId;
+      }
     }
     final modules = await db.rawQuery(
       'SELECT m.id, m.title, '
@@ -1423,20 +1619,31 @@ class LearningDatabase {
       if (responses is! List) continue;
       for (final r in responses) {
         if (r is! Map) continue;
-        final word = r['english'], selected = r['selected_answer'], correct = r['correct_answer'];
-        if (word is! String || word.trim().isEmpty || correct is! String) continue;
+        final word = r['english'],
+            selected = r['selected_answer'],
+            correct = r['correct_answer'];
+        if (word is! String || word.trim().isEmpty || correct is! String) {
+          continue;
+        }
         if (selected == correct) continue;
         final key = (_clip(word, 120), _clip(correct, 120));
         misses[key] = (misses[key] ?? 0) + 1;
       }
     }
     final topMissed = misses.entries.toList()
-      ..sort((a, b) => b.value != a.value ? b.value - a.value : a.key.$1.compareTo(b.key.$1));
+      ..sort(
+        (a, b) => b.value != a.value
+            ? b.value - a.value
+            : a.key.$1.compareTo(b.key.$1),
+      );
 
-    final lastActive = (await db.rawQuery(
-      'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
-      [uid],
-    )).first['at'] as String? ?? learner?['last_login'] as String?;
+    final lastActive =
+        (await db.rawQuery(
+              'SELECT MAX(created_at) AS at FROM learning_history WHERE uid = ?',
+              [uid],
+            )).first['at']
+            as String? ??
+        learner?['last_login'] as String?;
 
     return {
       'display_name': _clip((learner?['full_name'] as String?) ?? '', 120),
@@ -1449,7 +1656,10 @@ class LearningDatabase {
       'vocabulary_quizzes': vocabularyQuizzes.length,
       'last_active_at': lastActive,
       'modules': [
-        for (final m in modules.where((m) => (m['title']! as String).trim().isNotEmpty).take(200))
+        for (final m
+            in modules
+                .where((m) => (m['title']! as String).trim().isNotEmpty)
+                .take(200))
           {
             'title': _clip(m['title']! as String, 160),
             'server_module_id': serverIdByLocal[m['id']! as int],

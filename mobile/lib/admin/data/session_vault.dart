@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'session_vault_platform_stub.dart'
+    if (dart.library.js_interop) 'session_vault_platform_web.dart' as platform;
+
 /// What is kept on the device so a still-valid admin session can be resumed
 /// after the page reloads. Restoring never trusts this record on its own:
 /// Firebase must still hold the same signed-in account (the firebase_auth
@@ -81,7 +84,12 @@ abstract class SessionVault {
   Future<void> clear();
 }
 
-/// Browser storage (localStorage on the web) via shared_preferences, which
+/// The vault the admin console uses on this platform: the browser tab's
+/// sessionStorage on the web ([platform.platformSessionVault]), app-private
+/// storage elsewhere.
+SessionVault defaultSessionVault() => platform.platformSessionVault();
+
+/// App storage via shared_preferences (localStorage on the web), which
 /// the app already uses. The record holds only the server session secret,
 /// which is useless without the Firebase sign-in of the same account, is
 /// limited by the server's idle and maximum session time, and can be

@@ -7,6 +7,7 @@ Run from the `backend` folder:  python -m unittest discover -s tests -v
 """
 
 import sqlite3
+import time
 import tempfile
 from contextlib import closing
 import unittest
@@ -35,7 +36,8 @@ ACCOUNTS = {
 def _claims(token: str) -> dict:
     if token not in ACCOUNTS:
         raise ValueError("bad token")
-    return ACCOUNTS[token]
+    # A fresh sign-in, as after typing the password (admin sessions need one).
+    return {"auth_time": int(time.time()), **ACCOUNTS[token]}
 
 
 def _report(**overrides) -> dict:

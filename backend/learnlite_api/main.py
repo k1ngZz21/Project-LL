@@ -26,6 +26,8 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import admin_security
+from . import learner_security
+from . import online_provider as online
 from .ollama_service import OllamaSupervisor
 
 
@@ -48,6 +50,36 @@ ALLOWED_RESOURCE_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+
+
+def _matches_file_type(suffix: str, content: bytes) -> bool:
+    """True when the file starts with the signature its extension promises.
+
+    Uploads are served back with the media type of their extension, so a
+    renamed file (for example HTML saved as .png) is refused here instead of
+    being stored under a type it does not have.
+    """
+    head = content[:16]
+    if suffix == ".pdf":
+        return head.startswith(b"%PDF-")
+    if suffix == ".mp3":
+        # An ID3 tag, or straight into an MPEG audio frame (11 sync bits).
+        return head.startswith(b"ID3") or (
+            len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+        )
+    if suffix == ".wav":
+        return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if suffix == ".webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if suffix == ".m4a":
+        return head[4:8] == b"ftyp"
+    if suffix == ".ogg":
+        return head.startswith(b"OggS")
+    if suffix == ".png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if suffix in {".jpg", ".jpeg"}:
+        return head.startswith(b"\xff\xd8\xff")
+    return False
 
 
 @dataclass(frozen=True)
@@ -169,6 +201,34 @@ class Settings:
     tutor_ip_requests_per_minute: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_IP_PER_MINUTE", "60"))
     )
+    # Seconds since the Firebase sign-in within which an admin session may
+    # start (admin_security.py); clamped to 60..3600.
+    admin_reauth_seconds: int = field(
+        default_factory=lambda: int(
+            os.getenv("LEARNLITE_ADMIN_REAUTH_SECONDS", str(admin_security.DEFAULT_REAUTH_SECONDS))
+        )
+    )
+    # Requests per minute from one address to the admin routes (/admin/*).
+    # Generous for people using the console; it slows bulk downloading with
+    # a stolen session. 0 turns it off.
+    admin_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_ADMIN_PER_MINUTE", "300"))
+    )
+    # Requests per minute from one learner account to the signed-in learner
+    # routes (sync, media, reports, certificates; the Tutor has its own,
+    # lower limits). Counted per account, not per address: a whole class can
+    # reach the server from one address (school network, tunnel), and one
+    # busy address must not lock the others out. A content sync downloads
+    # many files, so the default matches the media limit. 0 turns it off.
+    learner_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_LEARNER_PER_MINUTE", "600"))
+    )
+    # Checks per minute from one address on the legacy, signed-out
+    # /auth/username-availability route (only served with
+    # LEARNLITE_LEGACY_ROUTES). Slows listing which usernames exist.
+    username_checks_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_USERNAME_CHECKS_PER_MINUTE", "30"))
+    )
     tutor_max_concurrent: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_MAX_CONCURRENT", "2"))
     )
@@ -191,6 +251,68 @@ class Settings:
     # histories made the prompt slow to read on a CPU-only PC.
     tutor_history_chars: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_HISTORY_CHARS", "6000"))
+    )
+    # Peers allowed to tell the server the real client address in
+    # X-Forwarded-For. Empty by default: no reverse proxy runs in front of
+    # the server, so forwarded headers are ignored and nobody, not even a
+    # program on this computer, can fake the address the rate limits and
+    # the audit log see. List a proxy here only if one is added.
+    trusted_proxies: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            item.strip()
+            for item in os.getenv("LEARNLITE_TRUSTED_PROXIES", "").split(",")
+            if item.strip()
+        )
+    )
+    # Refuse to start unless revoked Firebase tokens can be detected (needs
+    # FIREBASE_ADMIN_CREDENTIALS). Turned on when the server is reachable
+    # from the Internet through the tunnel.
+    require_revocation_check: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_REQUIRE_REVOCATION_CHECK", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Local testing only: accept sign-ins from the Firebase Auth emulator
+    # named in FIREBASE_AUTH_EMULATOR_HOST. Emulator tokens are NOT signed,
+    # so the server refuses to start with that variable set unless this is
+    # on, and then only for an emulator on this computer
+    # (_check_auth_emulator).
+    allow_auth_emulator: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ALLOW_AUTH_EMULATOR", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Optional online Tutor through an OmniRoute gateway on this computer
+    # (online_provider.py). Off by default: the local Ollama Tutor needs no
+    # Internet and no provider key. Learners use it only by choosing it.
+    online_ai_enabled: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ONLINE_AI", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Must be a loopback address: the gateway is never reachable from outside.
+    omniroute_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "LEARNLITE_OMNIROUTE_URL", "http://127.0.0.1:20128/v1"
+        ).rstrip("/")
+    )
+    omniroute_model: str = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OMNIROUTE_MODEL", "")
+    )
+    # The gateway's own API key (not a provider key). Never logged or returned.
+    omniroute_api_key: str | None = field(
+        default_factory=lambda: os.getenv("LEARNLITE_OMNIROUTE_API_KEY") or None,
+        repr=False,
+    )
+    omniroute_connect_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("LEARNLITE_OMNIROUTE_CONNECT_TIMEOUT", "5"))
+    )
+    # Capped by OLLAMA_TIMEOUT_SECONDS: one question never waits longer than
+    # the app does, even when it falls back to Ollama.
+    omniroute_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("LEARNLITE_OMNIROUTE_TIMEOUT_SECONDS", "60"))
+    )
+    # "none": an online failure is shown to the learner (default).
+    # "ollama": the local Tutor answers instead, and the reply says so.
+    online_fallback: str = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ONLINE_FALLBACK", "none").strip().lower()
     )
 
 
@@ -254,6 +376,18 @@ class QuizQuestionInput(BaseModel):
     def answer_index_exists(self) -> "QuizQuestionInput":
         if self.correct_answer_index >= len(self.choices):
             raise ValueError("The correct answer index must refer to a choice.")
+        # Incomplete or duplicate choices would make the question unfair to
+        # grade (two identical answers, or a blank one).
+        seen: set[str] = set()
+        for choice in self.choices:
+            text = " ".join(choice.split())
+            if not text or len(text) > 300:
+                raise ValueError("Each answer choice needs 1 to 300 characters.")
+            if text.casefold() in seen:
+                raise ValueError("A question cannot have the same answer choice twice.")
+            seen.add(text.casefold())
+        if self.explanation is not None and not self.explanation:
+            self.explanation = None
         return self
 
 
@@ -270,6 +404,16 @@ class LessonInput(BaseModel):
     keywords: list[str] = Field(default_factory=list, max_length=30)
     quiz: list[QuizQuestionInput] = Field(default_factory=list, max_length=100)
 
+    @model_validator(mode="after")
+    def questions_are_unique(self) -> "LessonInput":
+        seen: set[str] = set()
+        for question in self.quiz:
+            key = " ".join(question.question.split()).casefold()
+            if key in seen:
+                raise ValueError("A lesson cannot have the same quiz question twice.")
+            seen.add(key)
+        return self
+
 
 class ModuleInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -277,6 +421,9 @@ class ModuleInput(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     description: str = Field(min_length=1, max_length=4000)
     lessons: list[LessonInput] = Field(min_length=1, max_length=500)
+    # The module's updated_at when the admin opened it. When sent, a save over
+    # someone else's newer change is refused (409) instead of overwriting it.
+    expected_updated_at: str | None = Field(default=None, max_length=64)
 
 
 class PublicationUpdate(BaseModel):
@@ -478,6 +625,14 @@ def initialize_db(path: Path) -> None:
         connection.executescript(SCHEMA)
 
 
+def initialize_databases(path: Path) -> None:
+    """Every table the server uses, in dependency order. Run at startup;
+    never drops or rewrites existing data."""
+    initialize_db(path)
+    admin_security.initialize(path)
+    learner_security.initialize(path)
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -532,6 +687,60 @@ def firebase_auth(settings: Settings) -> Any:
     return auth
 
 
+AUTH_EMULATOR_REFUSED = (
+    "Sign-in checks are off: FIREBASE_AUTH_EMULATOR_HOST is set on the "
+    "server. Remove it, or set LEARNLITE_ALLOW_AUTH_EMULATOR for local tests."
+)
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+def _auth_emulator_host() -> str:
+    """FIREBASE_AUTH_EMULATOR_HOST, read when used (as Firebase Admin does)."""
+    return os.getenv("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
+
+
+def _check_auth_emulator(settings: Settings) -> None:
+    """Refuses to start when Firebase Admin would accept unsigned tokens.
+
+    With FIREBASE_AUTH_EMULATOR_HOST set, Firebase Admin verifies ID tokens
+    without checking their signature, so anyone could sign in as anyone.
+    That is allowed only for local tests: LEARNLITE_ALLOW_AUTH_EMULATOR on,
+    the emulator on this computer, and not in the Internet setup
+    (LEARNLITE_REQUIRE_REVOCATION_CHECK)."""
+    host = _auth_emulator_host()
+    if not host:
+        if settings.allow_auth_emulator:
+            logger.warning(
+                "LEARNLITE_ALLOW_AUTH_EMULATOR is on but FIREBASE_AUTH_EMULATOR_HOST "
+                "is not set; real Firebase sign-ins are checked as usual."
+            )
+        return
+    problem = None
+    if not settings.allow_auth_emulator:
+        problem = (
+            "FIREBASE_AUTH_EMULATOR_HOST is set, so Firebase Admin would accept "
+            "unsigned sign-in tokens. Remove it (production) or also set "
+            "LEARNLITE_ALLOW_AUTH_EMULATOR=true (local tests only)."
+        )
+    elif host.rpartition(":")[0] not in LOOPBACK_HOSTS:
+        problem = (
+            "FIREBASE_AUTH_EMULATOR_HOST must name an emulator on this computer "
+            "(127.0.0.1:<port> or localhost:<port>)."
+        )
+    elif settings.require_revocation_check:
+        problem = (
+            "The Firebase Auth emulator cannot be used with "
+            "LEARNLITE_REQUIRE_REVOCATION_CHECK (the Internet setup)."
+        )
+    if problem:
+        logger.error(problem)
+        raise RuntimeError(problem)
+    logger.warning(
+        "TEST MODE: sign-ins come from the Firebase Auth emulator at %s and are "
+        "not signed. Never use this server with real learners.", host
+    )
+
+
 def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     """Verifies a Firebase ID token and returns its claims.
 
@@ -541,6 +750,12 @@ def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     public signing keys instead: signature, audience (the Firebase project),
     issuer, expiry and subject. Raises ValueError for an invalid token.
     """
+    if _auth_emulator_host():
+        # Firebase Admin reads FIREBASE_AUTH_EMULATOR_HOST itself and then
+        # skips the signature check. Never let that happen by accident.
+        if not settings.allow_auth_emulator:
+            raise HTTPException(status_code=503, detail=AUTH_EMULATOR_REFUSED)
+        return firebase_auth(settings).verify_id_token(token, check_revoked=True)
     if settings.firebase_admin_credentials:
         return firebase_auth(settings).verify_id_token(token, check_revoked=True)
 
@@ -564,6 +779,49 @@ def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     return {**claims, "uid": subject}
 
 
+SIGN_IN_CHECK_UNAVAILABLE = (
+    "The LearnLite server cannot check your sign-in right now because it "
+    "cannot reach Google. Check the classroom computer's internet connection "
+    "and try again."
+)
+
+
+def _is_sign_in_service_unreachable(error: Exception) -> bool:
+    """True when the token could not be checked because Google could not be
+    reached (signing keys or the revoked-token lookup), not because the token
+    is bad. Verifying any Firebase ID token needs Google: the public signing
+    keys, and with a service-account file also the revocation lookup."""
+    from google.auth import exceptions as google_exceptions
+
+    if isinstance(error, google_exceptions.TransportError):
+        return True
+    try:
+        from firebase_admin import auth as firebase_admin_auth
+        from firebase_admin import exceptions as firebase_exceptions
+    except ImportError:  # pragma: no cover - firebase-admin is a requirement
+        return False
+    return isinstance(
+        error,
+        (
+            firebase_admin_auth.CertificateFetchError,
+            firebase_exceptions.UnavailableError,
+            firebase_exceptions.DeadlineExceededError,
+        ),
+    )
+
+
+def _firebase_account_refusal(error: Exception) -> tuple[bool, bool]:
+    """(account disabled, token revoked) for a Firebase Admin error."""
+    try:
+        from firebase_admin import auth as firebase_admin_auth
+    except ImportError:  # pragma: no cover - firebase-admin is a requirement
+        return False, False
+    return (
+        isinstance(error, firebase_admin_auth.UserDisabledError),
+        isinstance(error, firebase_admin_auth.RevokedIdTokenError),
+    )
+
+
 def get_current_uid(request: Request) -> str:
     settings: Settings = request.app.state.settings
     if not settings.firebase_enabled:
@@ -577,6 +835,24 @@ def get_current_uid(request: Request) -> str:
     except HTTPException:
         raise
     except Exception as error:
+        # A disabled Firebase account (deactivated learner) or a revoked
+        # token: only detected with a service-account file (check_revoked).
+        disabled, revoked = _firebase_account_refusal(error)
+        if disabled:
+            raise learner_security.deactivated_error() from error
+        if revoked:
+            raise HTTPException(
+                status_code=401, detail="Your sign-in has ended. Sign in again."
+            ) from error
+        # Google unreachable is a server problem (503), not a bad token. A 401
+        # here made the app refresh the token and then show "The Firebase ID
+        # token is invalid." on a classroom computer without Internet.
+        if _is_sign_in_service_unreachable(error):
+            logger.warning(
+                "Sign-in check failed: Google could not be reached (%s).",
+                type(error).__name__,
+            )
+            raise HTTPException(status_code=503, detail=SIGN_IN_CHECK_UNAVAILABLE) from error
         raise HTTPException(status_code=401, detail="The Firebase ID token is invalid.") from error
     # A token without the claim is treated as unverified.
     if decoded.get("email_verified") is not True:
@@ -695,7 +971,11 @@ def _module_data(
         "completed_lessons": len(completed_indices),
         "last_lesson_index": last_lesson_index,
         "lessons": returned_lessons,
-        **({"is_published": bool(module["is_published"])} if admin else {}),
+        **(
+            {"is_published": bool(module["is_published"]), "updated_at": module["updated_at"]}
+            if admin
+            else {}
+        ),
     }
 
 
@@ -1063,6 +1343,122 @@ SMALL_TALK_RULE = (
     "suggest the Dictionary."
 )
 
+# How the Tutor teaches in a free conversation. Kept short: a small model
+# follows a few plain rules better than many.
+TEACHING_RULE = (
+    "\n\nTeach like a patient tutor: explain step by step, define any new term, "
+    "and give one short practical example. When it fits, end by offering a "
+    "short practice question. If the learner says they do not understand, "
+    "explain your previous answer again in simpler words with one small example."
+)
+
+# The learner asked for a Subanen word and the workbook lists it: the answer is
+# that word and its review note, nothing more (no examples or practice that a
+# small model fills with invented Subanen).
+VOCAB_ANSWER_RULE = (
+    "\n\nThe learner is asking for a Subanen word or phrase from the list below. "
+    "Reply with only the one full answer sentence written like the example "
+    "above, then the note in brackets. Do not "
+    "add examples, practice, explanations, greetings or any other sentence."
+)
+
+
+def no_word_rule(language: str) -> str:
+    """A Subanen question with no workbook word: one fixed reply."""
+    return (
+        "\n\nIf the learner asks how to say a word or phrase in Subanen, reply "
+        f'exactly: "{NO_VERIFIED_WORD.get(language, NO_VERIFIED_WORD["English"])}" '
+        "and nothing else. Never say that Subanen has no word for something."
+    )
+
+
+def cut_after_note(content: str, note: str, forms: set[str] | frozenset[str] = frozenset()) -> str:
+    """A workbook-word answer that ends with "(<note>)" and nothing after it.
+
+    The model sometimes copies the list label "(Pending review)" or leaves
+    the note out; both become the full note, so every answer names the
+    fluent-speaker review. Without a note, the reply is cut after the
+    sentence that gives the Subanen word, and the note is added there.
+    """
+    content = re.sub(r"\(\s*pending review[^)]*\)", f"({note})", content, flags=re.IGNORECASE)
+    match = re.search(r"\(\s*" + re.escape(note) + r"\s*\)\.?", content, re.IGNORECASE)
+    if match:
+        return content[: match.end()].strip()
+    lowered = content.lower()
+    starts = [lowered.find(form.lower()) for form in forms if form and form.lower() in lowered]
+    if starts:
+        end = re.search(r"[.!?](?=\s|$)", content[min(starts):])
+        if end:
+            sentence = content[: min(starts) + end.start()].rstrip()
+            return f"{sentence} ({note})."
+    return f"{content.rstrip()} ({note})"
+
+
+# A question that matched no LearnLite material and does not mention Subanen
+# ("Explain photosynthesis"). Without this the small model answered every
+# such question with "Subanen has no word for that" instead of explaining.
+GENERAL_RULE = (
+    "\n\nThis question is not about Subanen and no LearnLite lesson covers it. "
+    "Answer it directly as a short general explanation in simple words. Do not "
+    "mention Subanen, the Dictionary or missing words."
+)
+
+# Part of every Tutor system message, in every mode (small talk, lessons,
+# general questions): learners may be children.
+SAFETY_RULE = (
+    "Learners may be children: keep answers age-appropriate, and kindly decline "
+    "harmful or adult topics and suggest asking a teacher.\n"
+)
+
+# Pieces of the learner's own LearnLite lessons that match the question, found
+# on the device and sent with it. "lesson" was published by the teacher;
+# "workbook" comes from the bundled workbook and is pending review.
+PASSAGE_SOURCES = ("lesson", "workbook")
+MAX_PASSAGES = 3
+PASSAGE_RULE = (
+    "\n\nAnswer from the LearnLite lesson material below. Start with "
+    "\"From your lessons:\" and explain it in your own simple words. Do not add "
+    "any Subanen word or translation that is not written in the material, and "
+    "do not give example words or phrases in quotes unless they are written in it. "
+    "Material marked workbook is pending review by a fluent speaker. If the "
+    "material does not cover something, you may add one short general "
+    "explanation and say it is general.\n"
+)
+
+
+def passage_lines(passages: Any) -> tuple[list[str], str, str]:
+    """Prompt lines for an optional `passages` list, its text and titles.
+
+    Raises HTTPException(422) for a malformed list. The text is what the
+    reply may quote (see guard_subanen_words); double quotes are removed so a
+    passage cannot close a quoted string in the prompt.
+    """
+    if passages is None:
+        return [], "", ""
+    if not isinstance(passages, list) or len(passages) > MAX_PASSAGES:
+        raise HTTPException(status_code=422, detail="Send at most 3 lesson passages.")
+    lines, texts, titles = [], [], []
+    for number, item in enumerate(passages, start=1):
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="Lesson passages must be objects.")
+        title, text, source = item.get("title"), item.get("text"), item.get("source")
+        if not isinstance(title, str) or not 0 < len(title.strip()) <= 80:
+            raise HTTPException(status_code=422, detail="A passage title must be 1 to 80 characters.")
+        if not isinstance(text, str) or not 0 < len(text.strip()) <= 800:
+            raise HTTPException(status_code=422, detail="A passage must be 1 to 800 characters.")
+        if source not in PASSAGE_SOURCES:
+            raise HTTPException(status_code=422, detail="A passage source must be lesson or workbook.")
+        title = " ".join(title.replace('"', "").split())
+        text = " ".join(text.replace('"', "'").split())
+        if not title or not text:
+            raise HTTPException(status_code=422, detail="Lesson passages must contain text.")
+        label = "teacher's lesson" if source == "lesson" else "workbook, pending review"
+        lines.append(f"[{number}] {title} ({label}): {text}")
+        texts.append(text)
+        titles.append(title)
+    return lines, " ".join(texts), " ".join(titles)
+
+
 # How much to explain at each learner level (the app works the level out from
 # the learner's own quiz results). Optional on every Tutor request.
 TUTOR_LEVELS = ("beginner", "intermediate", "advanced")
@@ -1176,7 +1572,9 @@ PENDING_NOTE = {
 }
 
 
-def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
+def tutor_system_message(
+    language: str, has_workbook_words: bool = True, has_lesson_material: bool = False
+) -> str:
     reply_rule = (
         "Reply in English."
         if language == "English"
@@ -1196,10 +1594,12 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
             else ""
         )
         + "\nKeep every answer short and simple: at most five sentences or a short "
-        "list, in words a student understands.\n"
-        "Subanen: never invent Subanen words, translations, meanings, word parts, "
+        "list, in words a student understands. Write plain text: no Markdown, "
+        "no # headings, no hashtags, no asterisks.\n"
+        + SAFETY_RULE
+        + "Subanen: never invent Subanen words, translations, meanings, word parts, "
         "grammar, pronunciation or cultural facts. Use only Subanen words listed "
-        "below from the learner's workbook, quoted exactly. The Subanen word is the "
+        "below from the learner's workbook or lessons, quoted exactly. The Subanen word is the "
         "one after \"Subanen\" in the list, never the English or Cebuano meaning. "
         + (
             "Answer with a full sentence like: "
@@ -1210,6 +1610,13 @@ def tutor_system_message(language: str, has_workbook_words: bool = True) -> str:
             if has_workbook_words
             # Showing the answer pattern with no word to fill it made the small
             # model invent a Subanen word for questions like "what is a flashcard".
+            # Lesson material without workbook words gets no pattern either.
+            else "No workbook words were found for this question. Do not write any "
+            "Subanen word unless it appears in the LearnLite lesson material below; "
+            "then quote it exactly. If the learner asks for one that is not there, "
+            "say you do not have a verified Subanen form yet and suggest the "
+            "Dictionary or a fluent speaker.\n"
+            if has_lesson_material
             else "No workbook words were found for this question, so do not write "
             "any Subanen word at all. If the learner asks for one, say you do not "
             "have a verified Subanen form yet and suggest the Dictionary or a "
@@ -1230,7 +1637,11 @@ NO_VERIFIED_WORD = {
 }
 
 _QUOTED = re.compile(r'"([^"\n]{1,60})"')
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+# Titles such as "Mr." do not end a sentence: splitting there cut a quote in
+# two ('say "Kamatay, Mr. Lopez."'), so the guard never saw it whole.
+_SENTENCE_BREAK = re.compile(
+    r"(?<!\bMr\.)(?<!\bMrs\.)(?<!\bMs\.)(?<!\bDr\.)(?<!\bSt\.)(?<=[.!?])\s+|\n+"
+)
 _SUBANEN_LABEL = re.compile(r"\bsubanen\s*[:=–—-]\s*([^\"\n.!?(]{1,40})", re.IGNORECASE)
 
 
@@ -1274,6 +1685,8 @@ def guard_subanen_words(
     learner_text: str,
     language: str,
     plain_words: set[str] | frozenset[str] = frozenset(),
+    reference_text: str = "",
+    strict: bool = False,
 ) -> str:
     """Drops sentences that quote a Subanen form the model was not given.
 
@@ -1286,11 +1699,17 @@ def guard_subanen_words(
     Plain language is a quote whose words are all everyday English words,
     or [plain_words] (words of the learner's messages, the English workbook
     meanings and the lesson title), so
-    quoted examples and learner phrases are not cut out.
+    quoted examples and learner phrases are not cut out. A quote found in
+    [reference_text] (the lesson passages sent with the question) is kept
+    too: it is LearnLite material, not an invented word. With [strict] (lesson
+    passages were sent), a sentence is dropped for an unknown quote even when
+    it does not say "Subanen": the model tended to quote made-up words as
+    examples of the lesson.
     """
     forms = {_norm(item) for item in subanen_forms if item.strip()}
     known = forms | {_norm(item) for item in other_allowed if item.strip()}
     learner = _norm(_straight_quotes(learner_text))
+    reference = _norm(reference_text)
     # English only: a Cebuano or Filipino phrase passed off as Subanen must
     # still be caught (the learner's own words are allowed separately).
     vocabulary = _PLAIN_ENGLISH | _ENGLISH_WORDS | {w.lower() for w in plain_words}
@@ -1311,8 +1730,16 @@ def guard_subanen_words(
             for item in _SUBANEN_LABEL.findall(sentence)
             if item.strip(" ,;()")
         ]
-        unknown = [q for q in quoted if q not in known and q not in learner and not plain(q)]
-        if "subanen" in sentence.lower() and unknown and not any(q in forms for q in quoted):
+        unknown = [
+            q
+            for q in quoted
+            if q not in known
+            and q not in learner
+            and not (reference and q in reference)
+            and not plain(q)
+        ]
+        names_subanen = strict or "subanen" in sentence.lower()
+        if names_subanen and unknown and not any(q in forms for q in quoted):
             dropped = True
             continue
         kept.append(sentence.strip())
@@ -1429,6 +1856,66 @@ class SlidingWindowLimiter:
         return None
 
 
+REQUEST_ID_HEADER = "X-Request-ID"
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+
+class RequestDeduplicator:
+    """Answers each learner's Tutor question once.
+
+    The app sends a fresh X-Request-ID with every question it sends and never
+    resends one automatically. A second request with an ID that is still
+    being answered, or was answered in the last `ttl` seconds, is refused
+    with 409, so a double tap or a proxy replay does not make the classroom
+    PC write the same reply twice. A request that failed before Ollama
+    answered frees its ID. Kept in memory: one bridge process per PC.
+    """
+
+    def __init__(self, ttl: float = 300.0, max_entries: int = 5000, clock: Any = time.monotonic) -> None:
+        self.ttl = ttl
+        self.max_entries = max_entries
+        self.clock = clock
+        self._seen: dict[tuple[str, str], float] = {}
+
+    def _prune(self, now: float) -> None:
+        for key in [k for k, at in self._seen.items() if at <= now - self.ttl]:
+            del self._seen[key]
+        # Oldest first; leaves room for the entry about to be added.
+        while len(self._seen) >= self.max_entries:
+            del self._seen[next(iter(self._seen))]
+
+    def claim(self, uid: str, request_id: str) -> bool:
+        """True when this ID is new for the learner (and records it)."""
+        now = self.clock()
+        self._prune(now)
+        key = (uid, request_id)
+        if key in self._seen:
+            return False
+        self._seen[key] = now
+        return True
+
+    def release(self, uid: str, request_id: str) -> None:
+        self._seen.pop((uid, request_id), None)
+
+
+def request_id_from(request: Request) -> str | None:
+    raw = request.headers.get(REQUEST_ID_HEADER)
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not REQUEST_ID_PATTERN.fullmatch(value):
+        raise HTTPException(
+            status_code=422,
+            detail="The request ID is invalid. Update the LearnLite app and try again.",
+        )
+    return value
+
+
+DUPLICATE_REQUEST_MESSAGE = (
+    "This question was already sent. Wait for the answer, or ask it again."
+)
+
+
 class TutorCapacity:
     """Caps simultaneous Ollama replies and how many requests may wait."""
 
@@ -1469,6 +1956,13 @@ class TutorChat:
     learner_text: str
     # Plain words a quote may use (see guard_subanen_words).
     plain_words: set[str] = field(default_factory=set)
+    # Text of the lesson passages sent with the question (may be quoted).
+    reference_text: str = ""
+    # Lesson passages were sent: guard every quote (see guard_subanen_words).
+    strict_quotes: bool = False
+    # Workbook-word answers: the pending-review note that ends the reply.
+    # finish() drops anything the model wrote after it (examples, practice).
+    answer_ends_with: str = ""
     # Set by finish(): the model stopped at the reply token limit.
     truncated: bool = False
 
@@ -1480,6 +1974,10 @@ class TutorChat:
         self.truncated = done_reason == "length"
         if self.truncated:
             content = trim_cut_off_reply(content)
+        if self.answer_ends_with and any(
+            form.lower() in content.lower() for form in self.subanen_forms
+        ):
+            content = cut_after_note(content, self.answer_ends_with, self.subanen_forms)
         return guard_subanen_words(
             content,
             self.subanen_forms,
@@ -1487,6 +1985,8 @@ class TutorChat:
             self.learner_text,
             self.language,
             plain_words=self.plain_words,
+            reference_text=self.reference_text,
+            strict=self.strict_quotes,
         )
 
     def reply_fields(self) -> dict[str, Any]:
@@ -1555,6 +2055,8 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
                     f'- English "{fields["english"]}"{cebuano} -> Subanen '
                     f'"{fields["subanen"]}" ({fields["status"] or "Pending review"})'
                 )
+    # Optional pieces of the learner's own lessons that match the question.
+    passages, reference_text, passage_titles = passage_lines(body.get("passages"))
     latest = safe_messages[-1]["content"]
     # A greeting such as "good morning" can match a workbook entry; it is
     # still small talk and gets a friendly reply, not a dictionary lesson,
@@ -1563,9 +2065,32 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     if small_talk:
         lines = []
         subanen_forms, other_allowed = set(), set()
-    system_message = tutor_system_message(language, has_workbook_words=bool(lines))
+        passages, reference_text, passage_titles = [], "", ""
+    # A free question answered by a workbook word: the word and its note only.
+    # The app also sends lesson passages that contain the word; they are left
+    # out here, because their rule asks for an explanation.
+    vocab_answer = (
+        bool(lines)
+        and not lesson_rule
+        and not small_talk
+        and (not passages or "subanen" in latest.lower())
+    )
+    if vocab_answer:
+        passages, reference_text, passage_titles = [], "", ""
+    system_message = tutor_system_message(
+        language, has_workbook_words=bool(lines), has_lesson_material=bool(passages)
+    )
     if small_talk:
         system_message += SMALL_TALK_RULE
+    elif vocab_answer:
+        system_message += VOCAB_ANSWER_RULE
+    elif not lesson_rule:
+        # A Learning Room step has its own, more precise rule.
+        system_message += TEACHING_RULE
+        if not lines and not passages:
+            system_message += (
+                no_word_rule(language) if "subanen" in latest.lower() else GENERAL_RULE
+            )
     if level:
         system_message += "\n" + LEVEL_RULES[level]
     system_message += lesson_rule
@@ -1576,6 +2101,8 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
             "it is pending review by a fluent speaker. Do not give any other Subanen "
             "forms:\n" + "\n".join(lines)
         )
+    if passages:
+        system_message += PASSAGE_RULE + "\n".join(passages)
     # The worked example steers a small model into the reply language. Later
     # turns already show replies in that language, so it is only added on the
     # first turn or when the learner switches language.
@@ -1611,11 +2138,26 @@ def prepare_tutor_chat(body: dict[str, Any], settings: Settings, *, stream: bool
     learner_text = " ".join(m["content"] for m in safe_messages if m["role"] == "user")
     plain_words = {
         word
-        for text in (lesson_title, *(item for item in other_allowed if item))
+        for text in (lesson_title, passage_titles, *(item for item in other_allowed if item))
         for word in re.findall(r"[a-z][a-z'-]*", text.lower())
     }
     return TutorChat(
-        payload, language, subanen_forms, other_allowed, learner_text, plain_words=plain_words
+        payload,
+        language,
+        subanen_forms,
+        other_allowed,
+        learner_text,
+        plain_words=plain_words,
+        reference_text=reference_text,
+        # English replies only: a Cebuano or Filipino reply quotes everyday
+        # words of that language, which the guard cannot tell apart.
+        strict_quotes=bool(passages) and language == "English",
+        # Only unverified words get the review note.
+        answer_ends_with=(
+            PENDING_NOTE.get(language, PENDING_NOTE["English"])
+            if vocab_answer and not any(line.endswith("(Verified)") for line in lines)
+            else ""
+        ),
     )
 
 
@@ -1666,6 +2208,44 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, with_headers)
+
+
+class AdminRateLimitMiddleware:
+    """Limits requests per client address to the admin routes (/admin/*).
+
+    Pure ASGI, so a refused request never reaches token checks or the
+    database. The address is the connecting peer (or what a trusted proxy
+    reports, when one is configured).
+    """
+
+    def __init__(self, app: Any, limiter: "SlidingWindowLimiter") -> None:
+        self.app = app
+        self.limiter = limiter
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/admin/"):
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        wait = self.limiter.retry_after(client[0] if client else "unknown")
+        if wait is None:
+            await self.app(scope, receive, send)
+            return
+        body = json.dumps(
+            {"detail": "Too many admin requests from this device. Wait a minute and try again."}
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"retry-after", str(wait).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 class RequestBodyTooLarge(HTTPException):
@@ -1766,44 +2346,65 @@ def _validation_detail(error: RequestValidationError) -> str:
     return "The request is invalid."
 
 
-def _check_storage_paths(settings: Settings) -> None:
-    """Refuses to start with storage inside a read-only deployment bundle.
+def _check_revocation_setup(settings: Settings) -> None:
+    """With LEARNLITE_REQUIRE_REVOCATION_CHECK, refuses to start unless a
+    service-account file lets Firebase Admin reject revoked sign-ins.
 
-    On Vercel (which sets VERCEL=1) the code bundle, /var/task, is read-only,
-    so the local defaults under backend/data cannot work there. The paths
-    must be given explicitly; no location is chosen on the operator's behalf.
+    Without it, a stolen ID token keeps working until it expires (up to an
+    hour), which is acceptable on a classroom network but not on the Internet.
     """
-    if not os.getenv("VERCEL"):
+    if not settings.firebase_enabled:
         return
-    bundle = ROOT.resolve()
-    problems = []
-    for name, path in (
-        ("LEARNLITE_DB_PATH", settings.database_path),
-        ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
-    ):
-        resolved = path.resolve()
-        if not resolved.is_relative_to(bundle):
-            logger.info("LearnLite storage: %s = %s", name, resolved)
-            continue
-        # Paths are not secrets; the raw value is shown (shortened) so that
-        # quotes, spaces or a pasted "NAME=value" line are visible in the log.
-        raw = os.getenv(name)
-        if raw is None:
-            problems.append(f"{name} is not set in this deployment's environment")
-        else:
-            problems.append(
-                f"{name} is set to {raw[:120]!r}, which resolves to {resolved}; "
-                "it must be an absolute path outside the bundle, without quotes or spaces"
-            )
-    if problems:
+    path = settings.firebase_admin_credentials
+    if path and Path(path).is_file():
+        logger.info("Firebase revoked-token checks are on.")
+        return
+    if settings.require_revocation_check:
         message = (
-            "LearnLite storage is inside the read-only deployment bundle "
-            f"({bundle}): {'; '.join(problems)}. Fix it in this deployment's "
-            "environment variables (Preview or Production, and the branch it "
-            "applies to), then redeploy."
+            "LEARNLITE_REQUIRE_REVOCATION_CHECK is on, but FIREBASE_ADMIN_CREDENTIALS "
+            "does not name a readable service-account file, so revoked sign-ins "
+            "could not be refused. Set it (see OWNER_ACTIONS.md) or turn the check off."
         )
         logger.error(message)
         raise RuntimeError(message)
+    logger.warning(
+        "Firebase revoked-token checks are off (no FIREBASE_ADMIN_CREDENTIALS). "
+        "Tokens are still verified; a revoked one works until it expires."
+    )
+
+
+def _check_cors_origins(settings: Settings) -> None:
+    """Refuses to start with CORS_ORIGINS=* while the admin routes are on.
+
+    Credentials are off, so "*" cannot make a browser send cookies, but it
+    would let every website call the admin API from a page holding an admin
+    token and session. Only exact origins are accepted there.
+    """
+    if settings.admin_routes and "*" in settings.cors_origins:
+        message = (
+            "CORS_ORIGINS contains '*' while the admin routes are on. List the "
+            "exact admin web origins instead (for example https://learnlite-f1dd5.web.app)."
+        )
+        logger.error(message)
+        raise RuntimeError(message)
+
+
+def _check_admin_cors(settings: Settings) -> None:
+    """Warns when the admin routes are on but no browser origin may call them.
+
+    Without CORS_ORIGINS the CORS middleware is not installed, so a browser's
+    preflight (OPTIONS) for an admin page served from another address, such
+    as Firebase Hosting, is answered 405 without CORS headers. The browser
+    then blocks the request and the app sees only "server unreachable".
+    Pages served from this server's own address need no CORS and still work.
+    """
+    if settings.admin_routes and not settings.cors_origins:
+        logger.warning(
+            "Admin routes are on, but CORS_ORIGINS is empty: an admin web page "
+            "served from another address cannot call this server. List that "
+            "page's origin (for example https://learnlite-f1dd5.web.app) in "
+            "CORS_ORIGINS."
+        )
 
 
 def _make_app(settings: Settings) -> FastAPI:
@@ -1818,10 +2419,24 @@ def _make_app(settings: Settings) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        _check_storage_paths(settings)
+        _check_auth_emulator(settings)
+        _check_revocation_setup(settings)
+        _check_cors_origins(settings)
+        _check_admin_cors(settings)
+        online.check_settings(
+            enabled=settings.online_ai_enabled,
+            base_url=settings.omniroute_base_url,
+            model=settings.omniroute_model,
+            fallback=settings.online_fallback,
+        )
+        if settings.online_ai_enabled:
+            logger.info(
+                "Online AI is on (model %s, fallback %s). Learners use it only by choosing it.",
+                settings.omniroute_model,
+                settings.online_fallback,
+            )
         try:
-            initialize_db(settings.database_path)
-            admin_security.initialize(settings.database_path)
+            initialize_databases(settings.database_path)
             settings.resource_dir.mkdir(parents=True, exist_ok=True)
         except (OSError, sqlite3.OperationalError) as error:
             raise RuntimeError(
@@ -1869,6 +2484,13 @@ def _make_app(settings: Settings) -> FastAPI:
             content={"detail": "The Tutor service had an unexpected problem. Try again."},
         )
 
+    # Inside CORS, so a refused admin request still carries the CORS headers
+    # and the browser can show "wait a minute" instead of "unreachable".
+    app.add_middleware(
+        AdminRateLimitMiddleware,
+        limiter=SlidingWindowLimiter(settings.admin_requests_per_minute),
+    )
+
     if settings.cors_origins:
         from fastapi.middleware.cors import CORSMiddleware
 
@@ -1880,18 +2502,44 @@ def _make_app(settings: Settings) -> FastAPI:
             allow_origins=list(settings.cors_origins),
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", admin_security.SESSION_HEADER],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                admin_security.SESSION_HEADER,
+                REQUEST_ID_HEADER,
+            ],
+            # Readable by the web app: why a request was refused, and how
+            # long to wait after a rate limit.
+            expose_headers=[admin_security.ERROR_CODE_HEADER, "Retry-After"],
         )
+
+    if settings.trusted_proxies:
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        # Added last, so it runs first: the rate limits and the admin audit
+        # log then see the client's address, not the proxy's. Only the listed
+        # peers are believed; uvicorn takes the right-most X-Forwarded-For
+        # entry that is not a trusted proxy.
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=list(settings.trusted_proxies))
 
     def db():
         return database(settings.database_path)
 
-    def user(uid: str = Depends(get_current_uid)) -> str:
-        return uid
-
     learner_limiter = SlidingWindowLimiter(settings.tutor_requests_per_minute)
     address_limiter = SlidingWindowLimiter(settings.tutor_ip_requests_per_minute)
     tutor_capacity = TutorCapacity(settings.tutor_max_concurrent, settings.tutor_max_waiting)
+    deduplicator = RequestDeduplicator()
+
+    def claim_request(request: Request, uid: str) -> str | None:
+        """Records the question's X-Request-ID; 409 for one already sent."""
+        request_id = request_id_from(request)
+        if request_id is not None and not deduplicator.claim(uid, request_id):
+            raise HTTPException(status_code=409, detail=DUPLICATE_REQUEST_MESSAGE)
+        return request_id
+
+    def release_request(uid: str, request_id: str | None) -> None:
+        if request_id is not None:
+            deduplicator.release(uid, request_id)
 
     def address_limit(request: Request) -> None:
         # Checked before the token, so floods of bad tokens are cut off too.
@@ -1907,16 +2555,40 @@ def _make_app(settings: Settings) -> FastAPI:
         bootstrap_uids=settings.firebase_admin_uids,
         audit_key=settings.audit_hmac_key,
         connect=connect_db,
+        reauth_seconds=settings.admin_reauth_seconds,
     )
-    admin_context = security.install(app, get_current_uid)
+    # Learner account status (learner_security.py). Every route that takes a
+    # Firebase sign-in, learner and admin alike, refuses a deactivated
+    # account through active_uid, and fails closed when the status cannot
+    # be read.
+    learners = learner_security.LearnerSecurity(
+        admin=security,
+        firebase_admin_auth=lambda: (
+            firebase_auth(settings) if settings.firebase_admin_credentials else None
+        ),
+    )
+    active_uid = learners.active_uid_dependency(get_current_uid)
+    account_limiter = SlidingWindowLimiter(settings.learner_requests_per_minute)
+
+    def user(uid: str = Depends(active_uid)) -> str:
+        # Per account (Settings.learner_requests_per_minute): slows one
+        # account, or a stolen token, copying content or flooding reports.
+        wait = account_limiter.retry_after(uid)
+        if wait is not None:
+            raise _too_many(wait, "Too many requests from this account. Wait a minute and try again.")
+        return uid
+
+    admin_context = security.install(app, active_uid)
 
     def perm(name: str):
         return security.require(admin_context, name)
 
+    learners.install(app, active_uid=active_uid, perm=perm, rate_limit=address_limit)
+
     @app.get("/", include_in_schema=False)
     def root() -> dict[str, str]:
-        # Opening the server address in a browser (for example Vercel's
-        # "Visit") shows what this is instead of a bare 404. No data here.
+        # Opening the server address in a browser shows what this is
+        # instead of a bare 404. No data here.
         return {"service": "LearnLite API", "status": "running", "health": "/health"}
 
     @app.get("/health")
@@ -1930,8 +2602,14 @@ def _make_app(settings: Settings) -> FastAPI:
             "ollama_model": settings.ollama_model,
         }
 
+    username_limiter = SlidingWindowLimiter(settings.username_checks_per_minute)
+
     @app.get("/auth/username-availability")
-    def username_availability(username: str) -> dict[str, bool]:
+    def username_availability(username: str, request: Request) -> dict[str, bool]:
+        address = request.client.host if request.client else "unknown"
+        wait = username_limiter.retry_after(address)
+        if wait is not None:
+            raise _too_many(wait, "Too many username checks from this device. Wait a minute and try again.")
         normalized = username.strip()
         if not USERNAME_PATTERN.fullmatch(normalized):
             raise HTTPException(status_code=422, detail="Enter a valid username.")
@@ -2680,7 +3358,12 @@ def _make_app(settings: Settings) -> FastAPI:
         uid: str = Depends(user),
     ) -> dict[str, Any]:
         """Whether the Tutor can answer now. Starts nothing."""
-        return (await ollama.status()).as_dict(settings.ollama_model)
+        return {
+            **(await ollama.status()).as_dict(settings.ollama_model),
+            # Whether a learner may choose the online Tutor (never checked live,
+            # so this costs nothing and names no gateway address).
+            "online_enabled": settings.online_ai_enabled,
+        }
 
     @app.post("/ai/prepare")
     async def ai_prepare(
@@ -2692,6 +3375,148 @@ def _make_app(settings: Settings) -> FastAPI:
         again (with growing waits) until the state is ready or final."""
         return (await ollama.status(prepare=True)).as_dict(settings.ollama_model)
 
+    def tutor_provider(body: dict[str, Any]) -> str:
+        """The learner's choice, "local" by default. Asking for the online
+        Tutor while it is off is refused, never quietly answered locally."""
+        try:
+            provider = online.requested_provider(body)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        if provider == online.PROVIDER_ONLINE and not settings.online_ai_enabled:
+            raise HTTPException(status_code=409, detail=online.MESSAGE_DISABLED)
+        return provider
+
+    def online_limits(deadline: float) -> httpx.Timeout:
+        # Never longer than the question's own deadline (the app's timeout).
+        total = max(0.1, min(settings.omniroute_timeout_seconds, deadline - time.monotonic()))
+        return httpx.Timeout(total, connect=min(settings.omniroute_connect_timeout_seconds, total))
+
+    def online_failure(error: online.OnlineProviderError) -> HTTPException:
+        return HTTPException(status_code=error.status_code, detail=error.detail)
+
+    async def ask_online(chat: TutorChat, request_id: str | None, deadline: float) -> dict[str, Any]:
+        """One non-streamed reply from the online gateway, in /ai/chat's shape.
+        Raises OnlineProviderError with a message safe to show."""
+        payload = online.to_openai_payload(chat.payload, settings.omniroute_model, stream=False)
+        headers = online.request_headers(settings.omniroute_api_key, request_id)
+        limits = online_limits(deadline)
+
+        async def send() -> httpx.Response:
+            async with tutor_capacity.slot(), httpx.AsyncClient(timeout=limits) as client:
+                return await client.post(
+                    f"{settings.omniroute_base_url}/chat/completions", json=payload, headers=headers
+                )
+
+        try:
+            response = await asyncio.wait_for(send(), timeout=limits.read)
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            raise online.OnlineProviderError(online.MESSAGE_TIMEOUT) from error
+        except httpx.RequestError as error:
+            raise online.OnlineProviderError(online.MESSAGE_UNAVAILABLE) from error
+        if response.is_error:
+            logger.warning("Online AI answered HTTP %s.", response.status_code)
+            raise online.error_for_status(response.status_code)
+        try:
+            content, done_reason = online.parse_reply(response.json())
+        except ValueError as error:
+            raise online.OnlineProviderError(online.MESSAGE_INVALID, status_code=502) from error
+        content = chat.finish(content, done_reason) if content else ""
+        if not content:
+            raise online.OnlineProviderError(online.MESSAGE_EMPTY, status_code=502)
+        return {
+            "response": content,
+            "model": settings.omniroute_model,
+            "language": chat.language,
+            "provider": online.PROVIDER_ONLINE,
+            **chat.reply_fields(),
+        }
+
+    async def stream_online(chat: TutorChat, request_id: str | None, deadline: float) -> StreamingResponse:
+        """The online reply as /ai/chat/stream events. Raises
+        OnlineProviderError when the gateway fails before the stream starts."""
+        payload = online.to_openai_payload(chat.payload, settings.omniroute_model, stream=True)
+        headers = online.request_headers(settings.omniroute_api_key, request_id)
+        limits = online_limits(deadline)
+        stack = AsyncExitStack()
+
+        async def open_stream() -> httpx.Response:
+            await stack.enter_async_context(tutor_capacity.slot())
+            client = await stack.enter_async_context(httpx.AsyncClient(timeout=limits))
+            return await stack.enter_async_context(
+                client.stream(
+                    "POST", f"{settings.omniroute_base_url}/chat/completions", json=payload, headers=headers
+                )
+            )
+
+        try:
+            response = await asyncio.wait_for(open_stream(), timeout=limits.read)
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            await stack.aclose()
+            raise online.OnlineProviderError(online.MESSAGE_TIMEOUT) from error
+        except httpx.RequestError as error:
+            await stack.aclose()
+            raise online.OnlineProviderError(online.MESSAGE_UNAVAILABLE) from error
+        except BaseException:
+            await stack.aclose()
+            raise
+        if response.is_error:
+            await stack.aclose()
+            logger.warning("Online AI answered HTTP %s.", response.status_code)
+            raise online.error_for_status(response.status_code)
+        online_deadline = time.monotonic() + limits.read
+
+        async def events():
+            meta = {
+                "model": settings.omniroute_model,
+                "language": chat.language,
+                "provider": online.PROVIDER_ONLINE,
+            }
+            raw, shown, done_reason = "", "", None
+            try:
+                yield _ndjson({"type": "start", **meta})
+                lines = response.aiter_lines()
+                while True:
+                    remaining = online_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    try:
+                        line = await asyncio.wait_for(anext(lines), timeout=remaining)
+                    except StopAsyncIteration:
+                        break
+                    chunk = online.parse_stream_line(line)
+                    if chunk is None:
+                        continue
+                    if chunk.error:
+                        yield _ndjson({"type": "error", "detail": online.MESSAGE_FAILED})
+                        return
+                    if chunk.piece:
+                        raw += chunk.piece
+                        visible = visible_partial_reply(raw)
+                        if len(visible) > len(shown) and visible.startswith(shown):
+                            yield _ndjson({"type": "delta", "text": visible[len(shown):]})
+                            shown = visible
+                    if chunk.done:
+                        done_reason = chunk.done_reason or done_reason
+                        break
+                final = chat.finish(raw, done_reason)
+                if not final:
+                    yield _ndjson({"type": "error", "detail": online.MESSAGE_EMPTY})
+                    return
+                yield _ndjson({"type": "done", "response": final, **meta, **chat.reply_fields()})
+            except (httpx.TimeoutException, asyncio.TimeoutError):
+                yield _ndjson({"type": "error", "detail": online.MESSAGE_TIMEOUT})
+            except httpx.HTTPError:
+                yield _ndjson({"type": "error", "detail": online.MESSAGE_STOPPED})
+            finally:
+                await stack.aclose()
+
+        return StreamingResponse(
+            events(),
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no"},
+            background=BackgroundTask(stack.aclose),
+        )
+
     @app.post("/ai/chat")
     async def ai_chat(
         body: dict[str, Any],
@@ -2702,59 +3527,82 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
-        # D1: any verified Firebase user may use the Tutor. Learning data lives
-        # in the app's SQLite database, so no backend learner row is required.
-        chat = prepare_tutor_chat(body, settings, stream=False)
+        provider = tutor_provider(body)
+        request_id = claim_request(request, uid)
 
-        async def ask_ollama() -> httpx.Response:
-            async with tutor_capacity.slot(), httpx.AsyncClient(
-                timeout=settings.ollama_timeout_seconds
-            ) as client:
-                return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
+        async def answer() -> dict[str, Any]:
+            # D1: any verified Firebase user may use the Tutor. Learning data lives
+            # in the app's SQLite database, so no backend learner row is required.
+            chat = prepare_tutor_chat(body, settings, stream=False)
+            # One deadline for the whole question, even after a fallback.
+            started = time.monotonic()
+            fallback_fields: dict[str, Any] = {}
+            if provider == online.PROVIDER_ONLINE:
+                try:
+                    return await ask_online(chat, request_id, started + settings.ollama_timeout_seconds)
+                except online.OnlineProviderError as error:
+                    if settings.online_fallback != online.FALLBACK_OLLAMA:
+                        raise online_failure(error) from error
+                    logger.info("Online AI failed; the local Tutor answers (fallback is on).")
+                    fallback_fields = {"provider": online.PROVIDER_LOCAL, "fallback": True}
 
-        deadline = time.monotonic() + settings.ollama_timeout_seconds
-        try:
-            # One deadline for waiting in the queue and generating, kept under
-            # the app's own timeout so a learner never waits for a reply the
-            # app has already given up on.
+            async def ask_ollama() -> httpx.Response:
+                async with tutor_capacity.slot(), httpx.AsyncClient(
+                    timeout=settings.ollama_timeout_seconds
+                ) as client:
+                    return await client.post(f"{settings.ollama_base_url}/api/chat", json=chat.payload)
+
+            deadline = started + settings.ollama_timeout_seconds
             try:
-                response = await asyncio.wait_for(
-                    ask_ollama(), timeout=settings.ollama_timeout_seconds
+                # One deadline for waiting in the queue and generating, kept under
+                # the app's own timeout so a learner never waits for a reply the
+                # app has already given up on.
+                try:
+                    response = await asyncio.wait_for(
+                        ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
+                    )
+                except httpx.ConnectError as error:
+                    # Ollama is stopped: start it (when allowed) and ask once more.
+                    await recover_ollama(error, deadline)
+                    response = await asyncio.wait_for(
+                        ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
+                    )
+            except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+                raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
+            except httpx.RequestError as error:
+                raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
+            if response.status_code == 404:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"The Tutor model is not installed on the classroom computer. "
+                    f"Run: ollama pull {settings.ollama_model}",
                 )
-            except httpx.ConnectError as error:
-                # Ollama is stopped: start it (when allowed) and ask once more.
-                await recover_ollama(error, deadline)
-                response = await asyncio.wait_for(
-                    ask_ollama(), timeout=max(0.1, deadline - time.monotonic())
-                )
-        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
-            raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
-        except httpx.RequestError as error:
-            raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
-        if response.status_code == 404:
-            raise HTTPException(
-                status_code=503,
-                detail=f"The Tutor model is not installed on the classroom computer. "
-                f"Run: ollama pull {settings.ollama_model}",
-            )
-        if response.is_error:
-            raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+            if response.is_error:
+                raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
+            try:
+                response_body = response.json()
+            except ValueError as error:
+                raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
+            message = response_body.get("message") if isinstance(response_body, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            done_reason = response_body.get("done_reason") if isinstance(response_body, dict) else None
+            content = chat.finish(content, done_reason) if isinstance(content, str) else ""
+            if not content:
+                raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
+            return {
+                "response": content,
+                "model": settings.ollama_model,
+                "language": chat.language,
+                **chat.reply_fields(),
+                **fallback_fields,
+            }
+
         try:
-            response_body = response.json()
-        except ValueError as error:
-            raise HTTPException(status_code=502, detail="Ollama returned an invalid response.") from error
-        message = response_body.get("message") if isinstance(response_body, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        done_reason = response_body.get("done_reason") if isinstance(response_body, dict) else None
-        content = chat.finish(content, done_reason) if isinstance(content, str) else ""
-        if not content:
-            raise HTTPException(status_code=502, detail="Ollama returned an empty tutor response.")
-        return {
-            "response": content,
-            "model": settings.ollama_model,
-            "language": chat.language,
-            **chat.reply_fields(),
-        }
+            return await answer()
+        except BaseException:
+            # Not answered: the learner may send the same question again.
+            release_request(uid, request_id)
+            raise
 
     @app.post("/ai/chat/stream")
     async def ai_chat_stream(
@@ -2776,8 +3624,27 @@ def _make_app(settings: Settings) -> FastAPI:
         wait = learner_limiter.retry_after(uid)
         if wait is not None:
             raise _too_many(wait, "You are asking questions very quickly. Wait a moment and try again.")
-        chat = prepare_tutor_chat(body, settings, stream=True)
+        provider = tutor_provider(body)
+        request_id = claim_request(request, uid)
+        try:
+            chat = prepare_tutor_chat(body, settings, stream=True)
+        except BaseException:
+            release_request(uid, request_id)
+            raise
         deadline = time.monotonic() + settings.ollama_timeout_seconds
+        fallback_fields: dict[str, Any] = {}
+        if provider == online.PROVIDER_ONLINE:
+            try:
+                return await stream_online(chat, request_id, deadline)
+            except online.OnlineProviderError as error:
+                if settings.online_fallback != online.FALLBACK_OLLAMA:
+                    release_request(uid, request_id)
+                    raise online_failure(error) from error
+                logger.info("Online AI failed; the local Tutor answers (fallback is on).")
+                fallback_fields = {"provider": online.PROVIDER_LOCAL, "fallback": True}
+            except BaseException:
+                release_request(uid, request_id)
+                raise
         stack = AsyncExitStack()
 
         async def open_stream() -> httpx.Response:
@@ -2792,7 +3659,9 @@ def _make_app(settings: Settings) -> FastAPI:
         try:
             # Waiting in the queue and the first byte share the one deadline.
             try:
-                response = await asyncio.wait_for(open_stream(), timeout=settings.ollama_timeout_seconds)
+                response = await asyncio.wait_for(
+                    open_stream(), timeout=max(0.1, deadline - time.monotonic())
+                )
             except httpx.ConnectError as error:
                 # Ollama is stopped: free the slot, start Ollama (when
                 # allowed) and ask once more. The stack is reused.
@@ -2803,15 +3672,19 @@ def _make_app(settings: Settings) -> FastAPI:
                 )
         except (httpx.TimeoutException, asyncio.TimeoutError) as error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="The local AI tutor timed out. Is Ollama running?") from error
         except httpx.RequestError as error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="The local AI tutor is unavailable. Start Ollama and try again.") from error
         except BaseException:
             await stack.aclose()
+            release_request(uid, request_id)
             raise
         if response.status_code == 404:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(
                 status_code=503,
                 detail=f"The Tutor model is not installed on the classroom computer. "
@@ -2819,10 +3692,11 @@ def _make_app(settings: Settings) -> FastAPI:
             )
         if response.is_error:
             await stack.aclose()
+            release_request(uid, request_id)
             raise HTTPException(status_code=503, detail="Ollama could not complete the tutor request.")
 
         async def events():
-            meta = {"model": settings.ollama_model, "language": chat.language}
+            meta = {"model": settings.ollama_model, "language": chat.language, **fallback_fields}
             raw, shown, done_reason = "", "", None
             try:
                 yield _ndjson({"type": "start", **meta})
@@ -2934,7 +3808,14 @@ def _make_app(settings: Settings) -> FastAPI:
         body: ModuleInput, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
     ) -> dict[str, Any]:
-        with security.audited(ctx, request, "module.create", "module", detail={"title": body.title}) as audit:
+        with security.audited(
+            ctx, request, "module.create", "module",
+            detail={
+                "title": body.title,
+                "lessons": len(body.lessons),
+                "quiz_questions": sum(len(lesson.quiz) for lesson in body.lessons),
+            },
+        ) as audit:
             for lesson in body.lessons:
                 _ensure_local_resource_url(lesson.audio_url)
                 _ensure_local_resource_url(lesson.image_url)
@@ -2955,13 +3836,25 @@ def _make_app(settings: Settings) -> FastAPI:
         module_id: int, body: ModuleInput, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
     ) -> dict[str, Any]:
-        with security.audited(ctx, request, "module.update", "module", module_id, {"title": body.title}):
+        detail = {
+            "title": body.title,
+            "lessons": len(body.lessons),
+            "quiz_questions": sum(len(lesson.quiz) for lesson in body.lessons),
+        }
+        with security.audited(ctx, request, "module.update", "module", module_id, detail) as audit:
             for lesson in body.lessons:
                 _ensure_local_resource_url(lesson.audio_url)
                 _ensure_local_resource_url(lesson.image_url)
             serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
             with db() as connection:
-                _module_row(connection, module_id)
+                current = _module_row(connection, module_id)
+                before = json.loads(current["lessons_json"])
+                audit["detail"]["quiz_questions_before"] = sum(len(l.get("quiz", [])) for l in before)
+                if body.expected_updated_at is not None and body.expected_updated_at != current["updated_at"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Someone else changed this module. Reload it and try again.",
+                    )
                 connection.execute(
                     "UPDATE modules SET title = ?, description = ?, lessons_json = ?, updated_at = ? WHERE id = ?",
                     (body.title, body.description, json.dumps(serialized, ensure_ascii=False), iso_utc(), module_id),
@@ -2973,17 +3866,19 @@ def _make_app(settings: Settings) -> FastAPI:
     def publish_module(
         module_id: int, body: PublicationUpdate, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.publish")),
-    ) -> dict[str, bool]:
+    ) -> dict[str, Any]:
         with security.audited(
             ctx, request, "module.publication", "module", module_id, {"is_published": body.is_published}
         ):
             with db() as connection:
                 _module_row(connection, module_id)
+                updated_at = iso_utc()
                 connection.execute(
                     "UPDATE modules SET is_published = ?, updated_at = ? WHERE id = ?",
-                    (int(body.is_published), iso_utc(), module_id),
+                    (int(body.is_published), updated_at, module_id),
                 )
-        return {"is_published": body.is_published}
+        # updated_at lets the admin editor keep its edit-conflict check current.
+        return {"is_published": body.is_published, "updated_at": updated_at}
 
     @app.delete("/admin/modules/{module_id}", status_code=204)
     def delete_module(
@@ -3271,6 +4166,11 @@ def _make_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=422, detail="The uploaded file is empty.")
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Resource files must be 25 MB or smaller.")
+        if not _matches_file_type(suffix, content):
+            raise HTTPException(
+                status_code=415,
+                detail=f"This file is not a real {suffix[1:].upper()} file. Upload the original file.",
+            )
         if module_id is not None:
             with db() as connection:
                 module = _module_row(connection, module_id)
@@ -3329,6 +4229,13 @@ BRIDGE_PATHS = frozenset(
         "/",
         "/health",
         "/auth/role",
+        # Learner sign-in and sign-out records (learner_security.py).
+        "/auth/sign-in-events",
+        # In-app announcements for learners (learner_security.py).
+        "/notifications",
+        "/notifications/{notification_id}/read",
+        # Suspected-incident reports from learners (learner_security.py).
+        "/security-reports",
         "/ai/status",
         "/ai/prepare",
         "/ai/chat",

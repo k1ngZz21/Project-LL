@@ -11,7 +11,8 @@ import 'security_page.dart' show formatWhen;
 const _permissionGroups = [
   ('Content', ['dashboard.view', 'modules.view', 'modules.edit', 'modules.publish', 'modules.delete',
       'dictionary.view', 'dictionary.edit', 'dictionary.verify', 'dictionary.hide', 'resources.upload']),
-  ('Learners', ['learners.view']),
+  ('Learners', ['learners.view', 'learners.manage', 'incidents.view', 'incidents.manage',
+      'notifications.send']),
   ('Security', ['admins.view', 'admins.manage', 'roles.manage', 'sessions.view_all', 'sessions.revoke',
       'audit.view', 'security.view', 'security.configure']),
 ];
@@ -36,6 +37,10 @@ const _permissionLabels = {
   'security.view': 'Open the security overview',
   'security.configure': 'Change security settings',
   'learners.view': "See learners' progress",
+  'learners.manage': 'Deactivate and reactivate learners',
+  'incidents.view': 'Read security reports',
+  'incidents.manage': 'Review and close security reports',
+  'notifications.send': 'Send announcements',
 };
 
 /// Role, permissions and the current server session (Phase 2).
@@ -189,7 +194,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _divider() => Divider(color: Colors.white.withValues(alpha: 0.08), height: 1);
+  Widget _divider() => Divider(color: GlassTokens.overlay.withValues(alpha: 0.08), height: 1);
 
   @override
   Widget build(BuildContext context) {

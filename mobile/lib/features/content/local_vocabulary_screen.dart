@@ -7,12 +7,14 @@ import '../../app/app_colors.dart';
 import '../../widgets/async_states.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/skeleton.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
 import 'local_vocabulary.dart';
 import 'vocabulary_practice_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class LocalVocabularyScreen extends StatefulWidget {
   const LocalVocabularyScreen({required this.gateway, super.key});
@@ -38,6 +40,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
     'LearnLite vocabulary',
     'Starter list',
     'Still needed',
+    LocalVocabularyCatalog.dictionarySource,
   ];
 
   @override
@@ -119,7 +122,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
     if (failure != null && mounted) {
       setState(() => _optimistic.remove(id));
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(failure)));
+          .showSnackBar(SnackBar(content: TrText(failure)));
     }
   }
 
@@ -144,6 +147,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
           : catalog.search(_searchQuery, source: _source, category: _category);
       return ListView.builder(
         key: const ValueKey('vocabulary-list'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(20, 26, 20, 32),
         itemCount: 1 + entries.length,
         itemBuilder: (context, index) {
@@ -178,7 +182,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
     children: [
       const SectionHeader(title: 'Offline Vocabulary Reference'),
       const SizedBox(height: 8),
-      Text(
+      TrText(
         'Bundled from the original workbooks. Entries retain their review status and are not presented as verified translations.',
         style: Theme.of(context).textTheme.bodyMedium
             ?.copyWith(color: AppColors.gray),
@@ -194,19 +198,18 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
             ),
           ),
           icon: const Icon(Icons.style_outlined),
-          label: const Text('Practice vocabulary'),
+          label: const TrText('Practice vocabulary'),
         ),
       ),
       const SizedBox(height: 16),
-      TextField(
+      LearnLiteSearchField(
         controller: _queryController,
-        textInputAction: TextInputAction.search,
+        hint: 'Search words and meanings',
         onChanged: _handleSearchChanged,
-        decoration: const InputDecoration(
-          labelText: 'Search words and meanings',
-          prefixIcon: Icon(Icons.search),
-          border: OutlineInputBorder(),
-        ),
+        onCleared: () {
+          _searchDebounce?.cancel();
+          setState(() => _searchQuery = '');
+        },
       ),
       const SizedBox(height: 12),
       SingleChildScrollView(
@@ -217,7 +220,7 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
-                  label: Text(source),
+                  label: TrText(source),
                   selected: _source == source,
                   onSelected: (_) => setState(() => _source = source),
                 ),
@@ -254,14 +257,14 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
                 // phones (94 px at 390 px wide).
                 isExpanded: true,
                 initialValue: _category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: context.tr('Category'),
+                  border: const OutlineInputBorder(),
                 ),
                 items: [
                   const DropdownMenuItem(
                     value: 'All categories',
-                    child: Text('All categories'),
+                    child: TrText('All categories'),
                   ),
                   for (final category in catalog.categories)
                     DropdownMenuItem(value: category, child: Text(category)),
@@ -283,7 +286,12 @@ class _LocalVocabularyScreenState extends State<LocalVocabularyScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '${entries.length} workbook ${entries.length == 1 ? 'entry' : 'entries'}',
+                    context.tr(
+                      entries.length == 1
+                          ? '{count} workbook entry'
+                          : '{count} workbook entries',
+                      {'count': entries.length},
+                    ),
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                 ),
@@ -320,9 +328,9 @@ class _VocabularyCard extends StatelessWidget {
             spacing: 4,
             children: [
               IconButton(
-                tooltip: entry.isLearned
-                    ? 'Mark as not learned'
-                    : 'Mark as learned',
+                tooltip: context.tr(
+                  entry.isLearned ? 'Mark as not learned' : 'Mark as learned',
+                ),
                 onPressed: () => onLearnedChanged(!entry.isLearned),
                 icon: Icon(
                   entry.isLearned
@@ -331,7 +339,9 @@ class _VocabularyCard extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: entry.isBookmarked ? 'Remove saved word' : 'Save word',
+                tooltip: context.tr(
+                  entry.isBookmarked ? 'Remove saved word' : 'Save word',
+                ),
                 onPressed: () => onBookmarkedChanged(!entry.isBookmarked),
                 icon: Icon(
                   entry.isBookmarked ? Icons.bookmark : Icons.bookmark_outline,
@@ -342,18 +352,18 @@ class _VocabularyCard extends StatelessWidget {
         ),
         Text(
           entry.subanen.isEmpty
-              ? 'Subanen form not yet entered'
+              ? context.tr('Subanen form not yet entered')
               : entry.subanen,
           style: Theme.of(context).textTheme.titleLarge
               ?.copyWith(color: AppColors.primary, fontWeight: FontWeight.w700),
         ),
         if (entry.english.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('English: ${entry.english}'),
+          Text(context.tr('English: {word}', {'word': entry.english})),
         ],
         if (entry.bisaya.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('Bisaya: ${entry.bisaya}'),
+          Text(context.tr('Bisaya: {word}', {'word': entry.bisaya})),
         ],
         if (entry.topic.isNotEmpty || entry.module.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -368,11 +378,13 @@ class _VocabularyCard extends StatelessWidget {
         ],
         if (entry.variety.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('Variety: ${entry.variety}'),
+          Text(context.tr('Variety: {variety}', {'variety': entry.variety})),
         ],
         if (entry.alternateForms.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('Other forms: ${entry.alternateForms}'),
+          Text(
+            context.tr('Other forms: {forms}', {'forms': entry.alternateForms}),
+          ),
         ],
         if (entry.notes.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -385,7 +397,7 @@ class _VocabularyCard extends StatelessWidget {
           children: [
             Chip(
               avatar: const Icon(Icons.fact_check_outlined, size: 18),
-              label: Text(entry.reviewStatus),
+              label: TrText(entry.reviewStatus),
             ),
             if (entry.source.isNotEmpty)
               Chip(

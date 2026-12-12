@@ -38,7 +38,7 @@ void main() {
     final repository = LocalVocabularyRepository();
     await database.seedVocabularyIfChanged(repository);
     await database.seedWorkbookModulesIfChanged(repository);
-    final gateway = FirebaseAuthGateway(database: database);
+    final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
     return (
       database,
       TutorLearningService(auth: gateway, dictionary: gateway),

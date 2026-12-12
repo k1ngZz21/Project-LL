@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 import 'media_field.dart';
+import 'quick_actions.dart';
 import 'review_queue.dart';
 
 enum _Filter { all, verified, pending, hidden }
@@ -13,9 +15,12 @@ enum _Filter { all, verified, pending, hidden }
 enum _Sort { newest, subanen, english }
 
 class DictionaryPage extends StatefulWidget {
-  const DictionaryPage({super.key, required this.store});
+  const DictionaryPage({super.key, required this.store, this.quickActions});
 
   final AdminStore store;
+
+  /// Shortcuts from the shell's floating button.
+  final QuickActionRequests? quickActions;
 
   @override
   State<DictionaryPage> createState() => _DictionaryPageState();
@@ -37,10 +42,19 @@ class _DictionaryPageState extends State<DictionaryPage> {
         if (mounted) s.loadDictionary();
       });
     }
+    widget.quickActions?.addListener(_onQuickAction);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onQuickAction());
+  }
+
+  /// "Add dictionary entry" from the floating button.
+  void _onQuickAction() {
+    if (!mounted || !(widget.quickActions?.take(QuickAction.newDictionaryEntry) ?? false)) return;
+    if (widget.store.can('dictionary.edit')) _openEditor();
   }
 
   @override
   void dispose() {
+    widget.quickActions?.removeListener(_onQuickAction);
     _debounce?.cancel();
     _search.dispose();
     super.dispose();
@@ -188,6 +202,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
                       controller: _search,
                       hint: 'Search Subanen or English',
                       icon: Icons.search_rounded,
+                      clearable: true,
                       onChanged: _onSearch,
                       onSubmitted: (v) {
                         _debounce?.cancel();
@@ -236,7 +251,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
               ),
               const SizedBox(height: 12),
               if (state.loading && state.data != null) const LinearProgressIndicator(minHeight: 2),
-              Divider(color: Colors.white.withValues(alpha: 0.12), height: 1),
+              Divider(color: GlassTokens.overlay.withValues(alpha: 0.12), height: 1),
               Expanded(child: _body(state)),
             ],
           ),
@@ -276,7 +291,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
     return ListView.separated(
       padding: const EdgeInsets.only(top: 8),
       itemCount: items.length + 1,
-      separatorBuilder: (_, _) => Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
+      separatorBuilder: (_, _) => Divider(color: GlassTokens.overlay.withValues(alpha: 0.06), height: 1),
       itemBuilder: (_, i) {
         if (i == items.length) {
           return Padding(
@@ -496,7 +511,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

@@ -171,7 +171,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Log in'));
       await tester.pumpAndSettle();
-      expect(find.text('Enter your email.'), findsOneWidget);
+      expect(find.text('Enter your email or username.'), findsOneWidget);
       expect(find.text('Enter your password.'), findsOneWidget);
       expect(gateway.signInAttempts, 0);
     });

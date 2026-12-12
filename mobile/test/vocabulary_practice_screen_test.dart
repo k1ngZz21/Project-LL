@@ -34,6 +34,43 @@ void main() {
     expect(find.text('Learned'), findsOneWidget);
   });
 
+  testWidgets('practice toggles stack vertically at 2x text', (tester) async {
+    // Phone pass 2026-12-05: "English to Subanen" was clipped side by side
+    // at the largest Android font size.
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<Axis> directionAt(double scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: VocabularyPracticeScreen(gateway: _PracticeGateway()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final quiz = find.text('Quiz');
+      await tester.ensureVisible(quiz);
+      await tester.tap(quiz);
+      await tester.pumpAndSettle();
+      return tester
+          .widget<SegmentedButton<bool>>(
+            find.byKey(const ValueKey('practice-direction')),
+          )
+          .direction;
+    }
+
+    expect(await directionAt(1), Axis.horizontal);
+    expect(await directionAt(2), Axis.vertical);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('quiz mode starts from workbook entries and shows source rows', (
     tester,
   ) async {
@@ -70,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Choose the Subanen form for'), findsOneWidget);
 
-    await tester.tap(find.text('Subanen → English'));
+    await tester.tap(find.text('Subanen to English'));
     await tester.pumpAndSettle();
     expect(find.text('Choose the English meaning of'), findsOneWidget);
 
@@ -142,6 +179,13 @@ void main() {
     expect(gateway.vocabularyQuizAttempts.single.category, 'Nature');
     expect(find.text('Result saved to your quiz history.'), findsOneWidget);
     expect(find.textContaining('Quiz history'), findsOneWidget);
+
+    // Each answer is marked in words, not with "✓" (not in Noto Sans).
+    await tester.ensureVisible(find.byType(ExpansionTile).first);
+    await tester.tap(find.byType(ExpansionTile).first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('✓'), findsNothing);
+    expect(find.textContaining(RegExp(r'\(correct(: .+)?\)$')), findsWidgets);
   });
 }
 

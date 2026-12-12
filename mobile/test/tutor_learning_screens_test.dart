@@ -53,7 +53,7 @@ void main() {
       final repository = LocalVocabularyRepository();
       await database.seedVocabularyIfChanged(repository);
       await database.seedWorkbookModulesIfChanged(repository);
-      gateway = FirebaseAuthGateway(database: database);
+      gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
       service = TutorLearningService(auth: gateway, dictionary: gateway);
     });
     addTearDown(() => tester.runAsync(database.close));
@@ -65,7 +65,7 @@ void main() {
   OllamaTutorGateway unconfigured() =>
       OllamaTutorGateway(idTokenProvider: () async => null, apiBaseUrl: '');
 
-  testWidgets('home shows the three experiences, progress and a next step', (
+  testWidgets('the Tutor opens on the conversation, Learning Room and Practice hidden', (
     tester,
   ) async {
     await setUpData(tester);
@@ -73,65 +73,37 @@ void main() {
     addTearDown(tutor.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+        home: TutorHomeScreen(service: service, gateway: tutor),
       ),
     );
-    await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
+    await settle(
+      tester,
+      until: find.byKey(const ValueKey('tutor-message-input')),
+    );
 
-    expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-ask')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-practice')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-progress')), findsOneWidget);
+    // The chat is the screen. The Learning Room and Practice Mode are not
+    // offered: their lessons are the Tutor's reference only.
+    expect(find.byKey(const ValueKey('tutor-message-input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-learning-room')), findsNothing);
+    expect(find.byKey(const ValueKey('tutor-practice')), findsNothing);
+    expect(find.byKey(const ValueKey('tutor-recommendation')), findsNothing);
+    expect(find.byKey(const ValueKey('tutor-resume')), findsNothing);
+    expect(find.byKey(const ValueKey('tutor-ask')), findsNothing);
+    expect(find.byKey(const ValueKey('tutor-progress')), findsNothing);
     // The Tutor opens directly: no learner-facing classroom entry.
     expect(find.byKey(const ValueKey('tutor-enter-classroom')), findsNothing);
     expect(find.textContaining('Enter the Classroom'), findsNothing);
-    expect(find.textContaining('Start "'), findsOneWidget);
-    // It says honestly that the AI is not available, and what still works.
+    // It says honestly that the AI is not available.
     expect(find.textContaining('not configured'), findsOneWidget);
+
+    // Level and progress sit behind the menu.
+    await tester.tap(find.byKey(const ValueKey('tutor-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tutor-level-progress')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tutor-progress')), findsOneWidget);
     expect(find.text('Based on your quiz and practice results: Beginner. '
         '${LearnerLevel.beginner.description}'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('tutor-learning-room')));
-    await tester.pumpAndSettle();
-    expect(find.text('Learning Room'), findsOneWidget);
-    expect(find.text('Basic Greetings'), findsOneWidget);
-
-    // Coming back reloads the home (this once threw from setState).
-    await tester.pageBack();
-    await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
-    expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
-  });
-
-  testWidgets('lessons and practice stay usable while the AI is unreachable', (
-    tester,
-  ) async {
-    await setUpData(tester);
-    final tutor = OllamaTutorGateway(
-      apiBaseUrl: 'http://127.0.0.1:8000',
-      idTokenProvider: () async => 'token',
-      client: MockClient(
-        (request) async =>
-            throw http.ClientException('Connection refused', request.url),
-      ),
-    );
-    addTearDown(tutor.close);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
-      ),
-    );
-    await settle(tester, until: find.byKey(const ValueKey('tutor-progress')));
-
-    expect(find.text('AI service unavailable.'), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-service-retry')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-learning-room')), findsOneWidget);
-    expect(find.byKey(const ValueKey('tutor-practice')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('tutor-practice')));
-    await settle(tester);
-    expect(tester.takeException(), isNull);
-    expect(find.textContaining('Practice'), findsWidgets);
   });
 
   testWidgets('Practice Mode checks answers offline and saves the round', (
@@ -166,6 +138,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('practice-submit')));
       await tester.pump();
       expect(find.byKey(const ValueKey('practice-feedback')), findsOneWidget);
+      // TalkBack announces each result (live region), and it says which.
+      final feedbackText = find.descendant(
+        of: find.byKey(const ValueKey('practice-feedback')),
+        matching: find.textContaining(RegExp(r'^(Correct!|Not quite\.)')),
+      );
+      expect(feedbackText, findsOneWidget);
+      expect(
+        tester.getSemantics(feedbackText),
+        isSemantics(isLiveRegion: true),
+      );
       await tester.tap(find.byKey(const ValueKey('practice-next')));
       await tester.pump();
     }
@@ -236,6 +218,19 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('guided-check')));
     await tester.pump();
     expect(find.text('Another question'), findsOneWidget);
+    // TalkBack announces the result (live region), and it says which.
+    final guidedFeedback = find.byKey(const ValueKey('learning-room-feedback'));
+    expect(
+      tester.getSemantics(guidedFeedback),
+      isSemantics(isLiveRegion: true),
+    );
+    expect(
+      find.descendant(
+        of: guidedFeedback,
+        matching: find.textContaining(RegExp(r'^(Correct!|Not quite\.)')),
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const ValueKey('lesson-next')));
     await tester.tap(find.byKey(const ValueKey('lesson-next')));
@@ -297,7 +292,7 @@ void main() {
     expect(state.currentLessonKey, lesson.key);
   });
 
-  testWidgets('home offers to continue the saved lesson and keeps the level', (
+  testWidgets('home keeps the saved lesson and level without a Continue card', (
     tester,
   ) async {
     await setUpData(tester);
@@ -310,11 +305,18 @@ void main() {
     addTearDown(tutor.close);
     await tester.pumpWidget(
       MaterialApp(
-        home: TutorHomeScreen(service: service, isGuest: false, gateway: tutor),
+        home: TutorHomeScreen(service: service, gateway: tutor),
       ),
     );
-    await settle(tester, until: find.byKey(const ValueKey('tutor-resume')));
-    expect(find.text('Step 5 of 6: Summary'), findsOneWidget);
+    await settle(
+      tester,
+      until: find.byKey(const ValueKey('tutor-message-input')),
+    );
+    expect(find.byKey(const ValueKey('tutor-resume')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('tutor-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tutor-level-progress')));
+    await tester.pumpAndSettle();
     expect(
       find.textContaining('You chose Intermediate. Your results suggest Beginner.'),
       findsOneWidget,
@@ -400,6 +402,7 @@ void main() {
         ),
         text,
       );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('tutor-send')));
       await tester.pump();
     }
@@ -419,7 +422,6 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: TutorScreen(
-            isGuest: false,
             gateway: tutor,
             level: LearnerLevel.beginner,
             vocabularyLookup: (question) async {
@@ -462,7 +464,7 @@ void main() {
       );
       addTearDown(tutor.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: tutor)),
+        MaterialApp(home: TutorScreen(gateway: tutor)),
       );
 
       await ask(tester, 'Unsa ang flashcard?');
@@ -497,7 +499,7 @@ void main() {
       addTearDown(tutor.close);
       addTearDown(events.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: tutor)),
+        MaterialApp(home: TutorScreen(gateway: tutor)),
       );
 
       await ask(tester, 'Tell me a long story about greetings');
@@ -512,6 +514,14 @@ void main() {
       expect(find.byKey(const ValueKey('tutor-retry')), findsNothing);
       expect(find.byKey(const ValueKey('tutor-stop')), findsNothing);
       // The next question can be asked straight away.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('tutor-message-input')),
+          matching: find.byType(TextField),
+        ),
+        'Next question',
+      );
+      await tester.pump();
       final send = tester.widget<IconButton>(
         find.byKey(const ValueKey('tutor-send')),
       );

@@ -9,7 +9,6 @@ import '../../core/user_message.dart';
 import '../../core/workbook_modules.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/answer_option_tile.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -19,6 +18,7 @@ import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
 import 'local_vocabulary.dart';
+import '../../core/localization/app_language.dart';
 
 enum _PracticeMode { flashcards, quiz }
 
@@ -45,6 +45,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
     'LearnLite vocabulary',
     'Starter list',
     'Still needed',
+    LocalVocabularyCatalog.dictionarySource,
   ];
 
   late Future<LocalVocabularyCatalog> _catalogFuture;
@@ -408,7 +409,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: widget.showAppBar
-        ? AppBar(title: const Text('Vocabulary Practice'))
+        ? AppBar(title: const TrText('Vocabulary Practice'))
         : null,
     body: FutureBuilder<LocalVocabularyCatalog>(
       future: _catalogFuture,
@@ -448,6 +449,10 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
         final currentCard = entries.isEmpty
             ? null
             : _shown(entries[_cardIndex % entries.length]);
+        // At very large text sizes the side-by-side toggles clip their
+        // labels (phone pass 2026-12-05); stack them instead.
+        final largeText =
+            MediaQuery.textScalerOf(context).scale(14) / 14 >= 1.5;
         return ListView(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           children: [
@@ -472,7 +477,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                         ),
                         const SizedBox(width: 6),
                         Expanded(
-                          child: Text(
+                          child: TrText(
                             'Cards and quiz answers come from the bundled vocabulary '
                             'records. Source and review labels are shown; a workbook '
                             'entry is not automatically a verified translation.',
@@ -491,7 +496,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
                               child: ChoiceChip(
-                                label: Text(source),
+                                label: TrText(source),
                                 selected: _source == source,
                                 onSelected: (_) => _selectSource(source),
                               ),
@@ -505,14 +510,14 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                       initialValue: _module,
                       isExpanded: true,
                       borderRadius: BorderRadius.circular(16),
-                      decoration: const InputDecoration(
-                        labelText: 'Module',
-                        prefixIcon: Icon(Icons.auto_stories_outlined),
+                      decoration: InputDecoration(
+                        labelText: context.tr('Module'),
+                        prefixIcon: const Icon(Icons.auto_stories_outlined),
                       ),
                       items: [
                         const DropdownMenuItem(
                           value: _allModules,
-                          child: Text(_allModules),
+                          child: TrText(_allModules),
                         ),
                         for (final module in _modules(snapshot.data!))
                           DropdownMenuItem(
@@ -537,14 +542,14 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                         initialValue: _category,
                         isExpanded: true,
                         borderRadius: BorderRadius.circular(16),
-                        decoration: const InputDecoration(
-                          labelText: 'Category',
-                          prefixIcon: Icon(Icons.category_outlined),
+                        decoration: InputDecoration(
+                          labelText: context.tr('Category'),
+                          prefixIcon: const Icon(Icons.category_outlined),
                         ),
                         items: [
                           const DropdownMenuItem(
                             value: 'All categories',
-                            child: Text('All categories'),
+                            child: TrText('All categories'),
                           ),
                           for (final category in _categories(snapshot.data!))
                             DropdownMenuItem(
@@ -562,16 +567,17 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                     ),
                     const SizedBox(height: 12),
                     SegmentedButton<_PracticeMode>(
+                      direction: largeText ? Axis.vertical : Axis.horizontal,
                       segments: const [
                         ButtonSegment(
                           value: _PracticeMode.flashcards,
                           icon: Icon(Icons.flip_to_front_outlined),
-                          label: Text('Flashcards'),
+                          label: TrText('Flashcards'),
                         ),
                         ButtonSegment(
                           value: _PracticeMode.quiz,
                           icon: Icon(Icons.quiz_outlined),
-                          label: Text('Quiz'),
+                          label: TrText('Quiz'),
                         ),
                       ],
                       selected: {_mode},
@@ -592,14 +598,15 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                       SegmentedButton<bool>(
                         key: const ValueKey('practice-direction'),
                         showSelectedIcon: false,
+                        direction: largeText ? Axis.vertical : Axis.horizontal,
                         segments: const [
                           ButtonSegment(
                             value: false,
-                            label: Text('English → Subanen'),
+                            label: TrText('English to Subanen'),
                           ),
                           ButtonSegment(
                             value: true,
-                            label: Text('Subanen → English'),
+                            label: TrText('Subanen to English'),
                           ),
                         ],
                         selected: {_identify},
@@ -631,7 +638,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                       const SizedBox(height: 12),
                       Semantics(
                         liveRegion: true,
-                        child: Text(
+                        child: TrText(
                           _errorMessage!,
                           style: const TextStyle(color: AppColors.primary),
                         ),
@@ -660,7 +667,10 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
           ),
           const SizedBox(width: 12),
           Text(
-            '${_cardIndex + 1} of $count',
+            context.tr('{number} of {total}', {
+              'number': _cardIndex + 1,
+              'total': count,
+            }),
             style: Theme.of(context).textTheme.labelLarge,
           ),
         ],
@@ -668,9 +678,9 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
       const SizedBox(height: 14),
       Semantics(
         button: true,
-        label: _showSubanen
-            ? 'Show the English meaning'
-            : 'Reveal the Subanen form',
+        label: context.tr(
+          _showSubanen ? 'Show the English meaning' : 'Reveal the Subanen form',
+        ),
         child: Pressable(
           child: InkWell(
             key: const ValueKey('practice-flashcard'),
@@ -709,13 +719,15 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                     ? Icons.check_circle
                     : Icons.check_circle_outline,
               ),
-              label: Text(entry.isLearned ? 'Learned' : 'Mark learned'),
+              label: TrText(entry.isLearned ? 'Learned' : 'Mark learned'),
             ),
           ),
           const SizedBox(width: 8),
           IconButton(
             key: const ValueKey('practice-bookmark'),
-            tooltip: entry.isBookmarked ? 'Remove bookmark' : 'Bookmark word',
+            tooltip: context.tr(
+              entry.isBookmarked ? 'Remove bookmark' : 'Bookmark word',
+            ),
             onPressed: () =>
                 _setVocabularyStatus(entry, bookmarked: !entry.isBookmarked),
             icon: Icon(
@@ -735,7 +747,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                 _showSubanen = false;
               }),
               icon: const Icon(Icons.arrow_back_rounded, size: 18),
-              label: const Text('Previous'),
+              label: const TrText('Previous'),
             ),
           ),
           const SizedBox(width: 10),
@@ -747,7 +759,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
               }),
               iconAlignment: IconAlignment.end,
               icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-              label: const Text('Next card'),
+              label: const TrText('Next card'),
             ),
           ),
         ],
@@ -779,7 +791,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
               )
             : FilledButton(
                 onPressed: () => _startQuiz(entries),
-                child: const Text('Start vocabulary quiz'),
+                child: const TrText('Start vocabulary quiz'),
               ),
       );
     }
@@ -788,7 +800,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
         child: Column(
           children: [
-            Text(
+            TrText(
               'Practice complete',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
@@ -815,13 +827,16 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              '$_correctAnswers of ${_quizEntries.length} correct',
+              context.tr('{correct} of {total} correct', {
+                'correct': _correctAnswers,
+                'total': _quizEntries.length,
+              }),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             if (_quizEntries.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Score: $_quizScore%',
+                context.tr('Score: {score}%', {'score': _quizScore}),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: AppColors.inkSoft),
               ),
@@ -839,7 +854,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                 const SizedBox(height: 10),
                 OutlinedButton(
                   onPressed: _isSaving ? null : _saveQuizAttempt,
-                  child: Text(_isSaving ? 'Saving…' : 'Save result'),
+                  child: TrText(_isSaving ? 'Saving…' : 'Save result'),
                 ),
               ],
             ],
@@ -849,7 +864,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
               child: FilledButton.icon(
                 onPressed: () => _startQuiz(entries),
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Try another set'),
+                label: const TrText('Try another set'),
               ),
             ),
           ],
@@ -869,12 +884,15 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
           children: [
             Expanded(
               child: Text(
-                'Question ${_quizIndex + 1} of ${_quizEntries.length}',
+                context.tr('Question {number} of {total}', {
+                  'number': _quizIndex + 1,
+                  'total': _quizEntries.length,
+                }),
                 style: Theme.of(context).textTheme.labelLarge,
               ),
             ),
             StatusPill(
-              label: '$_correctAnswers correct',
+              label: context.tr('{count} correct', {'count': _correctAnswers}),
               icon: Icons.check_rounded,
               tone: IconBadgeTone.gold,
             ),
@@ -899,7 +917,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
                 child: Column(
                   children: [
-                    Text(
+                    TrText(
                       _identify
                           ? 'Choose the English meaning of'
                           : 'Choose the Subanen form for',
@@ -916,7 +934,6 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                   ],
                 ),
               ),
-              const DecorativeBorder(height: 8),
             ],
           ),
         ),
@@ -953,18 +970,23 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                 children: [
                   Icon(
                     selectedIsCorrect
-                        ? Icons.celebration_rounded
+                        ? Icons.check_circle_rounded
                         : Icons.lightbulb_outline_rounded,
                     color: selectedIsCorrect
                         ? AppColors.success
-                        : AppColors.primary,
+                        : AppColors.danger,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       selectedIsCorrect
-                          ? 'Correct. Your workbook record is marked as learned.'
-                          : 'Not quite. The source-list answer is ${_answer(question)}.',
+                          ? context.tr(
+                              'Correct. Your workbook record is marked as learned.',
+                            )
+                          : context.tr(
+                              'Not quite. The source-list answer is {answer}.',
+                              {'answer': _answer(question)},
+                            ),
                       style: TextStyle(
                         color: selectedIsCorrect
                             ? AppColors.success
@@ -992,7 +1014,7 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(
+              : TrText(
                   _answerChecked
                       ? _quizIndex + 1 == _quizEntries.length
                             ? 'See results'
@@ -1040,8 +1062,8 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                   color: AppColors.white,
                   child: ExpansionTile(
                     title: Text(
-                      '${attempt.score}% · ${attempt.correctAnswers} of '
-                      '${attempt.totalQuestions} correct',
+                      '${attempt.score}% · '
+                      '${context.tr('{correct} of {total} correct', {'correct': attempt.correctAnswers, 'total': attempt.totalQuestions})}',
                     ),
                     subtitle: Text(
                       '${attempt.category} · '
@@ -1056,9 +1078,12 @@ class _VocabularyPracticeScreenState extends State<VocabularyPracticeScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               response.isCorrect
-                                  ? '${response.english}: ${response.selectedAnswer} ✓'
+                                  // Words, not "✓": Noto Sans has no check
+                                  // mark glyph, and TalkBack reads the word.
+                                  ? '${response.english}: ${response.selectedAnswer} '
+                                        '(${context.tr('correct')})'
                                   : '${response.english}: ${response.selectedAnswer} '
-                                        '(correct: ${response.correctAnswer})',
+                                        '(${context.tr('correct: {answer}', {'answer': response.correctAnswer})})',
                             ),
                           ),
                         ),
@@ -1171,13 +1196,11 @@ class _FlashcardFace extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     return LearnLiteCard(
       backgroundColor: dark ? AppColors.charcoal : AppColors.white,
-      borderRadius: 24,
       elevated: true,
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (dark) const DecorativeBorder(height: 8),
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 200),
             child: Padding(
@@ -1186,7 +1209,7 @@ class _FlashcardFace extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    label,
+                    context.tr(label),
                     style: textTheme.labelLarge?.copyWith(
                       color: dark ? AppColors.gold : AppColors.inkSoft,
                       letterSpacing: 0.6,
@@ -1214,7 +1237,7 @@ class _FlashcardFace extends StatelessWidget {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          hint,
+                          context.tr(hint),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: dark
@@ -1230,7 +1253,6 @@ class _FlashcardFace extends StatelessWidget {
               ),
             ),
           ),
-          if (!dark) const DecorativeBorder(height: 8),
         ],
       ),
     );

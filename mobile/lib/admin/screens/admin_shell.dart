@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/app_colors.dart';
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
@@ -11,22 +12,40 @@ import 'dashboard_page.dart';
 import 'dictionary_page.dart';
 import 'learners_page.dart';
 import 'modules_page.dart';
+import 'incidents_page.dart';
+import 'notifications_page.dart';
+import 'quick_actions.dart';
 import 'security_page.dart';
 import 'settings_page.dart';
 
-enum AdminPage { dashboard, modules, dictionary, learners, security, settings }
+enum AdminPage {
+  dashboard,
+  modules,
+  dictionary,
+  learners,
+  notifications,
+  incidents,
+  security,
+  settings,
+}
 
 class _NavItem {
-  const _NavItem(this.page, this.label, this.subtitle, this.icon, [this.permission]);
+  const _NavItem(
+    this.page,
+    this.label,
+    this.subtitle,
+    this.icon, [
+    this.permission,
+  ]);
   final AdminPage page;
 
   /// Sidebar section the page belongs to.
   String get group => switch (page) {
-        AdminPage.dashboard => 'Overview',
-        AdminPage.modules || AdminPage.dictionary => 'Content',
-        AdminPage.learners => 'People',
-        AdminPage.security || AdminPage.settings => 'System',
-      };
+    AdminPage.dashboard => 'Overview',
+    AdminPage.modules || AdminPage.dictionary => 'Content',
+    AdminPage.learners || AdminPage.notifications => 'People',
+    AdminPage.incidents || AdminPage.security || AdminPage.settings => 'System',
+  };
   final String label;
   final String subtitle;
   final IconData icon;
@@ -36,18 +55,61 @@ class _NavItem {
 }
 
 const _navItems = [
-  _NavItem(AdminPage.dashboard, 'Dashboard', 'Overview of LearnLite content and activity',
-      Icons.space_dashboard_rounded, 'dashboard.view'),
-  _NavItem(AdminPage.modules, 'Modules', 'Lessons learners study, and what is published',
-      Icons.menu_book_rounded, 'modules.view'),
-  _NavItem(AdminPage.dictionary, 'Dictionary', 'Subanen vocabulary and its review status',
-      Icons.translate_rounded, 'dictionary.view'),
-  _NavItem(AdminPage.learners, 'Learners', 'Progress learners report when their phones sync',
-      Icons.groups_rounded, 'learners.view'),
+  _NavItem(
+    AdminPage.dashboard,
+    'Dashboard',
+    'Overview of LearnLite content and activity',
+    Icons.space_dashboard_rounded,
+    'dashboard.view',
+  ),
+  _NavItem(
+    AdminPage.modules,
+    'Modules',
+    'Lessons learners study, and what is published',
+    Icons.menu_book_rounded,
+    'modules.view',
+  ),
+  _NavItem(
+    AdminPage.dictionary,
+    'Dictionary',
+    'Subanen vocabulary and its review status',
+    Icons.translate_rounded,
+    'dictionary.view',
+  ),
+  _NavItem(
+    AdminPage.learners,
+    'Learners',
+    'Progress learners report when their phones sync',
+    Icons.groups_rounded,
+    'learners.view',
+  ),
+  _NavItem(
+    AdminPage.notifications,
+    'Announcements',
+    'Messages learners see in the app',
+    Icons.campaign_outlined,
+    'notifications.send',
+  ),
+  _NavItem(
+    AdminPage.incidents,
+    'Incidents',
+    'Security reports from learners and learner activity',
+    Icons.report_gmailerrorred_rounded,
+    'incidents.view',
+  ),
   // Every administrator can see and end their own sessions here.
-  _NavItem(AdminPage.security, 'Security', 'Sessions, administrators and the audit log',
-      Icons.shield_outlined),
-  _NavItem(AdminPage.settings, 'Settings', 'Your session, account and server status', Icons.tune_rounded),
+  _NavItem(
+    AdminPage.security,
+    'Security',
+    'Sessions, administrators and the audit log',
+    Icons.shield_outlined,
+  ),
+  _NavItem(
+    AdminPage.settings,
+    'Settings',
+    'Your session, account and server status',
+    Icons.tune_rounded,
+  ),
 ];
 
 /// How often the session clock is checked.
@@ -73,16 +135,24 @@ class _AdminShellState extends State<AdminShell> {
   Timer? _clock;
   bool _alertShown = false;
 
+  /// Shortcut chosen from the floating button, waiting for its page.
+  final _quick = QuickActionRequests();
+
   AdminStore get _store => widget.store;
 
-  List<_NavItem> get _visible =>
-      [for (final i in _navItems) if (i.permission == null || _store.can(i.permission!)) i];
+  List<_NavItem> get _visible => [
+    for (final i in _navItems)
+      if (i.permission == null || _store.can(i.permission!)) i,
+  ];
 
   /// The selected page, or the first allowed one when the role no longer
   /// allows it (roles can change on the server mid-session).
   _NavItem get _current {
     final visible = _visible;
-    return visible.firstWhere((i) => i.page == _selected, orElse: () => visible.first);
+    return visible.firstWhere(
+      (i) => i.page == _selected,
+      orElse: () => visible.first,
+    );
   }
 
   @override
@@ -100,7 +170,9 @@ class _AdminShellState extends State<AdminShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final email = _store.session?.email ?? '';
-      final who = email.isEmpty ? 'Signed in as administrator.' : 'Signed in as administrator: $email';
+      final who = email.isEmpty
+          ? 'Signed in as administrator.'
+          : 'Signed in as administrator: $email';
       showGlassToast(
         context,
         _store.restoredSession ? 'Session resumed. $who' : who,
@@ -117,6 +189,7 @@ class _AdminShellState extends State<AdminShell> {
     _clock?.cancel();
     _store.removeListener(_onStoreChanged);
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _quick.dispose();
     super.dispose();
   }
 
@@ -137,20 +210,36 @@ class _AdminShellState extends State<AdminShell> {
   }
 
   Widget _page(AdminPage page) => switch (page) {
-        AdminPage.dashboard => DashboardPage(store: _store, onNavigate: _select),
-        AdminPage.modules => ModulesPage(store: _store),
-        AdminPage.dictionary => DictionaryPage(store: _store),
-        AdminPage.learners => LearnersPage(store: _store),
-        AdminPage.security => SecurityPage(store: _store),
-        AdminPage.settings => SettingsPage(store: _store),
-      };
+    AdminPage.dashboard => DashboardPage(store: _store, onNavigate: _select),
+    AdminPage.modules => ModulesPage(store: _store),
+    AdminPage.dictionary => DictionaryPage(store: _store, quickActions: _quick),
+    AdminPage.learners => LearnersPage(store: _store, quickActions: _quick),
+    AdminPage.notifications => NotificationsPage(store: _store),
+    AdminPage.incidents => IncidentsPage(store: _store),
+    AdminPage.security => SecurityPage(store: _store),
+    AdminPage.settings => SettingsPage(store: _store),
+  };
 
-  void _select(AdminPage p) => setState(() => _selected = p);
+  void _select(AdminPage p) {
+    // Going somewhere else drops a shortcut its page has not taken yet.
+    _quick.clear();
+    setState(() => _selected = p);
+  }
+
+  /// Opens the shortcut's page and hands the shortcut to it. Only offered
+  /// for what the role allows; the page and the server check again.
+  void _runQuickAction(QuickActionSpec spec) {
+    if (!spec.permissions.every(_store.can)) return;
+    setState(() => _selected = spec.page);
+    _quick.request(spec.action);
+  }
 
   /// Ctrl+K (Cmd+K on a Mac) opens the command palette from anywhere, even
   /// when nothing has keyboard focus. Ignored while a dialog is open.
   bool _onKey(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) return false;
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) {
+      return false;
+    }
     final keys = HardwareKeyboard.instance;
     if (!keys.isControlPressed && !keys.isMetaPressed) return false;
     if (!mounted || ModalRoute.of(context)?.isCurrent == false) return false;
@@ -202,8 +291,17 @@ class _AdminShellState extends State<AdminShell> {
         await s.loadDictionary();
       case AdminPage.learners:
         await s.loadLearners();
+      case AdminPage.notifications:
+        await s.loadNotifications();
+      case AdminPage.incidents:
+        await s.loadIncidents();
       case AdminPage.security:
-        await Future.wait([s.loadSecurity(), s.loadSessions(), s.loadAdmins(), s.loadAudit()]);
+        await Future.wait([
+          s.loadSecurity(),
+          s.loadSessions(),
+          s.loadAdmins(),
+          s.loadAudit(),
+        ]);
       case AdminPage.settings:
         await Future.wait([s.checkHealth(), s.refreshIdentity()]);
     }
@@ -211,15 +309,27 @@ class _AdminShellState extends State<AdminShell> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 900;
+    // The on-screen keyboard is open: the button would sit on the field.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return ListenableBuilder(
       listenable: _store,
       builder: (context, _) {
         // Signed out (this frame only, while the login screen fades in).
-        if (_store.identity == null) return const Scaffold(body: SizedBox.shrink());
+        if (_store.identity == null) {
+          return const Scaffold(body: SizedBox.shrink());
+        }
         final current = _current;
         final visible = _visible;
+        final quickActions = keyboard
+            ? const <QuickActionSpec>[]
+            : permittedQuickActions(_store);
+        final showQuick = quickActions.isNotEmpty;
+        // Space kept free below the page, so the button never covers the
+        // end of a list or a form's last button.
+        final quickRoom = showQuick ? quickActionButtonSize + 14 : 0.0;
         final content = Column(
           children: [
             _TopBar(
@@ -237,17 +347,29 @@ class _AdminShellState extends State<AdminShell> {
                 duration: GlassMotion.of(context, 250),
                 // Pages fill the area from the top. The default layout centres
                 // them, which left a gap above short pages.
-                layoutBuilder: (cur, previous) => Stack(
-                  fit: StackFit.expand,
-                  children: [...previous, ?cur],
+                layoutBuilder: (cur, previous) =>
+                    Stack(fit: StackFit.expand, children: [...previous, ?cur]),
+                child: KeyedSubtree(
+                  key: ValueKey(current.page),
+                  child: _page(current.page),
                 ),
-                child: KeyedSubtree(key: ValueKey(current.page), child: _page(current.page)),
               ),
             ),
           ],
         );
 
         final scaffold = Scaffold(
+          floatingActionButton: showQuick
+              ? QuickActionButton(
+                  actions: quickActions,
+                  onSelected: _runQuickAction,
+                )
+              : null,
+          // Phones: centred at the bottom, within thumb reach. Tablets and
+          // desktops: the corner, clear of the sidebar and page titles.
+          floatingActionButtonLocation: width < 600
+              ? FloatingActionButtonLocation.centerFloat
+              : FloatingActionButtonLocation.endFloat,
           drawer: wide
               ? null
               : Drawer(
@@ -272,17 +394,25 @@ class _AdminShellState extends State<AdminShell> {
                   children: [
                     SizedBox(
                       width: 256,
-                      child: _Sidebar(
-                        items: visible,
-                        current: current.page,
-                        store: _store,
-                        onSelect: _select,
+                      child: GlassFrost(
+                        radius: 0,
+                        child: _Sidebar(
+                          items: visible,
+                          current: current.page,
+                          store: _store,
+                          onSelect: _select,
+                        ),
                       ),
                     ),
                     Expanded(
                       child: SafeArea(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(32, 22, 32, 24),
+                          padding: EdgeInsets.fromLTRB(
+                            32,
+                            22,
+                            32,
+                            24 + quickRoom,
+                          ),
                           child: content,
                         ),
                       ),
@@ -290,7 +420,10 @@ class _AdminShellState extends State<AdminShell> {
                   ],
                 )
               : SafeArea(
-                  child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 16), child: content),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + quickRoom),
+                    child: content,
+                  ),
                 ),
         );
         return scaffold;
@@ -323,7 +456,8 @@ class _SessionBanner extends StatelessWidget {
     final String text;
     final Widget action;
     if (remaining <= _expiryWarning) {
-      text = 'Your session reaches its time limit in ${formatRemaining(remaining)}. '
+      text =
+          'Your session reaches its time limit in ${formatRemaining(remaining)}. '
           'Save your work, then sign in again to continue.';
       action = GlassButton(
         label: 'Sign in again',
@@ -332,7 +466,8 @@ class _SessionBanner extends StatelessWidget {
         onPressed: store.signOut,
       );
     } else if (idle <= _idleWarning) {
-      text = 'You will be signed out for inactivity in ${formatRemaining(idle)}.';
+      text =
+          'You will be signed out for inactivity in ${formatRemaining(idle)}.';
       action = GlassButton(
         label: 'Stay signed in',
         icon: Icons.touch_app_rounded,
@@ -353,7 +488,11 @@ class _SessionBanner extends StatelessWidget {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Icon(Icons.timer_outlined, color: GlassTokens.warning, size: 20),
+              const Icon(
+                Icons.timer_outlined,
+                color: GlassTokens.warning,
+                size: 20,
+              ),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 520),
                 child: Text(text),
@@ -375,7 +514,9 @@ class RoleBadges extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final roles = identity.roles.isEmpty ? ['Administrator'] : identity.roles.map(roleLabel).toList();
+    final roles = identity.roles.isEmpty
+        ? ['Administrator']
+        : identity.roles.map(roleLabel).toList();
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -408,108 +549,144 @@ class _Sidebar extends StatelessWidget {
     for (final item in items) {
       groups.putIfAbsent(item.group, () => []).add(item);
     }
+    // Dark glass (frosted where it is placed), the black of the learner
+    // app's top bar; text and icons switch to the on-dark colours for
+    // everything inside.
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: GlassTokens.panel.withValues(alpha: 0.88),
-        border: const Border(right: BorderSide(color: GlassTokens.hairline)),
+        color: glassOpaque(context)
+            ? AppColors.darkBackground
+            : GlassTokens.sidebar,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const WovenBand(height: 3),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 22, 20, 8),
-            child: Row(
-              children: [
-                BrandMark(size: 38),
-                SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'LearnLite',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
-                      ),
-                      SizedBox(height: 2),
-                      Text('ADMIN CONSOLE', style: GlassTokens.overline),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              children: [
-                for (final entry in groups.entries) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
-                    child: Text(
-                      entry.key.toUpperCase(),
-                      style: GlassTokens.overline.copyWith(
-                        color: GlassTokens.textMuted.withValues(alpha: 0.55),
-                        fontSize: 10.5,
-                      ),
-                    ),
-                  ),
-                  for (final item in entry.value)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: _NavTile(
-                        item: item,
-                        selected: item.page == current,
-                        badge: item.page == AdminPage.security ? alerts : 0,
-                        onTap: () => onSelect(item.page),
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: GlassTokens.hairline))),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _ServerPill(store: store),
-                const SizedBox(height: 14),
-                Row(
+      child: IconTheme.merge(
+        data: const IconThemeData(color: GlassTokens.onDark),
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(color: GlassTokens.onDark),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 22, 20, 8),
+                child: Row(
                   children: [
-                    _Avatar(letter: email.isEmpty ? 'A' : email[0].toUpperCase(), size: 34),
-                    const SizedBox(width: 10),
+                    BrandMark(size: 38),
+                    SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            email,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                          ),
-                          if (identity != null)
-                            Text(
-                              identity.rolesLabel,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11.5, color: GlassTokens.accent),
+                            'LearnLite',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
                             ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'ADMIN CONSOLE',
+                            style: TextStyle(
+                              color: GlassTokens.goldOnDark,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.4,
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                    GlassIconButton(
-                      icon: Icons.logout_rounded,
-                      tooltip: 'Sign out',
-                      color: GlassTokens.danger,
-                      onPressed: store.signOut,
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  children: [
+                    for (final entry in groups.entries) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
+                        child: Text(
+                          entry.key.toUpperCase(),
+                          style: GlassTokens.overline.copyWith(
+                            color: GlassTokens.onDarkMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      for (final item in entry.value)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: _NavTile(
+                            item: item,
+                            selected: item.page == current,
+                            badge: item.page == AdminPage.security ? alerts : 0,
+                            onTap: () => onSelect(item.page),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: GlassTokens.onDark.withValues(alpha: 0.12),
+                    ),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _ServerPill(store: store),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        _Avatar(
+                          letter: email.isEmpty ? 'A' : email[0].toUpperCase(),
+                          size: 34,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                email,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (identity != null)
+                                Text(
+                                  identity.rolesLabel,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: GlassTokens.goldOnDark,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        GlassIconButton(
+                          icon: Icons.logout_rounded,
+                          tooltip: 'Sign out',
+                          color: GlassTokens.danger,
+                          onPressed: store.signOut,
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -530,12 +707,15 @@ class _Avatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: GlassTokens.accentGradient,
-        border: Border.all(color: GlassTokens.accent.withValues(alpha: 0.6)),
+        color: GlassTokens.accent2,
       ),
       child: Text(
         letter,
-        style: TextStyle(fontWeight: FontWeight.w800, color: GlassTokens.accent, fontSize: size * 0.4),
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+          fontSize: size * 0.4,
+        ),
       ),
     );
   }
@@ -552,30 +732,35 @@ class _ServerPill extends StatelessWidget {
     final (color, label) = h.loading
         ? (GlassTokens.textMuted, 'Checking server…')
         : h.data?.ok == true
-            ? (GlassTokens.success, 'Server online')
-            : h.error != null
-                ? (GlassTokens.danger, 'Server offline')
-                : (GlassTokens.textMuted, 'Server unknown');
+        ? (GlassTokens.success, 'Server online')
+        : h.error != null
+        ? (GlassTokens.danger, 'Server offline')
+        : (GlassTokens.textMuted, 'Server unknown');
     return Row(
       children: [
         Container(
           width: 7,
           height: 7,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 6)],
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 9),
-        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            store.config.normalizedBaseUrl.replaceFirst(RegExp('^https?://'), ''),
+            store.config.normalizedBaseUrl.replaceFirst(
+              RegExp('^https?://'),
+              '',
+            ),
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 11, color: GlassTokens.textMuted),
+            style: const TextStyle(
+              fontSize: 12,
+              color: GlassTokens.onDarkMuted,
+            ),
           ),
         ),
       ],
@@ -584,7 +769,12 @@ class _ServerPill extends StatelessWidget {
 }
 
 class _NavTile extends StatefulWidget {
-  const _NavTile({required this.item, required this.selected, required this.onTap, this.badge = 0});
+  const _NavTile({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+    this.badge = 0,
+  });
 
   final _NavItem item;
   final bool selected;
@@ -608,7 +798,9 @@ class _NavTileState extends State<_NavTile> {
     return Semantics(
       selected: selected,
       button: true,
-      label: badge > 0 ? '${item.label}, $badge alert${badge == 1 ? '' : 's'}' : null,
+      label: badge > 0
+          ? '${item.label}, $badge alert${badge == 1 ? '' : 's'}'
+          : null,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -621,12 +813,11 @@ class _NavTileState extends State<_NavTile> {
             padding: const EdgeInsets.fromLTRB(0, 10, 12, 10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-              gradient: selected
-                  ? LinearGradient(
-                      colors: [GlassTokens.accent.withValues(alpha: 0.14), GlassTokens.accent.withValues(alpha: 0.02)],
-                    )
+              color: selected
+                  ? GlassTokens.onDark.withValues(alpha: 0.10)
+                  : _hover
+                  ? GlassTokens.onDark.withValues(alpha: 0.05)
                   : null,
-              color: !selected && _hover ? Colors.white.withValues(alpha: 0.04) : null,
             ),
             child: Row(
               children: [
@@ -637,11 +828,19 @@ class _NavTileState extends State<_NavTile> {
                   height: 18,
                   margin: const EdgeInsets.only(right: 11),
                   decoration: BoxDecoration(
-                    color: selected ? GlassTokens.accent : Colors.transparent,
+                    color: selected
+                        ? GlassTokens.goldOnDark
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                Icon(item.icon, size: 19, color: selected ? GlassTokens.accent : GlassTokens.textMuted),
+                Icon(
+                  item.icon,
+                  size: 19,
+                  color: selected
+                      ? GlassTokens.goldOnDark
+                      : GlassTokens.onDarkMuted,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -649,12 +848,19 @@ class _NavTileState extends State<_NavTile> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected || _hover ? GlassTokens.text : GlassTokens.textMuted,
+                      color: selected || _hover
+                          ? GlassTokens.onDark
+                          : GlassTokens.onDarkMuted,
                     ),
                   ),
                 ),
                 if (badge > 0)
-                  ExcludeSemantics(child: GlassBadge(label: '$badge', color: GlassTokens.warning)),
+                  ExcludeSemantics(
+                    child: GlassBadge(
+                      label: '$badge',
+                      color: GlassTokens.goldOnDark,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -685,7 +891,8 @@ class _TopBar extends StatefulWidget {
   State<_TopBar> createState() => _TopBarState();
 }
 
-PopupMenuItem<String> _menuItem(String value, IconData icon, String label) => PopupMenuItem(
+PopupMenuItem<String> _menuItem(String value, IconData icon, String label) =>
+    PopupMenuItem(
       value: value,
       child: Row(
         children: [
@@ -715,7 +922,9 @@ class _TopBarState extends State<_TopBar> {
     final wideSearch = MediaQuery.sizeOf(context).width >= 1100;
     return Container(
       padding: const EdgeInsets.only(bottom: 16),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: GlassTokens.hairline))),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: GlassTokens.hairline)),
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -751,7 +960,10 @@ class _TopBarState extends State<_TopBar> {
                   Text(
                     widget.item.subtitle,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: GlassTokens.textMuted),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: GlassTokens.textMuted,
+                    ),
                   ),
                 ],
               ],
@@ -761,20 +973,34 @@ class _TopBarState extends State<_TopBar> {
             _SearchButton(onTap: widget.onSearch),
             const SizedBox(width: 10),
           ] else ...[
-            GlassIconButton(icon: Icons.search_rounded, tooltip: 'Search (Ctrl+K)', onPressed: widget.onSearch),
+            GlassIconButton(
+              icon: Icons.search_rounded,
+              tooltip: 'Search (Ctrl+K)',
+              onPressed: widget.onSearch,
+            ),
             const SizedBox(width: 8),
           ],
           _refreshing
               ? const Padding(
                   padding: EdgeInsets.all(9),
-                  child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 )
-              : GlassIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onPressed: _refresh),
+              : GlassIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Refresh',
+                  onPressed: _refresh,
+                ),
           const SizedBox(width: 10),
           PopupMenuButton<String>(
             tooltip: 'Account',
             color: GlassTokens.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
             onSelected: (v) {
               switch (v) {
                 case 'logout':
@@ -789,13 +1015,20 @@ class _TopBarState extends State<_TopBar> {
               PopupMenuItem(
                 enabled: false,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 220, maxWidth: 300),
+                  constraints: const BoxConstraints(
+                    minWidth: 220,
+                    maxWidth: 300,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          const Icon(Icons.admin_panel_settings_rounded, size: 16, color: GlassTokens.accent),
+                          const Icon(
+                            Icons.admin_panel_settings_rounded,
+                            size: 16,
+                            color: GlassTokens.accent,
+                          ),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
@@ -815,32 +1048,54 @@ class _TopBarState extends State<_TopBar> {
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
                             'Also: ${identity.roles.skip(1).map(roleLabel).join(', ')}',
-                            style: const TextStyle(color: GlassTokens.textMuted, fontSize: 12),
+                            style: const TextStyle(
+                              color: GlassTokens.textMuted,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       const SizedBox(height: 4),
-                      Text(email, style: const TextStyle(color: GlassTokens.text, fontSize: 13)),
+                      Text(
+                        email,
+                        style: const TextStyle(
+                          color: GlassTokens.text,
+                          fontSize: 13,
+                        ),
+                      ),
                       if (identity?.bootstrap == true)
                         const Text(
                           'Super Admin set on the server (FIREBASE_ADMIN_UIDS)',
-                          style: TextStyle(color: GlassTokens.textMuted, fontSize: 11),
+                          style: TextStyle(
+                            color: GlassTokens.textMuted,
+                            fontSize: 11,
+                          ),
                         ),
                       if (remaining != null)
                         Text(
                           'Session ends in ${formatRemaining(remaining)}',
-                          style: const TextStyle(color: GlassTokens.textMuted, fontSize: 11),
+                          style: const TextStyle(
+                            color: GlassTokens.textMuted,
+                            fontSize: 11,
+                          ),
                         ),
                     ],
                   ),
                 ),
               ),
               const PopupMenuDivider(),
-              _menuItem('session', Icons.badge_outlined, 'Session and permissions'),
+              _menuItem(
+                'session',
+                Icons.badge_outlined,
+                'Session and permissions',
+              ),
               _menuItem('security', Icons.shield_outlined, 'Security'),
               const PopupMenuDivider(),
               _menuItem('logout', Icons.logout_rounded, 'Sign out'),
             ],
-            child: _Avatar(letter: email.isEmpty ? 'A' : email[0].toUpperCase(), size: 36),
+            child: _Avatar(
+              letter: email.isEmpty ? 'A' : email[0].toUpperCase(),
+              size: 36,
+            ),
           ),
         ],
       ),
@@ -849,9 +1104,29 @@ class _TopBarState extends State<_TopBar> {
 }
 
 String _today() {
-  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-      'September', 'October', 'November', 'December'];
-  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  const days = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
   final now = DateTime.now();
   return '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
 }
@@ -869,10 +1144,10 @@ class _SearchButton extends StatelessWidget {
       label: 'Search or jump to a page (Ctrl+K)',
       excludeSemantics: true,
       child: Material(
-        color: Colors.black.withValues(alpha: 0.2),
+        color: GlassTokens.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+          side: const BorderSide(color: GlassTokens.hairline),
         ),
         child: InkWell(
           onTap: onTap,
@@ -882,19 +1157,40 @@ class _SearchButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.search_rounded, size: 17, color: GlassTokens.textMuted),
+                const Icon(
+                  Icons.search_rounded,
+                  size: 17,
+                  color: GlassTokens.textMuted,
+                ),
                 const SizedBox(width: 8),
                 const SizedBox(
                   width: 170,
-                  child: Text('Search or jump to…', style: TextStyle(fontSize: 13, color: GlassTokens.textMuted)),
+                  child: Text(
+                    'Search or jump to…',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: GlassTokens.textMuted,
+                    ),
+                  ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                    border: Border.all(
+                      color: GlassTokens.overlay.withValues(alpha: 0.16),
+                    ),
                   ),
-                  child: const Text('Ctrl K', style: TextStyle(fontSize: 11, color: GlassTokens.textMuted)),
+                  child: const Text(
+                    'Ctrl K',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: GlassTokens.textMuted,
+                    ),
+                  ),
                 ),
               ],
             ),

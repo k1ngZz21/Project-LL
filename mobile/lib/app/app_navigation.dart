@@ -1,6 +1,12 @@
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../core/app_log.dart';
+import '../core/connectivity/connectivity_monitor.dart';
+import '../core/learning_experience/experience_strings.dart';
+import '../core/learning_experience/learning_experience.dart';
 import '../core/learning_snapshot.dart';
 import '../core/server_content_sync.dart';
 import '../core/vocabulary_context.dart';
@@ -8,22 +14,28 @@ import '../features/auth/auth_gateway.dart';
 import '../features/auth/avatar_creation_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/dashboard/progress_screen.dart';
+import '../features/help/learning_help.dart';
 import '../features/content/content_gateway.dart';
 import '../features/content/dictionary_screen.dart';
+import '../features/content/local_vocabulary.dart';
 import '../features/content/local_vocabulary_screen.dart';
 import '../features/content/offline_content_screen.dart';
 import '../features/modules/lesson_screen.dart';
 import '../features/modules/modules_screen.dart';
 import '../features/profile/avatar_screen.dart';
 import '../features/rewards/rewards_screen.dart';
+import '../features/tutor/tutor_chat_store.dart';
 import '../features/tutor/tutor_gateway.dart';
 import '../features/tutor/tutor_home_screen.dart';
 import '../features/tutor/tutor_learning_service.dart';
+import '../features/connectivity/connectivity_status.dart';
 import '../features/content/vocabulary_practice_screen.dart';
 import '../widgets/decorative_border.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/learnlite_brand_mark.dart';
 import 'app_colors.dart';
+import 'app_theme.dart';
+import '../core/localization/app_language.dart';
 
 enum AppDestination { home, learn, quiz, progress, profile }
 
@@ -33,8 +45,6 @@ class AppShell extends StatefulWidget {
     required this.authGateway,
     this.onProfileUpdated,
     this.onSignOut,
-    this.onSignIn,
-    this.isGuest = false,
     super.key,
   });
 
@@ -42,8 +52,6 @@ class AppShell extends StatefulWidget {
   final AuthGateway authGateway;
   final ValueChanged<LearnerProfile>? onProfileUpdated;
   final Future<void> Function()? onSignOut;
-  final VoidCallback? onSignIn;
-  final bool isGuest;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -57,12 +65,44 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _destination = widget.isGuest ? AppDestination.learn : AppDestination.home;
+    _destination = AppDestination.home;
     _profile = widget.profile;
-    // Guests start from an empty placeholder; load their saved progress.
-    if (widget.isGuest) _refreshProfileQuietly();
-    if (!widget.isGuest) _syncServerContentQuietly();
+    _syncServerContentQuietly();
   }
+
+  ConnectivityMonitor? _connectivity;
+  Reachability? _lastServerReachability;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final monitor = ConnectivityScope.maybeOf(context);
+    if (monitor == _connectivity) return;
+    _connectivity?.removeListener(_connectivityChanged);
+    _connectivity = monitor?..addListener(_connectivityChanged);
+    _lastServerReachability = monitor?.snapshot.classroomServer;
+  }
+
+  /// When the classroom computer answers again after not answering, new
+  /// lessons are fetched (still at most every 30 minutes, see
+  /// [_syncServerContentQuietly]). The first check at start does not count:
+  /// [initState] already syncs.
+  void _connectivityChanged() {
+    final server = _connectivity?.snapshot.classroomServer;
+    final cameBack =
+        server == Reachability.reachable &&
+        _lastServerReachability == Reachability.unreachable;
+    _lastServerReachability = server;
+    if (cameBack) _syncServerContentQuietly();
+  }
+
+  @override
+  void dispose() {
+    _connectivity?.removeListener(_connectivityChanged);
+    super.dispose();
+  }
+
+  bool _syncingContent = false;
 
   /// Bumped after a server sync changed content, so the open tab reloads.
   int _contentVersion = 0;
@@ -72,17 +112,23 @@ class _AppShellState extends State<AppShell> {
   /// devices are left as they are, without an error.
   Future<void> _syncServerContentQuietly() async {
     final gateway = widget.authGateway;
-    if (gateway is! ContentSyncProvider) return;
-    final result = await (gateway as ContentSyncProvider).contentSync
-        .syncIfDue();
+    if (gateway is! ContentSyncProvider || _syncingContent) return;
+    _syncingContent = true;
+    final ContentSyncResult? result;
+    try {
+      result = await (gateway as ContentSyncProvider).contentSync.syncIfDue();
+    } finally {
+      _syncingContent = false;
+    }
     if (result == null || !mounted) return;
     final c = result.counts;
     if (c.modules + c.entries + c.unpublishedModules + c.hiddenEntries == 0) {
       return;
     }
     setState(() => _contentVersion++);
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(result.summary)));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(result.localizedSummary(context.tr))),
+    );
   }
 
   /// Reloads XP, level, streak and lessons from the device database without
@@ -113,9 +159,8 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// The tab a learner starts on: Home, or Lessons for offline guests.
-  AppDestination get _rootDestination =>
-      widget.isGuest ? AppDestination.learn : AppDestination.home;
+  /// The tab a learner starts on.
+  AppDestination get _rootDestination => AppDestination.home;
 
   @override
   Widget build(BuildContext context) {
@@ -136,6 +181,7 @@ class _AppShellState extends State<AppShell> {
         backgroundColor: AppColors.darkBackground,
         foregroundColor: AppColors.gold,
         titleTextStyle: const TextStyle(
+          fontFamily: AppTheme.fontFamily,
           color: AppColors.gold,
           fontSize: 21,
           fontWeight: FontWeight.w800,
@@ -145,29 +191,30 @@ class _AppShellState extends State<AppShell> {
           children: [
             LearnLiteBrandMark(size: 32),
             SizedBox(width: 10),
-            Text('LearnLite'),
+            Flexible(child: Text('LearnLite', overflow: TextOverflow.ellipsis)),
           ],
         ),
         bottom: weaveAppBarBottom,
         actions: [
+          const Center(child: ConnectionStatusChip()),
+          // Easy Mode only: Standard keeps its existing app bar.
+          if (LearningExperienceScope.isEasy(context))
+            IconButton(
+              key: const ValueKey('app-help'),
+              tooltip: ExperienceStrings.of(context).helpTooltip,
+              onPressed: () => showLearningHelp(context),
+              style: IconButton.styleFrom(foregroundColor: AppColors.gold),
+              icon: const Icon(Icons.help_outline_rounded),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 4),
             child: IconButton(
-              tooltip: 'Open AI Tutor',
+              tooltip: context.tr('Open AI Tutor'),
               onPressed: _openTutor,
-              style: IconButton.styleFrom(
-                backgroundColor: AppColors.white.withValues(alpha: 0.08),
-                foregroundColor: AppColors.gold,
-              ),
-              icon: const Icon(Icons.auto_awesome_rounded),
+              style: IconButton.styleFrom(foregroundColor: AppColors.gold),
+              icon: const Icon(Icons.forum_outlined),
             ),
           ),
-          if (widget.isGuest)
-            TextButton(
-              onPressed: widget.onSignIn,
-              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-              child: const Text('Sign in'),
-            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -178,27 +225,20 @@ class _AppShellState extends State<AppShell> {
               : const Duration(milliseconds: 220),
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
+          // Every page fills the body, so during a crossfade the old and
+          // new page line up at the top instead of being centred by their
+          // own heights (two greetings apart on tall screens).
+          layoutBuilder: (current, previous) =>
+              Stack(fit: StackFit.expand, children: [...previous, ?current]),
           child: KeyedSubtree(
             key: ValueKey((_destination, _contentVersion)),
             child: _buildDestination(context),
           ),
         ),
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: AppColors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x145A3A1A),
-              blurRadius: 16,
-              offset: Offset(0, -4),
-            ),
-          ],
-        ),
-        child: LearnLiteNavigationBar(
-          destination: _destination,
-          onDestinationSelected: _selectDestination,
-        ),
+      bottomNavigationBar: LearnLiteNavigationBar(
+        destination: _destination,
+        onDestinationSelected: _selectDestination,
       ),
     );
   }
@@ -222,12 +262,16 @@ class _AppShellState extends State<AppShell> {
         onContinueLearning: _continueLearning,
         onOpenRewards: _openRewards,
         onOpenVocabulary: _openVocabularyReference,
+        onOpenQuiz: () => _selectDestination(AppDestination.quiz),
+        onOpenProgress: () => _selectDestination(AppDestination.progress),
+        onOpenDictionary: _openDictionary,
+        onOpenTutor: _openTutor,
+        onOpenHelp: () => showLearningHelp(context),
       ),
       AppDestination.learn => ModulesScreen(
         key: const ValueKey(AppDestination.learn),
         gateway: widget.authGateway,
         onProgressChanged: _reloadProfile,
-        isGuest: widget.isGuest,
         onOpenDictionary: _openDictionary,
         onOpenDownloads: _openDownloads,
       ),
@@ -270,22 +314,6 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _buildProfile() {
-    if (widget.isGuest) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: EmptyState(
-            icon: Icons.person_outline,
-            title: 'Guest learner',
-            message: 'Your offline lessons and progress stay on this device. Sign in to manage your learner profile.',
-            action: FilledButton(
-              onPressed: widget.onSignIn,
-              child: const Text('Sign in'),
-            ),
-          ),
-        ),
-      );
-    }
     return AvatarScreen(
       key: const ValueKey(AppDestination.profile),
       profile: _profile,
@@ -333,7 +361,7 @@ class _AppShellState extends State<AppShell> {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: Text(title), bottom: weaveAppBarBottom),
+          appBar: AppBar(title: TrText(title), bottom: weaveAppBarBottom),
           body: SafeArea(child: child),
         ),
       ),
@@ -380,21 +408,14 @@ class _AppShellState extends State<AppShell> {
             gateway: widget.authGateway,
             module: startedModule,
             lesson: startedModule.lessons[lessonIndex],
-            isGuest: widget.isGuest,
           ),
         ),
       );
-      if (updatedModule != null && mounted) {
-        if (widget.isGuest) {
-          await _refreshProfileQuietly();
-        } else {
-          await _reloadProfile();
-        }
-      }
+      if (updatedModule != null && mounted) await _reloadProfile();
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     } finally {
       if (mounted) setState(() => _isOpeningLearning = false);
@@ -418,7 +439,7 @@ class _AppShellState extends State<AppShell> {
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
           appBar: AppBar(
-            title: const Text('Badges & Certificates'),
+            title: const TrText('Badges & Certificates'),
             bottom: weaveAppBarBottom,
           ),
           body: RewardsScreen(gateway: widget.authGateway),
@@ -427,11 +448,32 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Looks up workbook words for Tutor questions. The catalog is read from
+  /// the device once per Tutor visit, not again for every question; a failed
+  /// read is retried on the next question.
+  Future<List<LocalVocabularyEntry>> Function(String) _cachedVocabularyLookup(
+    DictionaryGateway dictionary,
+  ) {
+    Future<List<LocalVocabularyEntry>>? entries;
+    return (question) async {
+      entries ??= dictionary.localVocabulary().then(
+        (catalog) => [...catalog.vocabulary, ...catalog.starterList],
+      );
+      try {
+        return relevantVocabulary(question, await entries!);
+      } on Object {
+        entries = null;
+        rethrow;
+      }
+    };
+  }
+
   void _openTutor() {
     final gateway = widget.authGateway;
-    final tokenProvider = gateway is TutorTokenProvider
-        ? (gateway as TutorTokenProvider).tutorIdToken
+    final tokens = gateway is TutorTokenProvider
+        ? gateway as TutorTokenProvider
         : null;
+    final tokenProvider = tokens?.tutorIdToken;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => TutorHomeScreen(
@@ -441,19 +483,16 @@ class _AppShellState extends State<AppShell> {
                 ? gateway as DictionaryGateway
                 : null,
           ),
-          isGuest: widget.isGuest,
           idTokenProvider: tokenProvider,
-          onSignIn: widget.onSignIn,
+          refreshIdTokenProvider: tokens == null
+              ? null
+              : () => tokens.tutorIdToken(forceRefresh: true),
           onProgressChanged: _refreshProfileQuietly,
+          chatStore: gateway is TutorChatStore
+              ? gateway as TutorChatStore
+              : null,
           vocabularyLookup: gateway is DictionaryGateway
-              ? (question) async {
-                  final catalog = await (gateway as DictionaryGateway)
-                      .localVocabulary();
-                  return relevantVocabulary(question, [
-                    ...catalog.vocabulary,
-                    ...catalog.starterList,
-                  ]);
-                }
+              ? _cachedVocabularyLookup(gateway as DictionaryGateway)
               : null,
         ),
       ),
@@ -491,7 +530,7 @@ class _AppShellState extends State<AppShell> {
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
   }
@@ -553,25 +592,182 @@ class LearnLiteNavigationBar extends StatelessWidget {
     ),
   ];
 
+  /// Space between the floating capsule and the screen edges.
+  static const outerMargin = EdgeInsets.fromLTRB(12, 0, 12, 10);
+
+  /// Space between the capsule's edge and the tab row inside it.
+  static const _innerPadding = 4.0;
+
+  static const _radius = BorderRadius.all(Radius.circular(30));
+
   @override
   Widget build(BuildContext context) {
     const destinations = _destinations;
     final selectedIndex = destinations.indexWhere(
       (item) => item.destination == destination,
     );
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    // High contrast gets an opaque surface; nothing shows through the bar.
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
 
-    return NavigationBar(
-      selectedIndex: selectedIndex,
-      onDestinationSelected: (index) =>
-          onDestinationSelected(destinations[index].destination),
-      destinations: [
-        for (final item in destinations)
-          NavigationDestination(
-            icon: Icon(item.icon),
-            selectedIcon: Icon(item.selectedIcon),
-            label: item.label,
+    // Labels grow with the system text size only as far as the widest one
+    // still fits its slot on one line; past that, "Progress" broke mid-word
+    // ("Progres" / "s") on a 320 px phone at 200% text.
+    final rowWidth =
+        MediaQuery.sizeOf(context).width -
+        outerMargin.horizontal -
+        _innerPadding * 2;
+    final slot = rowWidth / destinations.length - 8;
+    final labelStyle = NavigationBarTheme.of(context).labelTextStyle
+        ?.resolve(const {WidgetState.selected});
+    var widest = 0.0;
+    for (final item in destinations) {
+      final painter = TextPainter(
+        text: TextSpan(text: context.tr(item.label), style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    final maxScale = widest == 0 ? 1.0 : math.max(1.0, slot / widest);
+
+    final bar = MediaQuery.withClampedTextScaling(
+      maxScaleFactor: maxScale,
+      child: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (index) =>
+            onDestinationSelected(destinations[index].destination),
+        // The capsule paints the surface; the bar itself stays clear.
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        height: 66,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        // A faint red-tinted pane with a hairline edge marks the open tab.
+        indicatorColor: AppColors.primary.withValues(alpha: 0.10),
+        indicatorShape: StadiumBorder(
+          side: BorderSide(color: AppColors.primary.withValues(alpha: 0.22)),
+        ),
+        animationDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 260),
+        destinations: [
+          for (final item in destinations)
+            NavigationDestination(
+              icon: Icon(item.icon),
+              selectedIcon: Icon(item.selectedIcon),
+              label: context.tr(item.label),
+            ),
+        ],
+      ),
+    );
+
+    return SafeArea(
+      top: false,
+      minimum: outerMargin,
+      child: _GlassCapsule(
+        radius: _radius,
+        translucent: !highContrast,
+        padding: const EdgeInsets.symmetric(horizontal: _innerPadding),
+        child: bar,
+      ),
+    );
+  }
+}
+
+/// The floating surface behind the tab row: a frosted cream capsule with a
+/// hairline edge, a soft warm shadow and a faint light line along the top.
+///
+/// The blur only covers the capsule's own small area, so it stays cheap on
+/// low-end phones. The fill is nearly opaque on its own, so the bar looks the
+/// same where the blur cannot run; with [translucent] off (high contrast) it
+/// is fully opaque and the blur is skipped.
+class _GlassCapsule extends StatelessWidget {
+  const _GlassCapsule({
+    required this.radius,
+    required this.translucent,
+    required this.padding,
+    required this.child,
+  });
+
+  final BorderRadius radius;
+  final bool translucent;
+  final EdgeInsets padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = translucent
+        ? [
+            AppColors.white.withValues(alpha: 0.90),
+            AppColors.cream.withValues(alpha: 0.86),
+          ]
+        : const [AppColors.white, AppColors.cream];
+    final edge = translucent
+        ? AppColors.border.withValues(alpha: 0.85)
+        : AppColors.border;
+
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: fill,
+        ),
+        border: Border.all(color: edge),
+      ),
+      child: Stack(
+        children: [
+          Padding(padding: padding, child: child),
+          // Light catching the top edge of the glass.
+          Positioned(
+            top: 1,
+            left: 24,
+            right: 24,
+            height: 1,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      AppColors.white.withValues(alpha: 0),
+                      AppColors.white.withValues(alpha: 0.95),
+                      AppColors.white.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-      ],
+        ],
+      ),
+    );
+    if (translucent) {
+      surface = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: surface,
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.shadow.withValues(alpha: 0.14),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+          BoxShadow(
+            color: AppColors.shadow.withValues(alpha: 0.06),
+            blurRadius: 3,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: ClipRRect(borderRadius: radius, child: surface),
     );
   }
 }

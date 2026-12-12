@@ -13,7 +13,7 @@ A phase is COMPLETED only after its verification has passed. The plan is in [MAS
 | 5 | AI Tutor integration | COMPLETED (release build verified over LAN HTTP on the emulator; 2026-11-21 bridge hardening verified by automated tests; physical-phone run still to do) | 2026-11-21 |
 | 6 | Firebase cloud sync | DEFERRED (D2) | 2026-11-19 |
 | 7 | Security and error handling | PARTIALLY COMPLETED (bridge hardening and rate limiting done 2026-11-21; API-key restriction and optional revoked-token check are owner actions) | 2026-11-21 |
-| 8 | UI/UX polish and physical device testing | PARTIALLY COMPLETED (2026-11-21 UI and first-time-user fixes verified by automated tests and partly on the emulator; physical-phone pass not started) | 2026-11-21 |
+| 8 | UI/UX polish and physical device testing | PARTIALLY COMPLETED (physical-phone pass started 2026-12-05 on a vivo V2344: offline learning, quiz, avatar, Tutor over USB and large text verified; account, email, admin and Tutor error-path items still open) | 2026-12-05 |
 | 9 | Release build and documentation | PARTIALLY COMPLETED (application ID done 2026-11-28; phone sign-in check and Play signing fingerprints remain) | 2026-11-28 |
 
 **Mapping to the seven-phase plan** (`mobile/.cursor/rules/Phase.md.txt`): its Phase 1 (auth) = Phase 2 here; 2 (SQLite) = 3; 3 (auth ↔ SQLite) = 2 and 3; 4 (offline modules) = 4; 5 (Tutor) = 5; 6 (UI/testing) = 1, 7 and 8; 7 (build/docs) = 9. "Firebase synchronization" in later briefs is read as the account ↔ local-profile link (verified in Phase 2); a cloud database stays out of scope by D2 and `learnlite.mdc` §9.
@@ -293,3 +293,74 @@ Status: **PARTIALLY COMPLETED.** Code, tests and builds done; owner items open.
 | Release APKs (arm64-v8a, armeabi-v7a, x86_64) | BUILT, not installed | Signed with the upload key (SHA-1 `16:98:E5:…:71:70`), package `com.example.learnlite`, versionCode 2001. Copied to `release/2026-11-28/`. Built without a classroom address (offline build). |
 | Admin web release build | BUILT, served locally (HTTP 200) | Not signed in through a browser in this audit. Not deployed. |
 | Running server on port 8000 | OWNER ACTION | Old code with legacy routes; restart with the new script (OWNER_ACTIONS.md §11). |
+
+---
+
+## Session 2026-12-05: seven-phase audit, owner decisions and first physical-phone pass
+
+Branch `feat/hybrid-tutor`. The changes below are **uncommitted** (for the owner's review). Commits `35265d4` and `090e2b7` are local and not pushed.
+
+### December work recorded here for the first time
+
+`36bf4b4` Ollama starts automatically when the Tutor opens · `5bc3bde` still-needed words in module lessons · `aba98d3` shorter offline sign-in error · `adec66f` role checked before the avatar step · `b3523fc` **guest mode removed** · `2b65d9c` categorized Subanen Dictionary A–Z (5,331 flashcards) · `0321160` snapshot commit that also brought in the **Firestore learner backup** · `f95e567` bridge hardened for Cloudflare Tunnel · `d0315be` hybrid Tutor routing and saved Tutor conversations (SQLite v4) · `c2292b9` token refresh on 401 · `59587be` startup-task fix · `6f32be9` beta feedback fixes · `35265d4` word-only answers for Subanen word questions · `090e2b7` optional online Tutor via OmniRoute (off).
+
+### Audit against the original seven phases (`mobile/.cursor/rules/Phase.md.txt`)
+
+| Phase | Status after this session |
+|---|---|
+| 1 Firebase Authentication | Implemented; verified on the Auth emulator only. Live-project checks (Console shows the user, registration email) still open (OWNER_ACTIONS §4). |
+| 2 SQLite | Complete (v1→v4 migration and persistence tests). |
+| 3 Auth ↔ SQLite | Implemented; integration test not re-run since guest removal and the Firestore backup. Data survived a force-stop and an app update on the phone. |
+| 4 Offline modules | Partially complete: everything except pronunciation audio (0 of 251 recordings). Verified in airplane mode on the phone. |
+| 5 AI Tutor | Complete for local/LAN use; now also answered on the phone (over USB). |
+| 6 UI/UX and testing | Partially complete: phone pass started (below). |
+| 7 Build and docs | Partially complete: release 1.0.4 (versionCode 2007) built and installed on the phone; docs reconciled. |
+
+### Owner decisions (2026-12-05)
+
+- **D2 revised:** keep the Firestore learner backup (MASTER_ROADMAP.md).
+- **D10:** keep the online AI backend code, switched off; not approved for learners.
+
+### Physical-phone pass (vivo V2344, Android 14)
+
+Signed in as the owner's test learner account. Installed build at the start: 1.0.3 (versionCode 2006), signed with the release key (SHA-256 `9b32465d…0e2cc4dc`), Tutor address `http://127.0.0.1:8000` (USB, `adb reverse tcp:8000 tcp:8000`).
+
+| Checklist item | Result |
+|---|---|
+| Cold start (release) | PASS: 1.5 s online, 0.66 s offline, 1.0 s after the update |
+| Session survives restart and offline relaunch | PASS |
+| Five tabs; Back from a tab to Home; Back on Home leaves the app | PASS |
+| Airplane mode: lesson word cards, flashcards (reveal, next), dictionary ("gempya": 5 results, Pending review; nonsense word: "No matching word found") | PASS |
+| Word-list PDF made and opened offline (15 pages, 251 entries, 0 verified) | PASS |
+| Tutor offline: friendly message, Retry, saved conversation kept | PASS ("refused the connection" is correct for the USB build's 127.0.0.1 address) |
+| Tutor reply from `qwen2.5:3b` ("What is a flashcard?") | PASS, about 16 s |
+| Lesson quiz: 3 right, 2 wrong shows "3 / 5 · 60%", 3 correct / 2 incorrect, +18 XP (quiz +3, lesson +10, daily bonus +5) | PASS |
+| XP 18→36, lessons 1→2, module 1/6→2/6, streak 1→2 days (last activity was the previous day), Home "Your last lesson is complete" | PASS, kept after force-stop |
+| Character editor: Cancel restores; system Back restores and stays; Save shows "Character saved." and Home updates; reopening starts from the saved look; original look restored afterwards; no ANR | PASS |
+| Update 1.0.3 → 1.0.4 with `adb install -r` (same key): XP, streak, lessons, avatar kept | PASS |
+| Text at 1.3× and 2.0× | FAIL at 2.0× before the fixes (clipped labels), PASS after |
+| Registration, email verification, wrong password, sign-out/in, unverified email, admin vs learner, Tutor error paths with the server stopped | NOT RUN: need the owner's accounts and inbox |
+| Message over 4,000 characters | INCONCLUSIVE on the device (adb typing dropped characters; 2,887 arrived). The field has `maxLength: 4000`, the gateway refuses longer text and the server answers 413 (tests) |
+| Tutor with the phone offline (Wi-Fi not connected, mobile data off) after about an hour | "Check your internet connection": the Firebase ID token (about 1 hour) cannot be refreshed without the Internet, so a USB-only Tutor stops working once the token expires. Expected; worth stating in the Tutor setup notes |
+
+### Defects found and fixed (tests added; verified on the phone with 1.0.4)
+
+| # | Defect | Fix | Test |
+|---|---|---|---|
+| P1 | Offline Content said "Your progress stays on this phone and is not sent anywhere", untrue with the Firestore backup | Wording now says sync sends nothing to the teacher and that progress is backed up to the learner's own account | `phone_pass_fixes_test.dart` |
+| P2 | A new short question ("What is a flashcard?") was treated as a follow-up, so the previous question's word ("mekpetail = To love") and lesson were attached to the reply | `isTutorFollowUp` now needs a reference back ("and…", "why", "it/that", "another", "example"…); the vocabulary re-search with earlier questions runs only for follow-ups | `phone_pass_fixes_test.dart` (3 tests); existing follow-up tests unchanged and passing |
+| P3 | At the largest font size (2.0×) Profile stat tiles clipped "Lessons completed" and the Quiz toggles clipped their labels | At 1.5× text or more: one stat tile per row; the toggles stack vertically | `widget_test.dart`, `vocabulary_practice_screen_test.dart` |
+| P4 | A release build without the release key was silently signed with the debug key (could force an uninstall that deletes learner data) | The build now stops with an error unless `LEARNLITE_ALLOW_DEBUG_SIGNED_RELEASE=true` | Release build with the key verified; the failure path was not exercised |
+
+Checked and not changed: the daily-quest "+5 XP earned" is already inside "Lesson completion XP: +15"; flashcard Previous/Next sit below the fold on a 720×1612 screen but scroll into view.
+
+Open (not changed, owner decision): Home rebuilds on every tab switch, so "Continue learning" shows a skeleton for about 2–4 s each time (`app_navigation.dart` `_buildDestination` creates a new `DashboardScreen`).
+
+### Verification (2026-12-05)
+
+| Check | Result |
+|---|---|
+| `verify.ps1` (analyze + tests) | Analyze clean; **569/569** Flutter tests (563 + 6 new) |
+| Backend `python -m unittest discover -s tests` | **234/234**, including a live `qwen2.5:3b` reply (run before this session's app changes; no backend code changed) |
+| Release build | `flutter build apk --release --split-per-abi --target-platform android-arm64` with `LEARNLITE_API_BASE_URL=http://127.0.0.1:8000` and `LEARNLITE_ALLOW_LAN_HTTP=true`: `com.innobytes.learnlite` 1.0.4, versionCode 2007, release key `9b32465d…` |
+| Production probes | Vercel `/health` 200, `/admin/*` 401, `/docs` and legacy routes 404; **no CORS for `learnlite-f1dd5.web.app`**, so the Firebase-hosted web app cannot call the API (OWNER_ACTIONS §13) |

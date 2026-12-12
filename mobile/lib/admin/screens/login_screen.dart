@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 
 final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
@@ -51,7 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -91,7 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
       await action();
       if (mounted) setState(() => _info = done);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -129,8 +130,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const WovenBand(),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 8),
                         const Center(child: BrandMark(size: 64)),
                         const SizedBox(height: 18),
                         Semantics(
@@ -306,29 +306,12 @@ class _BrandPanel extends StatelessWidget {
       margin: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(GlassTokens.radius + 4),
-        border: Border.all(color: GlassTokens.hairline),
-        gradient: LinearGradient(
-          colors: [
-            GlassTokens.accent2.withValues(alpha: 0.35),
-            GlassTokens.redDark.withValues(alpha: 0.18),
-            GlassTokens.panel.withValues(alpha: 0.9),
-          ],
-          stops: const [0, 0.45, 1],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: GlassTokens.sidebar,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(GlassTokens.radius + 4),
         child: Stack(
           children: [
-            const Positioned(
-              right: -120,
-              bottom: -120,
-              child: IgnorePointer(
-                child: SizedBox(width: 520, height: 520, child: CustomPaint(painter: _LoginDiamonds())),
-              ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(48, 44, 48, 40),
               child: Column(
@@ -338,15 +321,28 @@ class _BrandPanel extends StatelessWidget {
                     children: [
                       BrandMark(size: 42),
                       SizedBox(width: 14),
-                      Text('LearnLite', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+                      Text(
+                        'LearnLite',
+                        style: TextStyle(
+                          color: GlassTokens.onDark,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ],
                   ),
                   const Spacer(),
-                  const GlassOverline('Administration'),
+                  const GlassOverline('Administration', color: GlassTokens.goldOnDark),
                   const SizedBox(height: 16),
                   const Text(
                     'Keep the Subanen\nlanguage alive.',
-                    style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, height: 1.08, letterSpacing: -1.2),
+                    style: TextStyle(
+                      color: GlassTokens.onDark,
+                      fontSize: 36,
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                      letterSpacing: -0.6,
+                    ),
                   ),
                   const SizedBox(height: 18),
                   ConstrainedBox(
@@ -354,7 +350,7 @@ class _BrandPanel extends StatelessWidget {
                     child: const Text(
                       'Publish lessons, review dictionary words with fluent speakers, '
                       'and follow how learners progress, from one place.',
-                      style: TextStyle(fontSize: 15, height: 1.55, color: GlassTokens.textMuted),
+                      style: TextStyle(fontSize: 15, height: 1.55, color: GlassTokens.onDarkMuted),
                     ),
                   ),
                   const SizedBox(height: 32),
@@ -367,34 +363,6 @@ class _BrandPanel extends StatelessWidget {
       ),
     );
   }
-}
-
-class _LoginDiamonds extends CustomPainter {
-  const _LoginDiamonds();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    for (var i = 0; i < 6; i++) {
-      final r = size.width / 2 - i * 34;
-      paint.color = (i.isEven ? GlassTokens.accent : GlassTokens.accent2).withValues(alpha: 0.22 - i * 0.03);
-      canvas.drawPath(
-        Path()
-          ..moveTo(c.dx, c.dy - r)
-          ..lineTo(c.dx + r, c.dy)
-          ..lineTo(c.dx, c.dy + r)
-          ..lineTo(c.dx - r, c.dy)
-          ..close(),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_LoginDiamonds oldDelegate) => false;
 }
 
 class _Notice extends StatelessWidget {

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  LearnLite keeps learner progress (which may belong to children) and the
-  sign-in session only on this phone. Android 12+ must not copy them to a
-  cloud backup or to another device. Older versions are covered by
+  Android backup stays off: learner progress (which may belong to children)
+  and the sign-in session are not copied to the phone owner's Google backup
+  or to another device. Each account's progress is instead backed up to its
+  own owner-only Firestore record (learner_backups/{uid}). Android 12+ is
+  covered here. Older versions are covered by
   android:allowBackup="false" in the manifest.
 -->
 <data-extraction-rules>

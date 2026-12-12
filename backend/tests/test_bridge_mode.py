@@ -77,6 +77,12 @@ class BridgeModeTest(unittest.TestCase):
             {
                 "/health",
                 "/auth/role",
+                "/auth/sign-in-events",
+                # In-app announcements (stage 5).
+                "/notifications",
+                "/notifications/{notification_id}/read",
+                # Security reports from learners (stage 6).
+                "/security-reports",
                 "/ai/status",
                 "/ai/prepare",
                 "/ai/chat",

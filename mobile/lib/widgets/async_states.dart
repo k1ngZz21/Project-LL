@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/app_colors.dart';
 import 'empty_state.dart';
 import 'pressable.dart';
+import '../core/localization/app_language.dart';
 
 /// Shared loading, error and offline states. Which one to use:
 ///
@@ -30,8 +31,8 @@ class InlineSpinner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: label,
-    value: 'In progress',
+    label: context.tr(label),
+    value: context.tr('In progress'),
     child: SizedBox.square(
       dimension: size,
       child: CircularProgressIndicator(
@@ -60,8 +61,8 @@ class TaskProgress extends StatelessWidget {
     final fraction = value?.clamp(0.0, 1.0);
     final percent = fraction == null ? null : '${(fraction * 100).round()}%';
     return Semantics(
-      label: label,
-      value: percent ?? 'In progress',
+      label: context.tr(label),
+      value: percent ?? context.tr('In progress'),
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,7 +72,7 @@ class TaskProgress extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    label,
+                    context.tr(label),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: AppColors.inkSoft,
                       fontWeight: FontWeight.w600,
@@ -135,15 +136,15 @@ class ErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) => EmptyState(
     icon: icon,
-    title: title,
-    message: message,
+    title: context.tr(title),
+    message: context.tr(message),
     action: onRetry == null
         ? null
         : OutlinedButton.icon(
             key: const ValueKey('error-state-retry'),
             onPressed: onRetry,
             icon: const Icon(Icons.refresh),
-            label: Text(retryLabel),
+            label: Text(context.tr(retryLabel)),
           ),
   );
 }

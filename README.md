@@ -19,8 +19,8 @@ network.
 | Practice | Flashcards, a vocabulary quiz in both directions (English → Subanen and Subanen → English), filters by workbook module, category and source. |
 | Dictionary | Searches all bundled workbook entries offline, verified entries first, each labelled "Verified" or "Pending review". |
 | Word list PDF | Offline downloads → "Subanen word list (PDF)": made on the phone from the workbooks, every entry with its review status; opens, prints, saves and shares without internet. |
-| Progress | XP, levels, daily streaks, daily quest, weekly chest, badges, quiz history and per-module progress, all stored on the device. |
-| Accounts | Firebase email/password sign-in with email verification. An offline guest mode keeps its own separate progress. |
+| Progress | XP, levels, daily streaks, daily quest, weekly chest, badges, quiz history and per-module progress, stored on the device and backed up to the learner's own account (Firestore). |
+| Accounts | Firebase email/password sign-in with email verification. An account is required (guest mode was removed on 2026-12-01). |
 | Avatar | Build a drawn avatar (female or male; skin tone, hair, outfit colour, woven band, beads, earrings, head cloth, background) in LearnLite's red, gold and black woven style. No photo upload; drawn on the phone, works offline. An inspired design, not official Subanen attire. |
 | AI Tutor | Optional. Sends the learner's question, plus any matching workbook entries labelled as unverified, to the classroom computer. |
 
@@ -39,7 +39,8 @@ build is the **student** interface, the web build is the **admin** interface.
 ```
 Phone: Android build (student interface)
  ├─ SQLite (learnlite.db) ── all lessons, vocabulary, progress, quiz results
- ├─ Firebase Authentication ── sign-in only (no cloud database)
+ ├─ Firebase Authentication ── sign-in
+ ├─ Cloud Firestore ── learner_backups/{uid}: each verified account's own progress backup (D2 revised)
  ├─ AI Tutor (optional) ──HTTP──> classroom PC: backend/learnlite_api ──> Ollama qwen2.5:3b
  └─ Content sync (optional) ──HTTP GET /content/sync──> classroom PC: published modules + dictionary
 
@@ -127,7 +128,10 @@ and the results in [docs/EMULATOR_TEST_REPORT.md](docs/EMULATOR_TEST_REPORT.md).
 ## Set up the AI Tutor (optional)
 
 The Tutor needs the classroom PC running Ollama and the bridge, and a phone
-on the same network.
+on the same network. Both also need the Internet from time to time: the PC
+checks every request's Firebase sign-in with Google, and the phone renews
+its sign-in token about once an hour (docs/DEPLOYMENT.md, "Internet needed
+for sign-in checks"). The model itself runs on the PC.
 
 1. **Ollama:** install it and run `ollama pull qwen2.5:3b`. Keep it running.
 2. **Bridge:** from `backend/`:
@@ -228,8 +232,6 @@ as the Tutor.
   used are deleted from the phone.
 - Each sync is one transaction: if any server content is invalid or any file
   fails to download, nothing on the phone changes.
-- Guests do not sync, but they see content that a signed-in account on the
-  same phone already synced.
 - **Progress reports (D8) are off in this release.** Sync only downloads;
   no learner progress is sent. Learners may be children, and there is no
   privacy notice, guardian consent or learner-side deletion for server data
@@ -302,16 +304,24 @@ two Admin accounts):
 
    ```powershell
    cd mobile
-   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    # or a release build, served locally:
-   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    py -3 -m http.server 5000 --bind 127.0.0.1 --directory build\web
    ```
+
+   `LEARNLITE_INTERFACE=admin` opens the admin at `http://localhost:5000/`
+   (without it the web app shows the admin only at `/admin`). The admin runs
+   entirely on this computer: no Cloudflare Tunnel or hosted site is involved.
+   Port 5000 matters: `-Web` allows only `http://localhost:5000` and
+   `http://127.0.0.1:5000`. If the server starts by itself (scheduled task
+   from `install_autostart.ps1`), install it with `-Web` so the task allows
+   these origins too.
 
    The Firebase Web app options are built in (`firebase_options.dart`); no
    `--dart-define` is needed for Firebase. If you set `CORS_ORIGINS` yourself
    instead of `-Web`, allow `http://localhost:5000`. Deployment options
-   (classroom, Firebase Hosting, Vercel) are in
+   (classroom, Firebase Hosting) are in
    [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Admin tests run with the rest: `flutter test` (`test/admin/`). The migration
@@ -327,16 +337,23 @@ cd backend
 
 ## Data and privacy
 
-- **Learning progress stays on the phone** in SQLite: profile, avatar, XP,
-  streaks, lessons, quiz results, word progress, history and dictionary
-  searches. The app sends none of it to any server, and there is no cloud
-  database or progress backup. Signing out does not erase it; each account
-  and the guest profile keep separate progress.
+- **Learning progress is saved on the phone** in SQLite: profile, avatar,
+  XP, streaks, lessons, quiz results, word progress, history, dictionary
+  searches and the Tutor conversation. Signing out does not erase it; each
+  account keeps separate progress.
+- **Online progress backup** (D2 revised 2026-12-05): once the email is
+  verified, the account's profile (email, username, name, nickname, avatar,
+  learning preference, XP), lesson progress, quiz results with chosen
+  answers, learned/saved words and lesson/quiz history are backed up to
+  Cloud Firestore at `learner_backups/{uid}` and merged back on sign-in, so
+  they survive a reinstall or a new phone. Only the signed-in owner with a
+  verified email can read or write it (`firestore.rules`). Dictionary
+  searches and Tutor conversations are not in the backup.
 - **Android backup is off** (`allowBackup="false"` and data extraction rules),
-  so Android does not copy this data to a cloud backup or to a new phone.
-  Reinstalling the app or changing phones starts with empty progress.
+  so Android does not copy this data to a cloud backup or to a new phone;
+  only the Firestore backup above brings progress back.
 - **Firebase Authentication** (Google) holds the account: email address,
-  password hash, display name and sign-in times. Guests have no account.
+  password hash, display name and sign-in times.
 - **AI Tutor** (optional): the classroom server receives the learner's
   question, the matching workbook entries and the Firebase sign-in token,
   which identifies the account (user ID and email). It does not receive
@@ -344,12 +361,24 @@ cd backend
 - **Content sync** (optional): the phone sends only its sign-in token and
   downloads published lessons and dictionary entries.
 - **Delete account:** Settings > Security > Delete account (password and
-  internet needed) deletes the Firebase account and erases that account's
-  records from the phone. Guest progress, other accounts on the phone and
-  the lessons stay. Data a classroom server stored earlier (progress reports
+  internet needed) first deletes the account's Firestore backup (the
+  account is kept if that fails), then the Firebase account, and erases that
+  account's records from the phone. Other accounts on the phone and the
+  lessons stay. Data a classroom server stored earlier (progress reports
   made before this release) must be removed by its administrator.
-- The privacy notice is a draft awaiting review:
+- Learners read and accept a plain-facts privacy and security notice before
+  the learner view opens (Settings > Privacy and security notice). Its legal
+  wording is a draft awaiting review:
   [docs/PRIVACY_NOTICE_DRAFT.md](docs/PRIVACY_NOTICE_DRAFT.md).
+- **Security reports:** Settings > Report a security problem. Reports are
+  queued offline and reviewed by administrators on the console's Incidents
+  page, with learner sign-ins, refused requests and suspicious-activity
+  flags.
+- **Server database backup:** `python backend\backup_db.py backup` (verified
+  copy), `restore-test`, `restore`; `backend\install_backup_task.ps1`
+  schedules a daily backup.
+- Security requirements, evidence and open owner actions:
+  [docs/SECURITY_CHECKLIST.md](docs/SECURITY_CHECKLIST.md).
 
 ## Limitations
 

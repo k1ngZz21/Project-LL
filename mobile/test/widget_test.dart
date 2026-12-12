@@ -7,6 +7,7 @@ import 'package:learnlite/widgets/startup_screen.dart';
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -14,18 +15,32 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:learnlite/core/avatar_design.dart';
 import 'package:learnlite/core/learning_snapshot.dart';
+import 'package:learnlite/core/learning_experience/learning_experience.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:learnlite/admin/data/admin_store.dart';
+import 'package:learnlite/admin/data/session_vault.dart';
+import 'package:learnlite/admin/learnlite/config.dart';
+import 'package:learnlite/admin/screens/admin_shell.dart';
+import 'package:learnlite/core/auth/account_role.dart';
+import 'package:learnlite/features/auth/auth_gate.dart';
 import 'package:learnlite/features/auth/auth_gateway.dart';
 import 'package:learnlite/features/auth/avatar_creation_screen.dart';
+import 'package:learnlite/features/auth/login_screen.dart';
+import 'package:learnlite/features/auth/registration_screen.dart';
 import 'package:learnlite/features/content/content_gateway.dart';
 import 'package:learnlite/features/content/local_vocabulary.dart';
+import 'package:learnlite/features/content/offline_content_screen.dart';
 import 'package:learnlite/features/dashboard/progress_screen.dart';
 import 'package:learnlite/features/modules/lesson_screen.dart';
 import 'package:learnlite/features/profile/avatar_screen.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
-import 'package:learnlite/widgets/glass_edge_frame.dart';
+
+import 'admin/admin_console_test.dart' show FakeServer;
 
 void main() {
+  _smallScreenTests();
   test('auth sessions default to unverified', () {
     expect(const AuthSession('test-session').emailVerified, isFalse);
   });
@@ -65,30 +80,83 @@ void main() {
     expect(find.text('LearnLite'), findsOneWidget);
     expect(find.text('Welcome, Test Learner'), findsOneWidget);
     expect(find.text('No learning modules are available yet.'), findsOneWidget);
-    expect(find.text('0'), findsNWidgets(4));
+    // Zero progress is stated once, in the hero.
+    expect(find.text('0 / 100 XP'), findsOneWidget);
+    expect(find.text('0-day streak'), findsOneWidget);
+    expect(find.text('0 lessons done'), findsOneWidget);
     expect(find.text('Avery'), findsNothing);
     expect(find.text('Subanen word'), findsNothing);
+  });
+
+  testWidgets('Easy Mode home adds labelled shortcuts and Help; Standard '
+      'home is unchanged', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final store = MemoryExperienceStore()
+      ..accounts['test-session'] = LearningExperience.easy;
+    final easy = LearningExperienceController(store: store);
+    await tester.pumpWidget(
+      LearnLiteApp(
+        authGateway: _FakeAuthGateway(authenticated: true),
+        experience: easy,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(easy.experience, LearningExperience.easy);
+    expect(find.text('Welcome, Test Learner'), findsOneWidget);
+    expect(find.text('What would you like to do?'), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-action-lessons')), findsOneWidget);
+    expect(find.byTooltip('Help'), findsOneWidget);
+    // Everything else on Home and the bottom bar is still there.
+    expect(find.text('No learning modules are available yet.'), findsOneWidget);
+    expect(find.text('Quiz'), findsWidgets);
+
+    // The shortcut opens the same Lessons tab as the bottom bar.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('quick-action-lessons')),
+    );
+    await tester.tap(find.byKey(const ValueKey('quick-action-lessons')));
+    await tester.pumpAndSettle();
+    expect(find.text('What would you like to do?'), findsNothing);
+
+    // An existing account with no saved choice: Standard, as before.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      LearnLiteApp(
+        authGateway: _FakeAuthGateway(authenticated: true),
+        experience: LearningExperienceController(
+          store: MemoryExperienceStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome, Test Learner'), findsOneWidget);
+    expect(find.text('What would you like to do?'), findsNothing);
+    expect(find.byTooltip('Help'), findsNothing);
   });
 
   // Administration is the web interface of this app (lib/admin), authorized
   // by the LearnLite server. The student interface never shows admin screens,
   // whatever account signs in, and never decides roles itself.
-  testWidgets(
-    'an administrator account still opens only the learner app',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('an administrator account still opens only the learner app', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-      final gateway = _FakeAuthGateway(authenticated: true);
-      await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
-      await tester.pumpAndSettle();
+    final gateway = _FakeAuthGateway(authenticated: true);
+    await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+    await tester.pumpAndSettle();
 
-      expect(find.text('Welcome, Test Learner'), findsOneWidget);
-      expect(find.text('LearnLite Admin'), findsNothing);
-    },
-  );
+    expect(find.text('Welcome, Test Learner'), findsOneWidget);
+    expect(find.text('LearnLite Admin'), findsNothing);
+  });
 
   testWidgets('a learner account opens the learner app', (
     WidgetTester tester,
@@ -144,16 +212,113 @@ void main() {
       expect(find.text('sawa'), findsOneWidget);
       expect(find.text('water'), findsOneWidget);
       expect(find.text('Bisaya/Cebuano'), findsOneWidget);
-      expect(find.text('Filipino'), findsOneWidget);
-      expect(
-        find.text('Translation not yet available in the vocabulary data.'),
-        findsOneWidget,
-      );
+      // The data has no Filipino translation, so no Filipino row is shown
+      // (and none is invented).
+      expect(find.text('Filipino'), findsNothing);
       expect(find.text('Pending review'), findsOneWidget);
     },
   );
 
-  testWidgets('Continue Learning opens the saved unfinished lesson', (
+  // Small phone, largest common text setting: no learner tab may overflow.
+  // Any RenderFlex overflow is reported as an error and fails the test.
+  testWidgets('main tabs fit at 320 px with text at 200%', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _FakeDictionaryGateway(authenticated: true)
+      ..modulesToReturn = [_resumableModule]
+      ..moduleToReturn = _resumableModule;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue learning'), findsWidgets);
+    for (final tab in ['Lessons', 'Quiz', 'Progress', 'Profile', 'Home']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'the $tab tab');
+    }
+  });
+
+  // "Level 0" and "0 / 100 XP" once rendered touching, reading "Level 00".
+  for (final (size, scale) in const [
+    (Size(390, 844), 1.0),
+    (Size(320, 640), 2.0),
+  ]) {
+    testWidgets('Home keeps the level and XP labels apart '
+        '(${size.width.toInt()} px, text ×$scale)', (
+      WidgetTester tester,
+    ) async {
+      final gateway = _FakeDictionaryGateway(authenticated: true)
+        ..modulesToReturn = [_resumableModule]
+        ..moduleToReturn = _resumableModule;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+      await tester.pumpAndSettle();
+
+      final level = tester.getRect(find.textContaining(RegExp(r'^Level \d')));
+      final xp = tester.getRect(find.textContaining('/ 100 XP'));
+      final sameLine = xp.top < level.bottom;
+      if (sameLine) {
+        expect(xp.left - level.right, greaterThanOrEqualTo(12));
+      } else {
+        expect(xp.top, greaterThanOrEqualTo(level.bottom));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('removing a downloaded pack asks first and can be cancelled', (
+    WidgetTester tester,
+  ) async {
+    final gateway = _RemovablePackGateway();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: OfflineContentScreen(gateway: gateway)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> chooseRemove() async {
+      await tester.tap(find.byTooltip('Downloaded pack options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove download'));
+      await tester.pumpAndSettle();
+    }
+
+    await chooseRemove();
+    expect(find.text('Remove this download?'), findsOneWidget);
+    expect(
+      find.textContaining('no longer be available offline'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('needs an internet connection'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(gateway.removed, isEmpty);
+
+    await chooseRemove();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(gateway.removed, ['pack-1']);
+  });
+
+  testWidgets('Continue learning opens the saved unfinished lesson', (
     WidgetTester tester,
   ) async {
     final gateway = _FakeAuthGateway(authenticated: true)
@@ -168,7 +333,7 @@ void main() {
     await tester.pumpAndSettle();
     final continueButton = find.widgetWithText(
       FilledButton,
-      'Continue Learning',
+      'Continue learning',
     );
     await tester.ensureVisible(continueButton);
     await tester.tap(continueButton);
@@ -249,7 +414,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Learning Modules'), findsNothing);
-    expect(find.text('Your learning snapshot'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('bottom navigation exposes Home Lessons Quiz Progress Profile', (
@@ -288,7 +453,7 @@ void main() {
 
     await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('wide layout keeps the mobile bottom navigation', (
@@ -323,16 +488,16 @@ void main() {
     await tester.tap(find.byTooltip('Open AI Tutor'));
     await tester.pumpAndSettle();
 
-    // The Tutor opens on its home with its three experiences.
+    // The Tutor opens on the conversation; the Learning Room and Practice
+    // Mode are hidden from learners.
     expect(find.text('AI Tutor'), findsOneWidget);
-    expect(find.text('Learning Room'), findsOneWidget);
-    expect(find.text('Ask Your Tutor'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Practice Mode'), 120);
-    expect(find.text('Practice Mode'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tutor-message-input')), findsOneWidget);
+    expect(find.byTooltip('Learning Room'), findsNothing);
+    expect(find.byTooltip('Practice Mode'), findsNothing);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('WELCOME'), findsOneWidget);
+    expect(find.text('Today’s quest'), findsOneWidget);
   });
 
   testWidgets('new authenticated account opens empty avatar setup', (
@@ -475,6 +640,64 @@ void main() {
     expect(gateway.savedProfile?.avatarCompleted, isTrue);
   });
 
+  testWidgets(
+    'an administrator without an avatar opens the admin dashboard, not avatar creation',
+    (WidgetTester tester) async {
+      final gateway = _FakeAuthGateway(
+        authenticated: true,
+        avatarCompleted: false,
+      );
+      final server = FakeServer(roles: const ['ADMIN']);
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(AdminAccess.clear);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AuthGate(
+            gateway: gateway,
+            roleClientFactory: () => AccountRoleClient(
+              apiBaseUrl: 'http://learnlite.test:8000',
+              idToken: () async => 'id-token',
+              client: MockClient(
+                (_) async => http.Response(
+                  jsonEncode({
+                    'uid': '',
+                    'is_admin': true,
+                    'status': 'active',
+                    'roles': ['ADMIN'],
+                    'permissions': <String>[],
+                  }),
+                  200,
+                ),
+              ),
+            ),
+            adminStoreFactory: () => AdminStore(
+              vault: MemorySessionVault(),
+              config: const LearnLiteConfig(
+                apiBaseUrl: 'http://learnlite.test:8000',
+              ),
+              httpClient: server.client,
+              identity: server.identity,
+            ),
+          ),
+        ),
+      );
+      // Every frame until the dashboard opens: the avatar screen never shows.
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(AvatarCreationScreen), findsNothing);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminShell), findsOneWidget);
+      expect(find.byType(AvatarCreationScreen), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
+
   testWidgets('login screen starts with empty email and password fields', (
     WidgetTester tester,
   ) async {
@@ -489,16 +712,18 @@ void main() {
     // A first-time user is not greeted as a returning one.
     expect(find.text('Welcome back'), findsNothing);
     expect(find.text('Log in to your account'), findsOneWidget);
-    expect(find.text('Email'), findsOneWidget);
+    expect(find.text('Email or username'), findsOneWidget);
     expect(find.text('Password'), findsOneWidget);
     expect(find.text('Forgot password?'), findsOneWidget);
     expect(
       find.text(
-        'Lessons work offline. Creating an account or logging in needs Internet.',
+        'Creating an account or logging in needs Internet. After you sign in, lessons work offline.',
       ),
       findsOneWidget,
     );
     expect(find.text('Create an account'), findsOneWidget);
+    // No guest mode: nothing opens without an account.
+    expect(find.text('Try the lessons without an account'), findsNothing);
     expect(find.byType(TextFormField), findsNWidgets(2));
     expect(
       tester
@@ -549,6 +774,10 @@ void main() {
     );
     expect(_isObscured(tester, 'registration-password'), isTrue);
     expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
+    // The Learning Experience cards above the fields make the form longer.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('toggle-registration-password-visibility')),
+    );
     await tester.tap(
       find.byKey(const ValueKey('toggle-registration-password-visibility')),
     );
@@ -586,10 +815,7 @@ void main() {
     expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
   });
 
-  group('glass edge transition between Login and Sign Up', () {
-    double edges(WidgetTester tester) =>
-        tester.widget<GlassEdgeScope>(find.byType(GlassEdgeScope)).animation.value;
-
+  group('switching between Login and Sign Up', () {
     Future<void> pumpGate(WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 900);
       tester.view.devicePixelRatio = 1;
@@ -599,59 +825,33 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('corners rest closed with no running animation', (
-      tester,
-    ) async {
+    testWidgets('login rests with no running animation', (tester) async {
       await pumpGate(tester);
-      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
-      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
-    testWidgets('edges open, the form swaps, then edges close', (
-      tester,
-    ) async {
+    testWidgets('the form cross-fades to Sign Up and back', (tester) async {
       await pumpGate(tester);
       await tester.tap(find.text('Create an account'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      // Opening: still the Login form, corners partly open, taps blocked.
-      expect(edges(tester), inExclusiveRange(0, 1));
-      expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
-      expect(find.text('Create Account'), findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 150));
-      // Past the open point: Sign Up is shown while the corners close.
-      expect(find.text('Create Account'), findsWidgets);
       await tester.pumpAndSettle();
-      expect(edges(tester), 0);
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
       expect(find.byKey(const ValueKey('login-username')), findsNothing);
-      expect(find.byKey(const ValueKey('glass-edge-corners')), findsOneWidget);
 
-      // Reverse: Back to Login runs the same edges backwards.
       await tester.tap(find.byTooltip('Back to login'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(edges(tester), inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
-      expect(edges(tester), 0);
       expect(find.byKey(const ValueKey('login-username')), findsOneWidget);
+      expect(find.byKey(const ValueKey('registration-email')), findsNothing);
     });
 
-    testWidgets('rapid taps do not stack transitions', (tester) async {
+    testWidgets('rapid taps end on Sign Up', (tester) async {
       await pumpGate(tester);
       await tester.tap(find.text('Create an account'));
       await tester.pump(const Duration(milliseconds: 60));
-      // The form ignores taps while the edges are moving.
-      await tester.tap(
-        find.text('Create an account'),
-        warnIfMissed: false,
-      );
-      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(find.text('Create an account'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
-      expect(edges(tester), 0);
+      expect(find.byKey(const ValueKey('login-username')), findsNothing);
     });
 
     testWidgets('reduced motion swaps at once', (tester) async {
@@ -664,7 +864,6 @@ void main() {
       await tester.tap(find.text('Create an account'));
       await tester.pump();
       expect(find.byKey(const ValueKey('registration-email')), findsOneWidget);
-      expect(edges(tester), 0);
     });
   });
 
@@ -688,7 +887,11 @@ void main() {
 
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.textContaining('not been published yet'), findsOneWidget);
-    expect(find.textContaining('stored only on this device'), findsOneWidget);
+    // D2 revised: the account backup must be disclosed, and the old
+    // "stored only on this device" claim must be gone.
+    expect(find.textContaining('stored only on this device'), findsNothing);
+    expect(find.textContaining('backed up to your own account'), findsOneWidget);
+    expect(find.textContaining('not in the backup'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
@@ -708,7 +911,7 @@ void main() {
     await tester.tap(find.text('Log in'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Enter your email.'), findsOneWidget);
+    expect(find.text('Enter your email or username.'), findsOneWidget);
     expect(find.text('Enter your password.'), findsOneWidget);
     expect(gateway.signInAttempts, 0);
   });
@@ -761,6 +964,129 @@ void main() {
       find.text(
         'If an account matches that email, a password reset link is on its way.',
       ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('settings shows a skipped role check once, until dismissed', (
+    WidgetTester tester,
+  ) async {
+    addTearDown(AdminAccess.clear);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const notice = ValueKey('settings-role-check-unavailable');
+    Future<void> pumpSettings() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              gateway: _FakeAuthGateway(),
+              profile: const LearnerProfile(
+                username: 'test_user',
+                fullName: 'Test Learner',
+              ),
+              accountEmail: 'learner@example.test',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpSettings();
+    expect(find.byKey(notice), findsNothing);
+
+    AdminAccess.roleCheckUnavailable.value =
+        'The classroom server is not configured in this build (LEARNLITE_API_BASE_URL).';
+    await pumpSettings();
+    await tester.scrollUntilVisible(
+      find.byKey(notice),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('LEARNLITE_API_BASE_URL'), findsOneWidget);
+    expect(find.textContaining('Lessons still work offline'), findsOneWidget);
+
+    final dismiss = find.descendant(
+      of: find.byKey(notice),
+      matching: find.byType(IconButton),
+    );
+    await tester.ensureVisible(dismiss);
+    await tester.pumpAndSettle();
+    await tester.tap(dismiss);
+    await tester.pumpAndSettle();
+    expect(find.byKey(notice), findsNothing);
+    expect(AdminAccess.roleCheckUnavailable.value, isNull);
+
+    // Opening Settings again does not bring it back.
+    await pumpSettings();
+    expect(find.byKey(notice), findsNothing);
+  });
+
+  testWidgets('settings explains an unconfirmed admin role and can check again', (
+    WidgetTester tester,
+  ) async {
+    addTearDown(AdminAccess.clear);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const notice = ValueKey('settings-admin-access-problem');
+    const retryKey = ValueKey('settings-admin-access-retry');
+    Future<void> pumpSettings() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              gateway: _FakeAuthGateway(),
+              profile: const LearnerProfile(
+                username: 'test_user',
+                fullName: 'Test Learner',
+              ),
+              accountEmail: 'learner@example.test',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpSettings();
+    expect(find.byKey(notice), findsNothing);
+
+    var retries = 0;
+    AdminAccess.adminAccessProblem.value = const AdminAccessProblem(
+      'The classroom server could not be reached.',
+      isNetwork: true,
+    );
+    AdminAccess.retryAdminAccess = () async => retries++;
+    await pumpSettings();
+    await tester.scrollUntilVisible(
+      find.byKey(retryKey),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('could not be reached'), findsOneWidget);
+    expect(find.textContaining('Lessons still work offline'), findsOneWidget);
+    // An unconfirmed role offers no admin entry.
+    expect(find.byKey(const ValueKey('settings-open-admin')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(retryKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(retryKey));
+    await tester.pumpAndSettle();
+    expect(retries, 1);
+
+    // A refused admin session is named as such.
+    AdminAccess.adminAccessProblem.value = const AdminAccessProblem(
+      'This administrator account is suspended. Ask a Super Admin to restore it.',
+      openingDashboard: true,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The admin dashboard could not be opened: This administrator account is suspended'),
       findsOneWidget,
     );
   });
@@ -818,6 +1144,52 @@ void main() {
     expect(find.text('Your password has been updated.'), findsOneWidget);
   });
 
+  testWidgets('profile stat tiles use one per row at 2x text', (
+    WidgetTester tester,
+  ) async {
+    // Phone pass 2026-12-05: two tiles per row clipped "Lessons completed"
+    // to "Lessons complet" at the largest Android font size.
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Future<double> tileWidth(double scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: AvatarScreen(
+              profile: const LearnerProfile(
+                username: 'test_user',
+                fullName: 'Test Learner',
+              ),
+              gateway: _FakeAuthGateway(),
+              onSignOut: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final label = find.text('Lessons completed');
+      await tester.ensureVisible(label);
+      await tester.pumpAndSettle();
+      return tester
+          .getSize(find.ancestor(of: label, matching: find.byType(SizedBox)).first)
+          .width;
+    }
+
+    final normal = await tileWidth(1);
+    final large = await tileWidth(2);
+    expect(large, greaterThan(normal * 1.8));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('signing out from Settings closes the Settings page', (
     WidgetTester tester,
   ) async {
@@ -852,6 +1224,9 @@ void main() {
     await tester.ensureVisible(signOut);
     await tester.pumpAndSettle();
     await tester.tap(signOut);
+    await tester.pumpAndSettle();
+    expect(signOutCalls, 0, reason: 'sign-out asks first');
+    await tester.tap(find.byKey(const ValueKey('settings-sign-out-confirm')));
     await tester.pumpAndSettle();
 
     expect(signOutCalls, 1);
@@ -940,12 +1315,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(gateway.resendAttempts, 1);
-    expect(
-      find.text(
-        'Check your internet connection.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Check your internet connection.'), findsOneWidget);
   });
 
   testWidgets('learners can request another verification email', (
@@ -1084,12 +1454,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Daily Quests'), findsOneWidget);
+    // Home shows today's quest only.
+    expect(find.text('Today’s quest'), findsOneWidget);
     expect(find.text('Complete a lesson today'), findsOneWidget);
-    expect(find.text('Weekly learning chest'), findsOneWidget);
     expect(find.text('0 of 1 lessons'), findsOneWidget);
-    expect(find.text('0 of 5 lessons this week'), findsOneWidget);
+    expect(find.text('Weekly learning chest'), findsNothing);
     expect(find.text('+5 XP earned'), findsNothing);
+
+    // The streak calendar, quests and weekly chest are on Progress.
+    await tester.tap(find.text('Progress').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Weekly learning chest'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Daily Quests'), findsOneWidget);
+    expect(find.text('Weekly learning chest'), findsOneWidget);
+    expect(find.text('0 of 5 lessons this week'), findsOneWidget);
     expect(find.text('+25 XP earned'), findsNothing);
   });
 
@@ -1372,6 +1754,8 @@ void main() {
     await tester.tap(find.text('Review Answers'));
     await tester.pumpAndSettle();
     expect(find.text('Administrator-provided explanation.'), findsOneWidget);
+    // The review's result icon is named for screen readers.
+    expect(find.bySemanticsLabel(RegExp(r'\bCorrect\b')), findsWidgets);
     expect(find.textContaining('Administrator choice two'), findsWidgets);
     expect(find.text('Administrator choice one'), findsNothing);
 
@@ -1467,46 +1851,94 @@ void main() {
   });
 
   group('startup progress through the auth gate', () {
-    testWidgets('signed out: sign-in restored, profile and role not needed, login opens at 100%', (tester) async {
-      final startup = StartupProgress.student();
-      for (final id in const ['database', 'vocabulary', 'saved-data', 'lessons', 'firebase']) {
-        startup.complete(id);
-      }
-      await tester.pumpWidget(LearnLiteApp(authGateway: _FakeAuthGateway(), startup: startup));
-      await tester.pumpAndSettle();
-      expect(startup.finished, isTrue);
-      expect(startup.percent, 100);
-      expect(startup.stages.firstWhere((s) => s.id == 'session').state, StartupStageState.done);
-      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.skipped);
-      expect(startup.stages.firstWhere((s) => s.id == 'role').state, StartupStageState.skipped);
-      expect(find.byType(StartupScreen), findsNothing);
-      startup.dispose();
-    });
+    testWidgets(
+      'signed out: sign-in restored, profile and role not needed, login opens at 100%',
+      (tester) async {
+        final startup = StartupProgress.student();
+        for (final id in const [
+          'database',
+          'vocabulary',
+          'saved-data',
+          'lessons',
+          'firebase',
+        ]) {
+          startup.complete(id);
+        }
+        await tester.pumpWidget(
+          LearnLiteApp(authGateway: _FakeAuthGateway(), startup: startup),
+        );
+        await tester.pumpAndSettle();
+        expect(startup.finished, isTrue);
+        expect(startup.percent, 100);
+        expect(
+          startup.stages.firstWhere((s) => s.id == 'session').state,
+          StartupStageState.done,
+        );
+        expect(
+          startup.stages.firstWhere((s) => s.id == 'profile').state,
+          StartupStageState.skipped,
+        );
+        expect(
+          startup.stages.firstWhere((s) => s.id == 'role').state,
+          StartupStageState.skipped,
+        );
+        expect(find.byType(StartupScreen), findsNothing);
+        startup.dispose();
+      },
+    );
 
-    testWidgets('signed-in learner without a classroom server: profile loaded, role skipped, dashboard opens', (tester) async {
-      final startup = StartupProgress.student();
-      for (final id in const ['database', 'vocabulary', 'saved-data', 'lessons', 'firebase']) {
-        startup.complete(id);
-      }
-      final gateway = _FakeAuthGateway(authenticated: true);
-      await tester.pumpWidget(LearnLiteApp(authGateway: gateway, startup: startup));
-      await tester.pumpAndSettle();
-      expect(startup.finished, isTrue);
-      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.done);
-      expect(startup.stages.firstWhere((s) => s.id == 'role').state, StartupStageState.skipped);
-      expect(gateway.profileFetches, 1);
-      expect(find.byType(StartupScreen), findsNothing);
-      startup.dispose();
-    });
+    testWidgets(
+      'signed-in learner without a classroom server: profile loaded, role skipped, dashboard opens',
+      (tester) async {
+        final startup = StartupProgress.student();
+        for (final id in const [
+          'database',
+          'vocabulary',
+          'saved-data',
+          'lessons',
+          'firebase',
+        ]) {
+          startup.complete(id);
+        }
+        final gateway = _FakeAuthGateway(authenticated: true);
+        await tester.pumpWidget(
+          LearnLiteApp(authGateway: gateway, startup: startup),
+        );
+        await tester.pumpAndSettle();
+        expect(startup.finished, isTrue);
+        expect(
+          startup.stages.firstWhere((s) => s.id == 'profile').state,
+          StartupStageState.done,
+        );
+        expect(
+          startup.stages.firstWhere((s) => s.id == 'role').state,
+          StartupStageState.skipped,
+        );
+        expect(gateway.profileFetches, 1);
+        expect(find.byType(StartupScreen), findsNothing);
+        startup.dispose();
+      },
+    );
 
-    testWidgets('unverified account: startup ends on the verification screen', (tester) async {
+    testWidgets('unverified account: startup ends on the verification screen', (
+      tester,
+    ) async {
       final startup = StartupProgress.student();
-      await tester.pumpWidget(LearnLiteApp(
-        authGateway: _FakeAuthGateway(authenticated: true, email: 'new@learnlite.test', emailVerified: false),
-        startup: startup,
-      ));
+      await tester.pumpWidget(
+        LearnLiteApp(
+          authGateway: _FakeAuthGateway(
+            authenticated: true,
+            email: 'new@learnlite.test',
+            emailVerified: false,
+          ),
+          startup: startup,
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(startup.stages.firstWhere((s) => s.id == 'profile').state, StartupStageState.skipped);
+      expect(
+        startup.stages.firstWhere((s) => s.id == 'profile').state,
+        StartupStageState.skipped,
+      );
       expect(find.byType(StartupScreen), findsNothing);
       startup.dispose();
     });
@@ -1544,6 +1976,85 @@ const _resumableModule = LearningModule(
     ),
   ],
 );
+
+void _smallPhoneLargeText(WidgetTester tester, [double scale = 1.5]) {
+  tester.view.physicalSize = const Size(320, 640);
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+void _smallScreenTests() {
+  group('small phone with large text', () {
+    testWidgets('login and sign-up fit without overflow', (tester) async {
+      _smallPhoneLargeText(tester);
+      final gateway = _FakeAuthGateway();
+      await tester.pumpWidget(
+        MaterialApp(home: LoginScreen(authGateway: gateway)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'login');
+      await tester.pumpWidget(
+        MaterialApp(home: RegistrationScreen(authGateway: gateway)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'registration');
+    });
+
+    testWidgets('settings fits without overflow', (tester) async {
+      _smallPhoneLargeText(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              gateway: _FakeAuthGateway(),
+              profile: const LearnerProfile(
+                username: 'a_rather_long_username_30ch',
+                fullName: 'A Learner With A Long Full Name',
+              ),
+              accountEmail: 'learner.with.long.email@example.test',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('every main tab fits without overflow', (tester) async {
+      _smallPhoneLargeText(tester);
+      await tester.pumpWidget(
+        LearnLiteApp(authGateway: _FakeAuthGateway(authenticated: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final tab in ['Lessons', 'Quiz', 'Progress', 'Profile', 'Home']) {
+        await tester.tap(find.bySemanticsLabel(RegExp('^$tab')).last);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: tab);
+      }
+    });
+
+    testWidgets('tabs and Tutor fit at double text size', (tester) async {
+      _smallPhoneLargeText(tester, 2);
+      await tester.pumpWidget(
+        LearnLiteApp(authGateway: _FakeAuthGateway(authenticated: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'Home');
+      for (final tab in ['Lessons', 'Quiz', 'Progress', 'Profile', 'Home']) {
+        await tester.tap(find.bySemanticsLabel(RegExp('^$tab')).last);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: tab);
+      }
+      await tester.tap(find.byTooltip('Open AI Tutor'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'Tutor');
+    });
+  });
+}
 
 class _FakeAuthGateway implements AuthGateway {
   _FakeAuthGateway({
@@ -1881,4 +2392,26 @@ RewardsOverview _emptyRewardsOverview() {
     ],
     certificates: const [],
   );
+}
+
+/// One downloaded pack; records which packs the screen removes.
+class _RemovablePackGateway extends _FakeDictionaryGateway {
+  _RemovablePackGateway() : super(authenticated: true);
+
+  final List<String> removed = [];
+
+  @override
+  Future<List<ContentPackDescriptor>> availableContentPacks() async => [
+    if (!removed.contains('pack-1'))
+      const ContentPackDescriptor(
+        id: 'pack-1',
+        type: 'module',
+        title: 'Everyday Subanen',
+        sizeBytes: 2048,
+        downloaded: true,
+      ),
+  ];
+
+  @override
+  Future<void> removeContentPack(String id) async => removed.add(id);
 }

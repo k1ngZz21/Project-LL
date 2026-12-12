@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
 import 'pressable.dart';
+import '../core/localization/app_language.dart';
 
 enum AnswerOptionState { idle, selected, correct, incorrect, disabled }
 
@@ -138,9 +139,24 @@ class AnswerOptionTile extends StatelessWidget {
                           ),
                         ),
                       ),
+                      // Icon plus a word, so the result never depends on
+                      // colour alone.
                       if (trailing != null) ...[
                         const SizedBox(width: 8),
-                        Icon(trailing, color: border, size: 24),
+                        Icon(trailing, color: border, size: 22),
+                        const SizedBox(width: 4),
+                        Text(
+                          state == AnswerOptionState.correct
+                              ? context.tr('Correct')
+                              : context.tr('Incorrect'),
+                          style: TextStyle(
+                            color: state == AnswerOptionState.correct
+                                ? AppColors.success
+                                : AppColors.redDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ],
                     ],
                   ),

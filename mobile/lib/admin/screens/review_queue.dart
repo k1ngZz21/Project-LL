@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 
@@ -80,7 +81,7 @@ class _ReviewQueueState extends State<ReviewQueue> {
       _verified++;
       _next();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -112,7 +113,7 @@ class _ReviewQueueState extends State<ReviewQueue> {
           child: LinearProgressIndicator(
             value: total == 0 ? 1 : _index / total,
             minHeight: 4,
-            backgroundColor: Colors.white.withValues(alpha: 0.08),
+            backgroundColor: GlassTokens.overlay.withValues(alpha: 0.08),
             color: GlassTokens.accent,
           ),
         ),
@@ -214,7 +215,7 @@ class _WordCard extends StatelessWidget {
         gradient: LinearGradient(
           colors: [
             GlassTokens.accent2.withValues(alpha: 0.18),
-            Colors.white.withValues(alpha: 0.03),
+            GlassTokens.overlay.withValues(alpha: 0.03),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,

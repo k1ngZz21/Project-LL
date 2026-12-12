@@ -10,6 +10,7 @@ import '../../widgets/learnlite_text_field.dart';
 import '../../widgets/learner_avatar.dart';
 import '../profile/avatar_builder.dart';
 import 'auth_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 /// Profile setup and editing.
 ///
@@ -147,7 +148,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
       widget.onCharacterSaved?.call(saved);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Character saved.')));
+        ..showSnackBar(const SnackBar(content: TrText('Character saved.')));
     } on AuthFailure catch (error) {
       if (mounted) setState(() => _errorMessage = error.message);
     } finally {
@@ -173,12 +174,14 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_editing ? 'Edit Character' : 'Personalize your profile'),
+          title: TrText(
+            _editing ? 'Edit Character' : 'Personalize your profile',
+          ),
           bottom: weaveAppBarBottom,
           actions: [
             if (widget.onSignOut != null && !_editing)
               IconButton(
-                tooltip: 'Sign out',
+                tooltip: context.tr('Sign out'),
                 onPressed: _signOut,
                 icon: const Icon(Icons.logout),
               ),
@@ -198,7 +201,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
 
   Widget _errorText() => Semantics(
     liveRegion: true,
-    child: Text(
+    child: TrText(
       _errorMessage!,
       style: const TextStyle(color: AppColors.primary),
     ),
@@ -213,6 +216,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
           constraints.maxWidth,
         );
         return SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.fromLTRB(padding, 16, padding, 28),
           child: Center(
             child: ConstrainedBox(
@@ -220,9 +224,9 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Create Your Avatar', style: textTheme.headlineMedium),
+                  TrText('Create Your Avatar', style: textTheme.headlineMedium),
                   const SizedBox(height: 6),
-                  Text(
+                  TrText(
                     'Make your learning space your own.',
                     style: textTheme.bodyMedium?.copyWith(
                       color: AppColors.gray,
@@ -268,7 +272,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                                     minimumSize: const Size.fromHeight(48),
                                   ),
                                   icon: const Icon(Icons.brush_rounded),
-                                  label: const Text('Edit Character'),
+                                  label: const TrText('Edit Character'),
                                 ),
                               ),
                             ],
@@ -301,7 +305,9 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                           onChanged: (_) => setState(() {}),
                           validator: (value) =>
                               value != null && value.trim().length > 40
-                              ? 'Nickname must be 40 characters or fewer.'
+                              ? context.tr(
+                                  'Nickname must be 40 characters or fewer.',
+                                )
                               : null,
                         ),
                       ],
@@ -368,7 +374,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
+                              TrText(
                                 'LIVE PREVIEW',
                                 style: textTheme.labelSmall?.copyWith(
                                   color: AppColors.gold,
@@ -386,7 +392,7 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                                 ),
                               ),
                               const SizedBox(height: 4),
-                              Text(
+                              TrText(
                                 hasChanges ? 'Unsaved changes' : 'Saved look',
                                 key: const ValueKey('avatar-change-state'),
                                 style: textTheme.bodySmall?.copyWith(
@@ -414,12 +420,12 @@ class _AvatarCreationScreenState extends State<AvatarCreationScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
+                        TrText(
                           'Design your avatar',
                           style: textTheme.titleMedium,
                         ),
                         const SizedBox(height: 4),
-                        Text(
+                        TrText(
                           'Every change shows in the preview above.',
                           style: textTheme.bodySmall?.copyWith(
                             color: AppColors.gray,

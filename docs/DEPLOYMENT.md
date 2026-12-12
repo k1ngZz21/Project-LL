@@ -5,11 +5,37 @@ LearnLite has three parts. Only Firebase Authentication is in the cloud.
 | Part | Runs on | Needs the Internet? |
 |---|---|---|
 | Student app (Android APK) | Learners' phones | Only for sign-in and registration. Lessons, vocabulary, dictionary, quizzes, progress and downloaded PDFs work offline (SQLite on the phone). |
-| Classroom server (`backend/`, FastAPI + Ollama `qwen2.5:3b`) | The classroom computer | No. It verifies Firebase ID tokens with Google's public keys (cached), so the first start needs the Internet once. |
+| Classroom server (`backend/`, FastAPI + Ollama `qwen2.5:3b`) | The classroom computer | **Yes, for sign-in checks.** The Tutor model runs locally, but every Tutor, content-sync and admin request checks the Firebase ID token with Google (see "Internet needed for sign-in checks" below). |
 | Admin interface (Flutter web build of `mobile/`) | A browser, normally on the classroom computer | Firebase sign-in only. |
-| Firebase Authentication (`learnlite-f1dd5`) | Google | Yes. Firestore is not used; its rules deny everything (`firestore.rules`). |
+| Firebase Authentication and Cloud Firestore (`learnlite-f1dd5`) | Google | Yes. Firestore holds only each verified account's learner backup (`learner_backups/{uid}`, owner-only); its rules deny everything else (`firestore.rules`, D2 revised 2026-12-05). |
 
 ## 1. Local classroom deployment (supported)
+
+### Internet needed for sign-in checks (corrected 2026-12-05)
+
+The AI Tutor, content sync and the admin are not fully offline, even on the
+classroom Wi-Fi:
+
+- **Classroom computer:** every request is checked against the learner's
+  Firebase ID token, and that check needs Google. Without a service-account
+  file the server fetches Google's public signing keys for each check (it
+  keeps no copy). With one (`FIREBASE_ADMIN_CREDENTIALS`, which `-Tunnel`
+  requires) the keys are cached, but the revoked-token lookup still calls
+  Google every time. If the computer has no Internet, these requests fail
+  with HTTP 503 "The LearnLite server cannot check your sign-in right now
+  because it cannot reach Google…" (before 2026-12-05 this was a misleading
+  401 "The Firebase ID token is invalid.").
+- **Phone:** a Firebase ID token lasts about an hour. The app reuses it and
+  renews it shortly before it expires; renewing needs the Internet. A phone
+  that stays offline loses the Tutor within about an hour of its last
+  renewal and shows "Check your internet connection". Lessons, vocabulary,
+  the dictionary, quizzes and progress keep working offline.
+
+So both the classroom computer and the phones need the Internet at least
+from time to time for the Tutor. This follows from Firebase sign-in (D6: the
+Tutor is local-network AI, not offline AI).
+
+### Steps
 
 1. On the classroom computer, once: install Ollama and run
    `ollama pull qwen2.5:3b`. Then start the server:
@@ -57,11 +83,22 @@ revalidate and pick up a new deploy at once). To build and deploy:
 powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\firebase_deploy.ps1
 ```
 
-The script builds with `LEARNLITE_API_BASE_URL=https://project-ll-kappa.vercel.app`
-(override with `-ApiBaseUrl`) and runs
-`firebase deploy --only hosting --project learnlite-f1dd5`. It needs
+The script needs `-ApiBaseUrl https://<classroom server>` (no default: an
+HTTPS endpoint for the server is not set up yet, see above), builds with it as
+`LEARNLITE_API_BASE_URL`, writes `.firebase.deploy.json` (firebase.json with
+that address in the Content-Security-Policy), checks the build against it in
+headless Chrome (`mobile/tool/csp_check.py`; the deploy stops on a
+failure), and runs
+`firebase deploy --only hosting --project learnlite-f1dd5 --config .firebase.deploy.json`. It needs
 `firebase login`; in CI use a service-account key in
 `GOOGLE_APPLICATION_CREDENTIALS` (`firebase login:ci` tokens are deprecated).
+
+Do not run `firebase deploy` by hand for hosting. firebase.json's hosting
+predeploy hook (`mobile/tool/predeploy_guard.mjs`, needs Node, which the
+Firebase CLI already uses) stops it while the API address placeholders are
+not filled in, and stops any deploy whose `mobile/build/web` was built for a
+different API address (for example a local test build). Only
+`https://<host>` or `https://<host>:<port>` is accepted as `-ApiBaseUrl`.
 
 The hosted page calls the server cross-origin. The server must list both
 hosting origins in `CORS_ORIGINS`
@@ -69,67 +106,28 @@ hosting origins in `CORS_ORIGINS`
 or the admin, Tutor and content sync fail in the browser. Browsers block
 `http://192.168.x.x` from an HTTPS page.
 
-### Vercel
+### Vercel (removed 2026-12-12)
 
-Vercel project `project-ll` (Root Directory `backend`) runs the FastAPI
-server (`backend/pyproject.toml`, `[tool.vercel] entrypoint`) and serves the
-Flutter web build from `backend/public/` at the same address, so neither
-interface needs CORS:
-
-- `/` is the **student** interface. Its SQLite database runs in the browser
-  (`sqflite_common_ffi_web`: `sqlite3.wasm` and `sqflite_sw.js`, created in
-  `mobile/web/` by `dart run sqflite_common_ffi_web:setup`). Each browser
-  keeps its own local progress; clearing site data deletes it.
-- `/admin` is the **admin** interface (`backend/vercel.json` rewrites it to
-  `index.html`; `lib/entry/web_entry.dart` picks the interface by path).
-
-Vercel cannot run Flutter, so the build is committed prebuilt. Rebuild it
-after app changes:
-
-```powershell
-cd mobile
-flutter build web --release --dart-define=LEARNLITE_API_BASE_URL=same-origin
-robocopy build\web ..\backend\public /MIR /XD canvaskit /XF .last_build_id
-```
-
-`same-origin` makes the admin call the address it was loaded from; CanvasKit
-loads from Google's CDN, so the local `canvaskit/` folder is left out.
-`backend/vercel.json` adds the static-file security headers.
-
-Limits on Vercel (not suitable for real classroom data yet):
-
-- Storage is `/tmp` (`LEARNLITE_DB_PATH`, `LEARNLITE_RESOURCE_DIR`):
-  temporary and separate per instance. Admin sessions, content, learner
-  reports and the audit log can be lost; admins can be signed out.
-- Ollama runs on the classroom computer, which Vercel cannot reach, so the
-  AI Tutor does not work there.
-- Rate limits and the Tutor queue are kept in memory per instance.
-
-### Cloudflare
-
-Cloudflare Workers project `project-ll` (connected to this repository,
-deploy command `npx wrangler deploy`, no build command) serves the same
-prebuilt `backend/public/` bundle as static assets. `wrangler.jsonc` at the
-repository root configures it:
-
-- Page loads of `/admin` and other unknown paths return `index.html`
-  (`not_found_handling: "single-page-application"`).
-- The app's API calls match no file, so they reach `cloudflare/worker.js`,
-  which forwards them to `LEARNLITE_API_ORIGIN` (the https address of the
-  FastAPI server, for example the Vercel deployment). The browser stays on
-  one origin, so no CORS is needed. Unset, the API answers 503 and the
-  student app works offline from the browser database.
-- `backend/public/_headers` (copied from `mobile/web/_headers` by the
-  rebuild) adds the security and no-cache headers.
-
-Cloudflare cannot run the FastAPI server itself; it still runs elsewhere,
-with the Vercel limits above.
+LearnLite no longer uses Vercel. `backend/vercel.json`, the prebuilt
+`backend/public/` web copy, the `[tool.vercel]` entry and the Vercel-only
+storage check were removed. Delete the `project-ll` project in the Vercel
+dashboard so `project-ll-kappa.vercel.app` stops serving an old build.
 
 ### FastAPI
 
 Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
 `admin_security.py`, run with uvicorn). It is the existing classroom server
 (roadmap decision D1), not a new framework.
+
+## 2a. Cloudflare (removed 2026-12-09)
+
+The Cloudflare Workers deployment (`wrangler.jsonc`, `cloudflare/worker.js`,
+`_headers`, `mobile/tool/cloudflare_build.sh`) and the Cloudflare Tunnel
+template (`cloudflare/tunnel/config.example.yml`) were removed from the
+repository. The admin runs only on the classroom computer (README,
+"Running the admin interface"). Removing the files does not delete anything
+in the Cloudflare account (Workers project, tunnel `learnlite-classroom`) or
+`%USERPROFILE%\.cloudflared` on this computer.
 
 ## 3. Offline learning mode
 

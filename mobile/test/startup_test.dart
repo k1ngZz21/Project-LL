@@ -17,13 +17,13 @@ String _percentText(WidgetTester tester) => tester.widget<Text>(_percent).data!;
 
 void main() {
   group('StartupProgress', () {
-    test('percent counts settled stages only and reaches 100 only when all settle', () {
+    test('percent counts settled stages plus half the running one, 100 only when all settle', () {
       final p = _three();
       expect(p.percent, 0);
       expect(p.step, 1);
       p.begin('a');
       expect(p.status, 'Opening the database');
-      expect(p.percent, 0, reason: 'a running stage is not progress');
+      expect(p.percent, 16, reason: 'a running stage counts as half done');
       p.complete('a');
       expect(p.percent, 33);
       p.skip('b');
@@ -31,7 +31,7 @@ void main() {
       expect(p.finished, isFalse);
       p.begin('c');
       expect(p.step, 3);
-      expect(p.percent, 66);
+      expect(p.percent, 83);
       p.complete('c');
       expect(p.finished, isTrue);
       expect(p.percent, 100);
@@ -79,7 +79,7 @@ void main() {
   });
 
   group('StartupScreen', () {
-    testWidgets('shows the spinner and the progress bar together, with real step and percent', (tester) async {
+    testWidgets('shows the spinner and the progress bar together, with the real percent', (tester) async {
       final p = _three()
         ..complete('a')
         ..begin('b');
@@ -87,9 +87,9 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.byKey(const ValueKey('startup-spinner')), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(1 / 3, 0.001));
-      expect(_percentText(tester), '33%');
-      expect(find.text('Step 2 of 3'), findsOneWidget);
+      expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(0.5, 0.001));
+      expect(_percentText(tester), '50%');
+      expect(find.textContaining('Step '), findsNothing);
       expect(find.text('Preparing lessons'), findsOneWidget);
       expect(find.text('LearnLite'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -135,19 +135,19 @@ void main() {
         builder: (value, _) => MaterialApp(home: Text('App $value')),
       ));
       await tester.pump();
-      expect(_percentText(tester), '0%');
+      expect(_percentText(tester), '16%');
       expect(find.text('Opening the database'), findsOneWidget);
 
       gates[0].complete();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(_percentText(tester), '33%');
+      expect(_percentText(tester), '50%');
       expect(find.text('Preparing lessons'), findsOneWidget);
 
       gates[1].complete();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(_percentText(tester), '66%');
+      expect(_percentText(tester), '83%');
 
       gates[2].complete();
       await tester.pumpAndSettle();
@@ -194,7 +194,7 @@ void main() {
       expect(find.byKey(const ValueKey('startup-retry')), findsOneWidget);
     });
 
-    testWidgets('a slow stage says so, and offline learning is mentioned', (tester) async {
+    testWidgets('a slow stage shows no extra sentence', (tester) async {
       final p = StartupProgress(const [('a', 'Starting secure sign-in')], slowAfter: const Duration(seconds: 12));
       final gate = Completer<void>();
       await tester.pumpWidget(StartupApp<String>(
@@ -207,8 +207,8 @@ void main() {
       ));
       await tester.pump(const Duration(seconds: 13));
       await tester.pump();
-      expect(find.textContaining('taking longer than usual'), findsOneWidget);
-      expect(_percentText(tester), '0%');
+      expect(find.textContaining('taking longer than usual'), findsNothing);
+      expect(_percentText(tester), '50%');
       gate.complete();
       await tester.pumpAndSettle();
       expect(find.text('App ok'), findsOneWidget);

@@ -4,12 +4,25 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart'
     show kIsWeb, kReleaseMode, visibleForTesting;
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
 import '../../admin/learnlite/config.dart';
 import '../../core/app_log.dart';
+import '../auth/auth_models.dart';
+import 'tutor_endpoints.dart';
 
 abstract interface class TutorTokenProvider {
-  Future<String?> tutorIdToken();
+  /// The signed-in learner's Firebase ID token. [forceRefresh] asks Firebase
+  /// for a new one even if the cached token has not expired.
+  Future<String?> tutorIdToken({bool forceRefresh = false});
+}
+
+/// The bridge refused the sign-in (HTTP 401) before doing anything with the
+/// question; carries the response for the learner's message.
+class _Unauthorized implements Exception {
+  const _Unauthorized(this.response);
+
+  final http.Response response;
 }
 
 enum TutorMessageRole { user, assistant }
@@ -163,11 +176,14 @@ class TutorAvailability {
 class OllamaTutorGateway {
   OllamaTutorGateway({
     required this.idTokenProvider,
+    this.refreshIdTokenProvider,
     String? apiBaseUrl,
+    String? lanApiBaseUrl,
     http.Client? client,
     this.timeout = const Duration(seconds: 100),
     bool? releaseMode,
     bool? allowLanHttp,
+    TutorEndpointSelector? endpoints,
   }) : _apiBaseUrl =
            (apiBaseUrl ??
                    LearnLiteConfig.resolveApiBaseUrl(
@@ -181,10 +197,47 @@ class OllamaTutorGateway {
        _allowLanHttp =
            allowLanHttp ??
            const bool.fromEnvironment('LEARNLITE_ALLOW_LAN_HTTP'),
-       _client = client ?? http.Client();
+       _lanApiBaseUrl =
+           (lanApiBaseUrl ??
+                   // Explicit test addresses never pick up the build's
+                   // classroom Wi-Fi address.
+                   (apiBaseUrl != null
+                       ? ''
+                       : const String.fromEnvironment(
+                           'LEARNLITE_LAN_API_BASE_URL',
+                         )))
+               .trim(),
+       _client = client ?? http.Client(),
+       _injectedEndpoints = endpoints;
 
   final Future<String?> Function() idTokenProvider;
+
+  /// A new ID token from Firebase (forced refresh). Used once when the
+  /// bridge answers a question with 401, so a token that went stale is
+  /// replaced without the learner signing in again. Null: no retry.
+  final Future<String?> Function()? refreshIdTokenProvider;
+
+  /// The classroom computer through the Internet (Cloudflare Tunnel), or the
+  /// only address of a classroom-Wi-Fi build.
   final String _apiBaseUrl;
+
+  /// The same computer on the classroom Wi-Fi, tried when [_apiBaseUrl]
+  /// does not answer. Empty: no fallback.
+  final String _lanApiBaseUrl;
+  final TutorEndpointSelector? _injectedEndpoints;
+  late final TutorEndpointSelector _endpoints =
+      _injectedEndpoints ?? TutorEndpointSelector(_candidates, client: _client);
+
+  List<String> get _candidates => [
+    if (_apiBaseUrl.isNotEmpty) _apiBaseUrl,
+    if (_lanApiBaseUrl.isNotEmpty) _lanApiBaseUrl,
+  ];
+
+  /// Shown when no LearnLite server answers.
+  static const offlineMessage =
+      'The AI Tutor needs the Internet or the classroom Wi-Fi, and neither '
+      'can reach the Tutor computer right now. Your lessons, vocabulary and '
+      'quizzes still work offline.';
   final bool _releaseMode;
 
   /// Release builds require HTTPS. When the build sets
@@ -194,7 +247,10 @@ class OllamaTutorGateway {
   final http.Client _client;
   final Duration timeout;
 
-  /// True for 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 IPv4 literals.
+  /// True for 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 IPv4 literals,
+  /// and for 127.0.0.0/8: a phone on a USB cable reaches the classroom
+  /// computer at 127.0.0.1 through `adb reverse tcp:8000 tcp:8000` (needed
+  /// when the Wi-Fi router isolates devices from each other).
   static bool isPrivateNetworkAddress(String host) {
     final parts = host.split('.');
     if (parts.length != 4) return false;
@@ -207,17 +263,35 @@ class OllamaTutorGateway {
       octets.add(value);
     }
     return octets[0] == 10 ||
+        octets[0] == 127 ||
         (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) ||
         (octets[0] == 192 && octets[1] == 168);
   }
 
   String? get configurationMessage {
-    if (_apiBaseUrl.isEmpty) {
+    if (_candidates.isEmpty) {
       return 'The AI Tutor is not configured on this device yet. It needs '
           'the LearnLite classroom computer. Your lessons, vocabulary and '
           'quizzes still work offline.';
     }
-    final uri = Uri.tryParse(_apiBaseUrl);
+    for (final base in _candidates) {
+      final problem = _addressProblem(base);
+      if (problem != null) return problem;
+    }
+    return null;
+  }
+
+  /// The configured classroom-computer addresses this build is allowed to
+  /// use (Internet address first, classroom Wi-Fi second). The connection
+  /// status checks these, so it never reports a server the Tutor would
+  /// refuse to talk to.
+  List<String> get usableServerAddresses => [
+    for (final base in _candidates)
+      if (_addressProblem(base) == null) base,
+  ];
+
+  String? _addressProblem(String base) {
+    final uri = Uri.tryParse(base);
     if (uri == null ||
         !uri.hasAuthority ||
         uri.host.isEmpty ||
@@ -252,6 +326,9 @@ class OllamaTutorGateway {
   /// reply is the final checked text, which may differ from the last partial
   /// text. A bridge without the stream endpoint is asked the normal way.
   ///
+  /// [passages] are pieces of the learner's own lessons that match the
+  /// question (at most three are sent); the Tutor answers from them first.
+  ///
   /// [lesson] marks a Learning Room request (the Tutor teaches that lesson's
   /// step), and [level] tells the Tutor how much to explain. Bridges that do
   /// not know these optional fields ignore them.
@@ -261,6 +338,7 @@ class OllamaTutorGateway {
   Future<TutorReply> sendMessages(
     List<TutorMessage> messages, {
     List<Map<String, String>> context = const [],
+    List<Map<String, String>> passages = const [],
     String? language,
     TutorLesson? lesson,
     String? level,
@@ -289,7 +367,9 @@ class OllamaTutorGateway {
       throw const TutorFailure('Choose English, Cebuano or Filipino.');
     }
     if (level != null && !tutorLevels.contains(level)) {
-      throw const TutorFailure('Choose a beginner, intermediate or advanced level.');
+      throw const TutorFailure(
+        'Choose a beginner, intermediate or advanced level.',
+      );
     }
     if (lesson != null &&
         (lesson.title.trim().isEmpty ||
@@ -306,24 +386,82 @@ class OllamaTutorGateway {
       );
     }
 
+    final base = await _endpoints.pick();
+    if (cancellation?.isCancelled ?? false) throw cancelled;
+    if (base == null) {
+      throw const TutorFailure(
+        offlineMessage,
+        kind: TutorFailureKind.networkUnreachable,
+      );
+    }
+
     final headers = {
       'Authorization': 'Bearer $token',
       'Content-Type': 'application/json',
+      // One ID per question. The bridge answers an ID once, so a double tap
+      // or a replayed request is never answered twice. The app never resends
+      // a question by itself; Retry is the learner's choice and gets a new ID.
+      requestIdHeader: const Uuid().v4(),
     };
     final requestBody = jsonEncode({
       'messages': messages.map((message) => message.toJson()).toList(),
       if (context.isNotEmpty) 'context': context.take(12).toList(),
+      if (passages.isNotEmpty) 'passages': passages.take(3).toList(),
       'language': ?language,
       'level': ?level,
       if (lesson != null) 'lesson': lesson.toJson(),
     });
 
-    if (onPartial != null) {
-      final streamed = await _sendStreaming(
+    try {
+      return await _send(
+        base,
         headers,
         requestBody,
         onPartial,
         cancellation,
+        refuseUnauthorized: true,
+      );
+    } on _Unauthorized catch (refused) {
+      // 401 comes from the sign-in check, before the question is recorded or
+      // reaches Ollama, so asking once more with a fresh token cannot answer
+      // it twice. Same X-Request-ID; at most once; never after a reply
+      // started, and never for 403 or any other error.
+      final refresh = refreshIdTokenProvider;
+      final fresh = refresh == null ? null : await refresh();
+      if (cancellation?.isCancelled ?? false) throw cancelled;
+      if (fresh == null || fresh.trim().isEmpty) {
+        return _parseReply(refused.response);
+      }
+      return _send(
+        base,
+        {...headers, 'Authorization': 'Bearer $fresh'},
+        requestBody,
+        onPartial,
+        cancellation,
+        refuseUnauthorized: false,
+      );
+    }
+  }
+
+  /// Sends one question (streamed when [onPartial] is given). With
+  /// [refuseUnauthorized], a 401 answer throws [_Unauthorized] instead of a
+  /// [TutorFailure], so the caller may refresh the token.
+  Future<TutorReply> _send(
+    String base,
+    Map<String, String> headers,
+    String requestBody,
+    void Function(String textSoFar)? onPartial,
+    TutorCancellation? cancellation, {
+    required bool refuseUnauthorized,
+  }) async {
+    if (onPartial != null) {
+      final streamed = await _sendStreaming(
+        base,
+        headers,
+        requestBody,
+        onPartial,
+        cancellation,
+        refuseUnauthorized: refuseUnauthorized,
       );
       if (streamed != null) return streamed;
       // null: this bridge has no stream endpoint yet; ask the normal way.
@@ -332,7 +470,7 @@ class OllamaTutorGateway {
     late final http.Response response;
     try {
       final request = _client
-          .post(_endpoint('ai/chat'), headers: headers, body: requestBody)
+          .post(_endpoint(base, 'ai/chat'), headers: headers, body: requestBody)
           .timeout(timeout);
       response = cancellation == null
           ? await request
@@ -349,7 +487,11 @@ class OllamaTutorGateway {
     } on Exception catch (error) {
       // Logged by type only: the text can include the address and request.
       appLog('LearnLite: Tutor request failed (${error.runtimeType})');
+      _endpoints.markFailed(base);
       throw networkFailure(error);
+    }
+    if (refuseUnauthorized && response.statusCode == 401) {
+      throw _Unauthorized(response);
     }
     return _parseReply(response);
   }
@@ -366,6 +508,14 @@ class OllamaTutorGateway {
     String? token;
     try {
       token = await idTokenProvider();
+    } on AuthFailure catch (error) {
+      // Its own reason (offline, email not verified, session ended), not
+      // "sign in"; only a connection problem may clear by itself.
+      return TutorAvailability(
+        TutorServiceState.unavailable,
+        message: error.message,
+        retryable: error.isOffline,
+      );
     } on Object {
       token = null;
     }
@@ -376,15 +526,24 @@ class OllamaTutorGateway {
             'Sign in with a verified LearnLite account to use the AI Tutor.',
       );
     }
+    final base = await _endpoints.pick();
+    if (base == null) {
+      return const TutorAvailability(
+        TutorServiceState.unavailable,
+        message: offlineMessage,
+        retryable: true,
+      );
+    }
     late final http.Response response;
     try {
       response = await _client
           .post(
-            _endpoint('ai/prepare'),
+            _endpoint(base, 'ai/prepare'),
             headers: {'Authorization': 'Bearer $token'},
           )
           .timeout(timeout);
     } on TimeoutException {
+      _endpoints.markFailed(base);
       return const TutorAvailability(
         TutorServiceState.unavailable,
         message:
@@ -394,6 +553,7 @@ class OllamaTutorGateway {
       );
     } on Exception catch (error) {
       appLog('LearnLite: Tutor status check failed (${error.runtimeType})');
+      _endpoints.markFailed(base);
       return TutorAvailability(
         TutorServiceState.unavailable,
         message: networkFailure(error).message,
@@ -437,8 +597,15 @@ class OllamaTutorGateway {
     );
   }
 
-  Uri _endpoint(String route) {
-    final baseUri = Uri.parse(_apiBaseUrl);
+  /// Header carrying the question's ID (see the bridge's RequestDeduplicator).
+  static const requestIdHeader = 'X-Request-ID';
+
+  /// Forgets which address answered, so the next request checks both again
+  /// (the learner pressed Retry).
+  void resetEndpoints() => _endpoints.reset();
+
+  Uri _endpoint(String base, String route) {
+    final baseUri = Uri.parse(base);
     final path = baseUri.path.endsWith('/')
         ? '${baseUri.path}$route'
         : '${baseUri.path}/$route';
@@ -459,12 +626,14 @@ class OllamaTutorGateway {
   /// [timeout] applies to the wait for the response and to each gap between
   /// events, so a long reply that keeps arriving is never cut off.
   Future<TutorReply?> _sendStreaming(
+    String base,
     Map<String, String> headers,
     String requestBody,
     void Function(String textSoFar) onPartial,
-    TutorCancellation? cancellation,
-  ) async {
-    final request = http.Request('POST', _endpoint('ai/chat/stream'))
+    TutorCancellation? cancellation, {
+    required bool refuseUnauthorized,
+  }) async {
+    final request = http.Request('POST', _endpoint(base, 'ai/chat/stream'))
       ..headers.addAll(headers)
       ..body = requestBody;
     late final http.StreamedResponse response;
@@ -484,9 +653,14 @@ class OllamaTutorGateway {
       throw _timedOut();
     } on Exception catch (error) {
       appLog('LearnLite: Tutor stream failed (${error.runtimeType})');
+      _endpoints.markFailed(base);
       throw networkFailure(error);
     }
 
+    if (refuseUnauthorized && response.statusCode == 401) {
+      // Refused before any reply was written.
+      throw _Unauthorized(await http.Response.fromStream(response));
+    }
     if (response.statusCode == 404 || response.statusCode == 405) {
       final body = await http.Response.fromStream(response);
       // FastAPI's "Not Found" for a missing route, not a missing model (503).
@@ -728,6 +902,8 @@ class OllamaTutorGateway {
       404 => 'The Tutor service was not found at this address. Check the Tutor address.',
       413 => 'Your message is too long to send. Shorten it and try again.',
       422 => 'The Tutor could not read this message. Try rephrasing it.',
+      409 =>
+        'This question was already sent. Wait for the answer, or ask it again.',
       429 =>
         'You are asking questions very quickly. Wait a minute and try again.',
       >= 500 && < 600 =>

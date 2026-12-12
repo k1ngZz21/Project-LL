@@ -7,11 +7,13 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import 'content_gateway.dart';
 import 'local_vocabulary_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class DictionaryScreen extends StatefulWidget {
   const DictionaryScreen({required this.gateway, super.key});
@@ -121,6 +123,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 26, 20, 32),
       children: [
         Center(
@@ -149,21 +152,21 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                             child: DropdownButtonFormField<String>(
                               initialValue: _sourceLanguage,
                               isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'From',
+                              decoration: InputDecoration(
+                                labelText: context.tr('From'),
                               ),
                               items: const [
                                 DropdownMenuItem(
                                   value: 'Subanen',
-                                  child: Text('Subanen'),
+                                  child: TrText('Subanen'),
                                 ),
                                 DropdownMenuItem(
                                   value: 'English',
-                                  child: Text('English'),
+                                  child: TrText('English'),
                                 ),
                                 DropdownMenuItem(
                                   value: 'Cebuano',
-                                  child: Text('Cebuano'),
+                                  child: TrText('Cebuano'),
                                 ),
                               ],
                               onChanged: (value) {
@@ -183,24 +186,23 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                           ),
                           const Padding(
                             padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: IconBadge(
-                              icon: Icons.arrow_forward_rounded,
-                              tone: IconBadgeTone.dark,
-                              size: 34,
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              color: AppColors.gray,
                             ),
                           ),
                           Expanded(
                             child: DropdownButtonFormField<String>(
                               initialValue: _targetLanguage,
                               isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'To',
+                              decoration: InputDecoration(
+                                labelText: context.tr('To'),
                               ),
                               items: [
                                 for (final language in _targetLanguages)
                                   DropdownMenuItem(
                                     value: language,
-                                    child: Text(language),
+                                    child: TrText(language),
                                   ),
                               ],
                               onChanged: (value) {
@@ -213,14 +215,16 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      TextField(
+                      LearnLiteSearchField(
                         controller: _queryController,
-                        textInputAction: TextInputAction.search,
+                        hint: 'Enter a word or phrase',
                         onSubmitted: (_) => _search(),
-                        decoration: const InputDecoration(
-                          hintText: 'Enter a word or phrase',
-                          prefixIcon: Icon(Icons.search_rounded),
-                        ),
+                        // Clearing ends the search: back to the start view.
+                        onCleared: () => setState(() {
+                          _hasSearched = false;
+                          _results = const [];
+                          _errorMessage = null;
+                        }),
                       ),
                       const SizedBox(height: 14),
                       LearnLiteButton(
@@ -241,7 +245,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) => Scaffold(
                         appBar: AppBar(
-                          title: const Text('Offline Vocabulary Reference'),
+                          title: const TrText('Offline Vocabulary Reference'),
                           bottom: weaveAppBarBottom,
                         ),
                         body: SafeArea(
@@ -275,7 +279,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 const SizedBox(height: 22),
                 if (_isSearching)
                   Semantics(
-                    label: 'Searching the dictionary',
+                    label: context.tr('Searching the dictionary'),
                     child: const LoadingCard(height: 140),
                   )
                 else if (_errorMessage != null)
@@ -289,20 +293,22 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                         : TextButton.icon(
                             onPressed: () => _search(),
                             icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Try again'),
+                            label: const TrText('Try again'),
                           ),
                   )
                 else if (_results.isNotEmpty) ...[
                   Text(
                     _results.length == 1
-                        ? '1 result'
-                        : '${_results.length} results',
+                        ? context.tr('1 result')
+                        : context.tr('{count} results', {
+                            'count': _results.length,
+                          }),
                     style: Theme.of(context).textTheme.labelLarge
                         ?.copyWith(color: AppColors.inkSoft),
                   ),
                   if (_results.any((result) => !result.entry.isVerified)) ...[
                     const SizedBox(height: 4),
-                    Text(
+                    TrText(
                       key: const ValueKey('dictionary-pending-note'),
                       '"Pending review" entries have not been verified yet.',
                       style: Theme.of(context).textTheme.bodySmall
@@ -338,7 +344,7 @@ class _DictionaryScreenState extends State<DictionaryScreen> {
                 if (_playingError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(
+                    child: TrText(
                       _playingError!,
                       style: const TextStyle(color: AppColors.primary),
                     ),
@@ -414,7 +420,11 @@ class _DictionaryResultCard extends StatelessWidget {
           ),
           if (entry.pronunciation != null) ...[
             const SizedBox(height: 10),
-            Text('Pronunciation: ${entry.pronunciation}'),
+            Text(
+              context.tr('Pronunciation: {text}', {
+                'text': entry.pronunciation,
+              }),
+            ),
           ],
           if (entry.definition != null) ...[
             const SizedBox(height: 10),
@@ -422,7 +432,9 @@ class _DictionaryResultCard extends StatelessWidget {
           ],
           if (entry.exampleSentence != null) ...[
             const SizedBox(height: 10),
-            Text('Example: ${entry.exampleSentence}'),
+            Text(
+              context.tr('Example: {text}', {'text': entry.exampleSentence}),
+            ),
           ],
           if (entry.topic != null || entry.module != null) ...[
             const SizedBox(height: 10),
@@ -439,7 +451,7 @@ class _DictionaryResultCard extends StatelessWidget {
             Align(
               alignment: Alignment.centerRight,
               child: IconButton(
-                tooltip: 'Play recorded pronunciation',
+                tooltip: context.tr('Play recorded pronunciation'),
                 onPressed: onPlayAudio,
                 icon: const Icon(Icons.volume_up_outlined),
               ),
@@ -475,10 +487,10 @@ class _DictionaryLink extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: Theme.of(context).textTheme.titleSmall),
+              TrText(label, style: Theme.of(context).textTheme.titleSmall),
               if (subtitle != null)
                 Text(
-                  subtitle!,
+                  context.tr(subtitle!),
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: AppColors.gray),
                 ),

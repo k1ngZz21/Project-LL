@@ -4,7 +4,6 @@ import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
 import '../../core/app_log.dart';
 import '../../core/pdf_exporter.dart';
-import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
@@ -12,6 +11,7 @@ import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 /// The file name a certificate is saved and shared under. Only letters,
 /// digits and dashes: the id contains the account uid, and some phones
@@ -68,7 +68,9 @@ class _RewardsScreenState extends State<RewardsScreen> {
       switch (result.outcome) {
         case PdfSaveOutcome.savedToDownloads:
           _showMessage(
-            'Saved to Downloads as ${result.savedName ?? filename}.',
+            context.tr('Saved to Downloads as {name}.', {
+              'name': result.savedName ?? filename,
+            }),
           );
         case PdfSaveOutcome.openedPrintDialog:
         case PdfSaveOutcome.cancelled:
@@ -82,9 +84,11 @@ class _RewardsScreenState extends State<RewardsScreen> {
       appLog('Certificate ${share ? 'share' : 'save'} failed: $error');
       if (mounted) {
         _showMessage(
-          share
-              ? 'The certificate could not be shared. Try Download PDF instead.'
-              : 'The certificate could not be saved. Check that your phone has free space, then try again.',
+          context.tr(
+            share
+                ? 'The certificate could not be shared. Try Download PDF instead.'
+                : 'The certificate could not be saved. Check that your phone has free space, then try again.',
+          ),
         );
       }
     } finally {
@@ -94,14 +98,14 @@ class _RewardsScreenState extends State<RewardsScreen> {
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+        .showSnackBar(SnackBar(content: TrText(message)));
   }
 
   void _previewCertificate(LearnerCertificate certificate) {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Certificate preview'),
+        title: const TrText('Certificate preview'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -111,7 +115,7 @@ class _RewardsScreenState extends State<RewardsScreen> {
               color: AppColors.primary,
             ),
             const SizedBox(height: 12),
-            const Text(
+            const TrText(
               'Certificate of Module Completion',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.w700),
@@ -122,7 +126,9 @@ class _RewardsScreenState extends State<RewardsScreen> {
             Text(certificate.moduleTitle, textAlign: TextAlign.center),
             const SizedBox(height: 8),
             Text(
-              'Issued ${_formatDate(certificate.issuedAt)}',
+              context.tr('Issued {date}', {
+                'date': _formatDate(certificate.issuedAt),
+              }),
               style: const TextStyle(color: AppColors.gray),
             ),
           ],
@@ -130,7 +136,7 @@ class _RewardsScreenState extends State<RewardsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: const TrText('Close'),
           ),
         ],
       ),
@@ -147,15 +153,15 @@ class _RewardsScreenState extends State<RewardsScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(badge.title),
+        title: TrText(badge.title),
         content: Text(
-          '${badge.description}\n\n'
-          '${badge.earned ? 'Earned' : 'Progress: ${badge.progress} of ${badge.target}'}',
+          '${context.tr(badge.description)}\n\n'
+          '${badge.earned ? context.tr('Earned') : context.tr('Progress: {done} of {total}', {'done': badge.progress, 'total': badge.target})}',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: const TrText('Close'),
           ),
         ],
       ),
@@ -249,12 +255,15 @@ class _RewardsScreenState extends State<RewardsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '$earnedCount of ${overview.badges.length}',
+                            context.tr('{done} of {total}', {
+                              'done': earnedCount,
+                              'total': overview.badges.length,
+                            }),
                             style: textTheme.headlineSmall?.copyWith(
                               color: AppColors.white,
                             ),
                           ),
-                          Text(
+                          TrText(
                             'badges earned',
                             style: textTheme.bodyMedium?.copyWith(
                               color: AppColors.white.withValues(alpha: 0.7),
@@ -263,9 +272,12 @@ class _RewardsScreenState extends State<RewardsScreen> {
                           const SizedBox(height: 10),
                           StatusPill(
                             icon: Icons.verified_rounded,
-                            label:
-                                '${overview.certificates.length} '
-                                '${overview.certificates.length == 1 ? 'certificate' : 'certificates'}',
+                            label: context.tr(
+                              overview.certificates.length == 1
+                                  ? '{count} certificate'
+                                  : '{count} certificates',
+                              {'count': overview.certificates.length},
+                            ),
                             tone: IconBadgeTone.dark,
                           ),
                         ],
@@ -274,7 +286,6 @@ class _RewardsScreenState extends State<RewardsScreen> {
                   ],
                 ),
               ),
-              const DecorativeBorder(height: 8),
             ],
           ),
         ),
@@ -282,7 +293,10 @@ class _RewardsScreenState extends State<RewardsScreen> {
         SectionHeader(
           title: 'Your badges',
           trailing: Text(
-            '$earnedCount of ${overview.badges.length} earned',
+            context.tr('{done} of {total} earned', {
+              'done': earnedCount,
+              'total': overview.badges.length,
+            }),
             style: Theme.of(context).textTheme.labelLarge
                 ?.copyWith(color: AppColors.inkSoft),
           ),
@@ -360,7 +374,6 @@ class _BadgeCard extends StatelessWidget {
     return LearnLiteCard(
       onTap: onTap,
       padding: const EdgeInsets.all(14),
-      elevated: true,
       backgroundColor: AppColors.white,
       borderColor: badge.earned ? AppColors.gold.withValues(alpha: 0.55) : null,
       child: Column(
@@ -369,13 +382,13 @@ class _BadgeCard extends StatelessWidget {
           _BadgeMedal(earned: badge.earned),
           const SizedBox(height: 10),
           Text(
-            badge.title,
+            context.tr(badge.title),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 5),
           Text(
-            badge.description,
+            context.tr(badge.description),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: AppColors.gray),
@@ -390,7 +403,10 @@ class _BadgeCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Locked · ${badge.progress} of ${badge.target}',
+              context.tr('Locked · {done} of {total}', {
+                'done': badge.progress,
+                'total': badge.target,
+              }),
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: AppColors.gray),
             ),
@@ -425,14 +441,7 @@ class _BadgeMedal extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              gradient: earned
-                  ? const LinearGradient(
-                      colors: [AppColors.gold, Color(0xFFE0A800)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : null,
-              color: earned ? null : AppColors.creamSecondary,
+              color: earned ? AppColors.gold : AppColors.creamSecondary,
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
                 color: earned ? AppColors.primary : AppColors.border,
@@ -489,7 +498,13 @@ class _CertificateCard extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     Text(
-                      'Issued ${certificate.issuedAt.toLocal().toString().split(' ').first}',
+                      context.tr('Issued {date}', {
+                        'date': certificate.issuedAt
+                            .toLocal()
+                            .toString()
+                            .split(' ')
+                            .first,
+                      }),
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: AppColors.gray),
                     ),
@@ -505,21 +520,21 @@ class _CertificateCard extends StatelessWidget {
             children: [
               OutlinedButton(
                 onPressed: isBusy ? null : onPreview,
-                child: const Text('Preview'),
+                child: const TrText('Preview'),
               ),
-              FilledButton.tonal(
+              FilledButton(
                 onPressed: isBusy ? null : onDownload,
                 child: isBusy
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Download PDF'),
+                    : const TrText('Download PDF'),
               ),
               OutlinedButton.icon(
                 onPressed: isBusy ? null : onShare,
                 icon: const Icon(Icons.share_outlined),
-                label: const Text('Share'),
+                label: const TrText('Share'),
               ),
             ],
           ),
@@ -543,7 +558,7 @@ class _RewardsLoadError extends StatelessWidget {
           title: 'Rewards could not be loaded',
           message: 'Check your connection and try again.',
         ),
-        TextButton(onPressed: onRetry, child: const Text('Try again')),
+        TextButton(onPressed: onRetry, child: const TrText('Try again')),
       ],
     );
   }

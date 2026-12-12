@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import '../app/app_theme.dart';
+import '../core/localization/app_language.dart';
 
 class EmptyState extends StatelessWidget {
   const EmptyState({
@@ -25,50 +27,35 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox.square(
-              dimension: 76,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  // A soft gold diamond behind the icon, echoing the weave.
-                  Transform.rotate(
-                    angle: 0.785398,
-                    child: Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: AppColors.goldSoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: const BoxDecoration(
-                      color: AppColors.lightPink,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(icon, color: AppColors.primary, size: 26),
-                  ),
-                ],
+            // One quiet icon tile. The message carries the meaning.
+            ExcludeSemantics(
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.creamSecondary,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                child: Icon(icon, color: AppColors.inkSoft, size: 24),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppSpace.md),
             Text(
-              title,
+              context.tr(title),
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontSize: 17, fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: AppSpace.xs),
             Text(
-              message,
+              context.tr(message),
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: AppColors.inkSoft),
             ),
-            if (action != null) ...[const SizedBox(height: 18), action!],
+            if (action != null) ...[
+              const SizedBox(height: AppSpace.lg),
+              action!,
+            ],
           ],
         ),
       ),

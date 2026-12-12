@@ -10,6 +10,7 @@ import '../../widgets/learnlite_card.dart';
 import '../../widgets/learnlite_text_field.dart';
 import 'learning_engine.dart';
 import 'tutor_learning_service.dart';
+import '../../core/localization/app_language.dart';
 
 /// Practice Mode: quizzes made from a lesson's workbook words, with hints,
 /// explanations and results saved on the device. Everything is checked by
@@ -65,7 +66,9 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
   LearnerLevel? _levelAfter;
 
   bool get _finished =>
-      _questions.isNotEmpty && _checks.length == _questions.length && _current == null;
+      _questions.isNotEmpty &&
+      _checks.length == _questions.length &&
+      _current == null;
 
   @override
   void initState() {
@@ -166,7 +169,9 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(_lesson == null ? 'Practice Mode' : 'Practice: ${_lesson!.title}'),
+      title: Text(
+        _lesson == null ? 'Practice Mode' : 'Practice: ${_lesson!.title}',
+      ),
       actions: [
         PopupMenuButton<LearnerLevel>(
           key: const ValueKey('practice-level'),
@@ -198,7 +203,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text(
+                child: TrText(
                   'This lesson has no workbook words to practise.',
                   textAlign: TextAlign.center,
                 ),
@@ -216,14 +221,15 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
         if (lesson.entries.isNotEmpty) lesson,
     ];
     if (lessons.isEmpty) {
-      return const Center(child: Text('No workbook lessons to practise yet.'));
+      return const Center(
+        child: TrText('No workbook lessons to practise yet.'),
+      );
     }
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          'Choose a lesson. Level: ${_level.label} — ${_level.description}',
-        ),
+        Text('Choose a lesson. Level: ${_level.label} — ${_level.description}'),
         const SizedBox(height: 12),
         for (final lesson in lessons)
           Padding(
@@ -262,6 +268,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
     final question = _questions[_index];
     final check = _current;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.all(16),
       children: [
         Text(
@@ -334,7 +341,8 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
                 ? AppColors.successSoft
                 : AppColors.lightPink,
             padding: const EdgeInsets.all(12),
-            child: Text(check.message),
+            // Announced by TalkBack as soon as the answer is checked.
+            child: Semantics(liveRegion: true, child: Text(check.message)),
           ),
         ],
         const SizedBox(height: 16),
@@ -360,7 +368,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
               FilledButton(
                 key: const ValueKey('practice-submit'),
                 onPressed: _submit,
-                child: const Text('Submit'),
+                child: const TrText('Submit'),
               )
             else
               FilledButton(
@@ -386,6 +394,7 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
     ];
     final levelAfter = _levelAfter;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       key: const ValueKey('practice-results'),
       padding: const EdgeInsets.all(16),
       children: [
@@ -443,9 +452,13 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
             FilledButton(
               key: const ValueKey('practice-retry'),
               onPressed: () => setState(
-                () => _start(_lesson!, skill: _focusSkill, focusWords: _focusWords),
+                () => _start(
+                  _lesson!,
+                  skill: _focusSkill,
+                  focusWords: _focusWords,
+                ),
               ),
-              child: const Text('Try again'),
+              child: const TrText('Try again'),
             ),
             if (missed.isNotEmpty)
               OutlinedButton(
@@ -460,11 +473,11 @@ class _PracticeModeScreenState extends State<PracticeModeScreen> {
                     },
                   ),
                 ),
-                child: const Text('Practise the missed words'),
+                child: const TrText('Practise the missed words'),
               ),
             OutlinedButton(
               onPressed: () => setState(() => _lesson = null),
-              child: const Text('Choose another lesson'),
+              child: const TrText('Choose another lesson'),
             ),
           ],
         ),

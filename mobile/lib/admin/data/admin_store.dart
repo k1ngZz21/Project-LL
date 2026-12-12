@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/app_log.dart';
 import '../../core/auth/firebase_auth_core.dart';
 import '../../features/auth/auth_models.dart';
 import '../learnlite/config.dart';
@@ -59,8 +60,10 @@ enum AdminAuthState {
 /// verification email; no admin session exists.
 class EmailNotVerifiedException extends AuthFailure {
   const EmailNotVerifiedException()
-      : super('Verify your email before signing in. Open the link Firebase sent '
-            'to your inbox, then sign in again.');
+    : super(
+        'Verify your email before signing in. Open the link Firebase sent '
+        'to your inbox, then sign in again.',
+      );
 }
 
 /// App state, backed by the LearnLite backend and the shared Firebase
@@ -72,9 +75,9 @@ class AdminStore extends ChangeNotifier {
     SessionVault? vault,
     FirebaseIdentity? identity,
     this._identityError,
-  })  : config = config ?? LearnLiteConfig.fromEnvironment(),
-        _vault = vault ?? PrefsSessionVault(),
-        _firebase = identity {
+  }) : config = config ?? LearnLiteConfig.fromEnvironment(),
+       _vault = vault ?? defaultSessionVault(),
+       _firebase = identity {
     api = LearnLiteApi(
       baseUrl: this.config.normalizedBaseUrl,
       tokenProvider: _idToken,
@@ -93,7 +96,8 @@ class AdminStore extends ChangeNotifier {
   String? get configurationError =>
       config.configurationError ??
       (_firebase == null
-          ? (_identityError ?? 'Firebase Authentication is not configured for this build.')
+          ? (_identityError ??
+                'Firebase Authentication is not configured for this build.')
           : null);
 
   AdminAuthState _authState = AdminAuthState.initializing;
@@ -101,11 +105,11 @@ class AdminStore extends ChangeNotifier {
 
   /// True for the states in which a sign-in is in progress.
   bool get busy => const {
-        AdminAuthState.initializing,
-        AdminAuthState.authenticating,
-        AdminAuthState.verifyingAccess,
-        AdminAuthState.establishingSession,
-      }.contains(_authState);
+    AdminAuthState.initializing,
+    AdminAuthState.authenticating,
+    AdminAuthState.verifyingAccess,
+    AdminAuthState.establishingSession,
+  }.contains(_authState);
 
   void _setState(AdminAuthState s) {
     if (_authState == s) return;
@@ -144,7 +148,8 @@ class AdminStore extends ChangeNotifier {
       _identity != null;
 
   bool can(String permission) => _identity?.can(permission) ?? false;
-  bool canAny(Iterable<String> permissions) => _identity?.canAny(permissions) ?? false;
+  bool canAny(Iterable<String> permissions) =>
+      _identity?.canAny(permissions) ?? false;
 
   /// Time of the last request this app sent with the session. The server
   /// ends a session that stays idle longer than [StartedSession.idleTimeout].
@@ -162,6 +167,18 @@ class AdminStore extends ChangeNotifier {
 
   Loadable<List<LearnerSummary>> learners = const Loadable();
   Loadable<ClassReport> classReport = const Loadable();
+
+  /// Account status per learner UID. Loaded with [learners], best effort:
+  /// an older server without learner accounts leaves it empty.
+  Map<String, LearnerAccount> learnerAccounts = const {};
+
+  /// Plain reason the account list could not be loaded, or null.
+  String? learnerAccountsError;
+
+  Loadable<List<AdminNotification>> notifications = const Loadable();
+
+  Loadable<List<SecurityReport>> securityReports = const Loadable();
+  Loadable<LearnerActivity> learnerActivity = const Loadable();
 
   Loadable<SecurityOverview> security = const Loadable();
   Loadable<List<AdminSessionInfo>> sessions = const Loadable();
@@ -185,7 +202,9 @@ class AdminStore extends ChangeNotifier {
     final problem = configurationError;
     if (problem != null) throw AuthFailure(problem);
     final firebase = _firebase!;
-    if (busy && _authState != AdminAuthState.initializing) return; // no double submit
+    if (busy && _authState != AdminAuthState.initializing) {
+      return; // no double submit
+    }
     _clearLocal();
     signOutReason = null;
     canRetryRestore = false;
@@ -199,7 +218,9 @@ class AdminStore extends ChangeNotifier {
       _session = AuthSession(user.uid, email: user.email, emailVerified: true);
       final started = await api.startSession();
       if (started.secret.isEmpty || started.identity.uid != user.uid) {
-        throw const ApiException('The LearnLite server returned an invalid admin session.');
+        throw const ApiException(
+          'The LearnLite server returned an invalid admin session.',
+        );
       }
       _adminSession = started;
       _identity = started.identity;
@@ -210,7 +231,9 @@ class AdminStore extends ChangeNotifier {
       // accept is signed out of Firebase in this browser too.
       if (e is! EmailNotVerifiedException) unawaited(_firebaseSignOut());
       _setState(_failureState(e));
-      if (isLearnerRefusal(e)) throw const ApiException(learnerAccountMessage, statusCode: 403);
+      if (isLearnerRefusal(e)) {
+        throw const ApiException(learnerAccountMessage, statusCode: 403);
+      }
       rethrow;
     }
     _lastActivity = DateTime.now();
@@ -229,7 +252,9 @@ class AdminStore extends ChangeNotifier {
   /// True when the server refused an admin session because the account has
   /// no administrator role (not suspended, not a server problem).
   static bool isLearnerRefusal(Object e) =>
-      e is ApiException && e.statusCode == 403 && e.message.contains('not a LearnLite administrator');
+      e is ApiException &&
+      e.statusCode == 403 &&
+      e.message.contains('not a LearnLite administrator');
 
   /// Shared sign-in (student build): the account already signed in with
   /// Firebase on the one LearnLite login screen, and the server's role check
@@ -252,13 +277,17 @@ class AdminStore extends ChangeNotifier {
     _setState(AdminAuthState.verifyingAccess);
     try {
       final user = await firebase.restoredUser();
-      if (user == null) throw const AuthFailure('You are signed out. Sign in again.');
+      if (user == null) {
+        throw const AuthFailure('You are signed out. Sign in again.');
+      }
       if (!user.emailVerified) throw const EmailNotVerifiedException();
       _setState(AdminAuthState.establishingSession);
       _session = AuthSession(user.uid, email: user.email, emailVerified: true);
       final started = await api.startSession();
       if (started.secret.isEmpty || started.identity.uid != user.uid) {
-        throw const ApiException('The LearnLite server returned an invalid admin session.');
+        throw const ApiException(
+          'The LearnLite server returned an invalid admin session.',
+        );
       }
       _adminSession = started;
       _identity = started.identity;
@@ -273,6 +302,23 @@ class AdminStore extends ChangeNotifier {
     _setState(AdminAuthState.authenticated);
   }
 
+  /// After the server asked for the password again
+  /// ([ApiException.isReauthRequired]): confirms it with Firebase, which
+  /// gives the account a fresh sign-in time, then opens the dashboard as
+  /// [continueWithSignedInAccount] does. A wrong password throws the
+  /// [AuthFailure] to show.
+  Future<void> confirmPasswordAndContinue(String password) async {
+    final problem = configurationError;
+    if (problem != null) throw AuthFailure(problem);
+    await _firebase!.reauthenticate(password);
+    await continueWithSignedInAccount();
+  }
+
+  /// Email of the account Firebase holds on this device, for the password
+  /// prompt; null when nobody is signed in.
+  Future<String?> signedInEmail() async =>
+      (await _firebase?.restoredUser())?.email;
+
   /// Leaves the admin dashboard but keeps the Firebase sign-in (student
   /// build: back to the learner view). The server session is ended.
   void leaveDashboard() {
@@ -281,7 +327,10 @@ class AdminStore extends ChangeNotifier {
     if (admin != null && firebase != null) {
       unawaited(() async {
         try {
-          await api.endSession(idToken: await firebase.idToken(), secret: admin.secret);
+          await api.endSession(
+            idToken: await firebase.idToken(),
+            secret: admin.secret,
+          );
         } catch (_) {
           // The server ends the session at its idle or time limit anyway.
         }
@@ -300,7 +349,10 @@ class AdminStore extends ChangeNotifier {
   /// an expired, idle, revoked or otherwise refused session sends the admin
   /// to the login screen.
   Future<void> restore() async {
-    if (_authState != AdminAuthState.initializing && _authState != AdminAuthState.error) return;
+    if (_authState != AdminAuthState.initializing &&
+        _authState != AdminAuthState.error) {
+      return;
+    }
     canRetryRestore = false;
     _setState(AdminAuthState.initializing);
     StoredAdminSession? stored;
@@ -316,55 +368,77 @@ class AdminStore extends ChangeNotifier {
     }
     final now = DateTime.now();
     if (!now.isBefore(stored.expiresAt)) {
-      return _restoreFailed(AdminAuthState.sessionExpired,
-          'Your last session reached the time limit set on the server. Sign in again.');
+      return _restoreFailed(
+        AdminAuthState.sessionExpired,
+        'Your last session reached the time limit set on the server. Sign in again.',
+      );
     }
     if (now.difference(stored.lastActivity) >= stored.idleTimeout) {
-      return _restoreFailed(AdminAuthState.sessionExpired,
-          'Your last session ended after ${stored.idleTimeout.inMinutes} minutes without activity. '
-          'Sign in again.');
+      return _restoreFailed(
+        AdminAuthState.sessionExpired,
+        'Your last session ended after ${stored.idleTimeout.inMinutes} minutes without activity. '
+        'Sign in again.',
+      );
     }
 
     _setState(AdminAuthState.establishingSession);
     try {
       final user = await firebase.restoredUser();
       if (user == null || user.uid != stored.uid) {
-        throw const AuthFailure('Your saved sign-in is not valid. Sign in again.');
+        throw const AuthFailure(
+          'Your saved sign-in is not valid. Sign in again.',
+        );
       }
       // Asks Firebase now: fails for a disabled or revoked account.
       await firebase.idToken(forceRefresh: true);
-      _session = AuthSession(user.uid, email: user.email, emailVerified: user.emailVerified);
+      _session = AuthSession(
+        user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+      );
       _adminSession = StartedSession(
         secret: stored.sessionSecret,
         id: stored.sessionId,
         startedAt: stored.startedAt,
         expiresAt: stored.expiresAt,
         idleTimeout: stored.idleTimeout,
-        identity: const AdminIdentity(uid: '', email: null, roles: [], permissions: {}, bootstrap: false),
+        identity: const AdminIdentity(
+          uid: '',
+          email: null,
+          roles: [],
+          permissions: {},
+          bootstrap: false,
+        ),
       );
       final who = await api.whoAmI();
-      if (who.uid != stored.uid) throw const ApiException('Your saved session is not valid.', statusCode: 401);
+      if (who.uid != stored.uid) {
+        throw const ApiException(
+          'Your saved session is not valid.',
+          statusCode: 401,
+        );
+      }
       _identity = who;
     } catch (e) {
       final network = _isNetworkFailure(e);
       _clearLocal();
       if (network) {
         // Keep the stored session: the admin can retry once the server is back.
-        signOutReason = '$e';
+        signOutReason = plainErrorText(e);
         canRetryRestore = true;
         _setState(AdminAuthState.error);
         return;
       }
-      final denied = (e is ApiException && e.statusCode == 403) ||
+      final denied =
+          (e is ApiException && e.statusCode == 403) ||
           (e is AuthFailure && e.message.contains('disabled'));
       unawaited(_firebaseSignOut());
       return _restoreFailed(
         denied ? AdminAuthState.accessDenied : AdminAuthState.sessionExpired,
         denied
-            ? '$e'
+            ? plainErrorText(e)
             : e is ApiException && e.statusCode == 401
-                ? 'Your last session is no longer valid. It may have expired or been revoked. Sign in again.'
-                : '$e',
+            ? 'Your last session is no longer valid. It may have expired or been revoked. Sign in again.'
+            : plainErrorText(e),
       );
     }
     _lastActivity = DateTime.now();
@@ -388,9 +462,13 @@ class AdminStore extends ChangeNotifier {
 
   AdminAuthState _failureState(Object e) {
     if (_isNetworkFailure(e)) return AdminAuthState.error;
-    if (e is ApiException && (e.statusCode == 403 || e.statusCode == 404)) return AdminAuthState.accessDenied;
+    if (e is ApiException && (e.statusCode == 403 || e.statusCode == 404)) {
+      return AdminAuthState.accessDenied;
+    }
     if (e is EmailNotVerifiedException) return AdminAuthState.accessDenied;
-    if (e is AuthFailure && e.message.contains('disabled')) return AdminAuthState.accessDenied;
+    if (e is AuthFailure && e.message.contains('disabled')) {
+      return AdminAuthState.accessDenied;
+    }
     return AdminAuthState.unauthenticated;
   }
 
@@ -415,16 +493,18 @@ class AdminStore extends ChangeNotifier {
     if (!rememberDevice) return _forget();
     _lastPersist = DateTime.now();
     try {
-      await _vault.write(StoredAdminSession(
-        uid: s.uid,
-        email: s.email ?? '',
-        sessionSecret: a.secret,
-        sessionId: a.id,
-        startedAt: a.startedAt,
-        expiresAt: a.expiresAt,
-        idleTimeout: a.idleTimeout,
-        lastActivity: _lastActivity,
-      ));
+      await _vault.write(
+        StoredAdminSession(
+          uid: s.uid,
+          email: s.email ?? '',
+          sessionSecret: a.secret,
+          sessionId: a.id,
+          startedAt: a.startedAt,
+          expiresAt: a.expiresAt,
+          idleTimeout: a.idleTimeout,
+          lastActivity: _lastActivity,
+        ),
+      );
     } catch (_) {
       // Storage unavailable: the session still works, just not after a restart.
     }
@@ -439,7 +519,8 @@ class AdminStore extends ChangeNotifier {
   }
 
   /// Time left before the server's maximum session length is reached.
-  Duration? get sessionRemaining => _adminSession?.expiresAt.difference(DateTime.now());
+  Duration? get sessionRemaining =>
+      _adminSession?.expiresAt.difference(DateTime.now());
 
   /// Time left before the server ends the session for inactivity.
   Duration? get idleRemaining {
@@ -481,7 +562,8 @@ class AdminStore extends ChangeNotifier {
     if (!now.isBefore(s.expiresAt)) {
       return 'Your session reached the time limit set on the server. Sign in again to continue.';
     }
-    if (now.difference(_lastActivity) >= s.idleTimeout || _gapBeforeLastRequest >= s.idleTimeout) {
+    if (now.difference(_lastActivity) >= s.idleTimeout ||
+        _gapBeforeLastRequest >= s.idleTimeout) {
       return 'You were signed out after ${s.idleTimeout.inMinutes} minutes without activity. '
           'Sign in again to continue.';
     }
@@ -510,7 +592,10 @@ class AdminStore extends ChangeNotifier {
   void signOut({String? reason}) {
     final firebase = _firebase;
     final admin = _adminSession;
-    if (reason == null && _session != null && admin != null && firebase != null) {
+    if (reason == null &&
+        _session != null &&
+        admin != null &&
+        firebase != null) {
       // Best effort: the local sign-out happens even if the server is down.
       // The token is read before Firebase signs out.
       unawaited(() async {
@@ -533,9 +618,10 @@ class AdminStore extends ChangeNotifier {
     signOutReason = reason;
     _authState = reason == null
         ? AdminAuthState.unauthenticated
-        : reason.contains('suspended') || reason.contains('not a LearnLite administrator')
-            ? AdminAuthState.accessDenied
-            : AdminAuthState.sessionExpired;
+        : reason.contains('suspended') ||
+              reason.contains('not a LearnLite administrator')
+        ? AdminAuthState.accessDenied
+        : AdminAuthState.sessionExpired;
     summary = const Loadable();
     health = const Loadable();
     modules = const Loadable();
@@ -543,6 +629,11 @@ class AdminStore extends ChangeNotifier {
     dictionaryQuery = '';
     learners = const Loadable();
     classReport = const Loadable();
+    learnerAccounts = const {};
+    learnerAccountsError = null;
+    notifications = const Loadable();
+    securityReports = const Loadable();
+    learnerActivity = const Loadable();
     security = const Loadable();
     sessions = const Loadable();
     sessionsShowAll = false;
@@ -559,7 +650,8 @@ class AdminStore extends ChangeNotifier {
     if (e.statusCode == 401) {
       signOut(reason: _endedReason());
     } else if (e.statusCode == 403) {
-      if (e.message.contains('suspended') || e.message.contains('not a LearnLite administrator')) {
+      if (e.message.contains('suspended') ||
+          e.message.contains('not a LearnLite administrator')) {
         signOut(reason: e.message);
       } else if (e.message == 'Your role does not allow this action.') {
         // Roles may have changed on the server: show what is allowed now.
@@ -618,7 +710,7 @@ class AdminStore extends ChangeNotifier {
     try {
       summary = Loadable(data: await api.summary());
     } catch (e) {
-      summary = Loadable(data: summary.data, error: '$e');
+      summary = Loadable(data: summary.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -630,7 +722,7 @@ class AdminStore extends ChangeNotifier {
     try {
       health = Loadable(data: await api.health());
     } catch (e) {
-      health = Loadable(error: '$e');
+      health = Loadable(error: plainErrorText(e));
     }
     notifyListeners();
   }
@@ -641,7 +733,7 @@ class AdminStore extends ChangeNotifier {
     try {
       modules = Loadable(data: await api.modules());
     } catch (e) {
-      modules = Loadable(data: modules.data, error: '$e');
+      modules = Loadable(data: modules.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -654,7 +746,7 @@ class AdminStore extends ChangeNotifier {
     try {
       dictionary = Loadable(data: await api.dictionary(query: dictionaryQuery));
     } catch (e) {
-      dictionary = Loadable(data: dictionary.data, error: '$e');
+      dictionary = Loadable(data: dictionary.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -667,13 +759,17 @@ class AdminStore extends ChangeNotifier {
     required String title,
     required String description,
     required List<LessonDraft> lessons,
+    String? expectedUpdatedAt,
   }) async {
-    final saved = await _guard(() => api.saveModule(
-          id: id,
-          title: title,
-          description: description,
-          lessons: lessons,
-        ));
+    final saved = await _guard(
+      () => api.saveModule(
+        id: id,
+        title: title,
+        description: description,
+        lessons: lessons,
+        expectedUpdatedAt: expectedUpdatedAt,
+      ),
+    );
     final list = [...?modules.data];
     final i = list.indexWhere((m) => m.id == saved.id);
     if (i >= 0) {
@@ -686,28 +782,35 @@ class AdminStore extends ChangeNotifier {
   }
 
   Future<void> setPublished(LearnModule module, bool published) async {
-    await _guard(() => api.setPublished(module.id, published));
-    modules = Loadable(data: [
-      for (final m in modules.data ?? const <LearnModule>[])
-        m.id == module.id
-            ? LearnModule(
-                id: m.id,
-                title: m.title,
-                description: m.description,
-                isPublished: published,
-                lessons: m.lessons,
-              )
-            : m,
-    ]);
+    final updatedAt = await _guard(
+      () => api.setPublished(module.id, published),
+    );
+    modules = Loadable(
+      data: [
+        for (final m in modules.data ?? const <LearnModule>[])
+          m.id == module.id
+              ? LearnModule(
+                  id: m.id,
+                  title: m.title,
+                  description: m.description,
+                  isPublished: published,
+                  lessons: m.lessons,
+                  updatedAt: updatedAt ?? m.updatedAt,
+                )
+              : m,
+      ],
+    );
     notifyListeners();
   }
 
   Future<void> deleteModule(LearnModule module) async {
     await _guard(() => api.deleteModule(module.id));
-    modules = Loadable(data: [
-      for (final m in modules.data ?? const <LearnModule>[])
-        if (m.id != module.id) m,
-    ]);
+    modules = Loadable(
+      data: [
+        for (final m in modules.data ?? const <LearnModule>[])
+          if (m.id != module.id) m,
+      ],
+    );
     notifyListeners();
   }
 
@@ -723,7 +826,10 @@ class AdminStore extends ChangeNotifier {
   /// Records [source] (when it changed) and then marks the entry verified.
   /// Two requests, because the server sets an entry back to pending review
   /// whenever its text, including the source, changes.
-  Future<DictionaryEntry> verifyWithSource(DictionaryEntry entry, String source) async {
+  Future<DictionaryEntry> verifyWithSource(
+    DictionaryEntry entry,
+    String source,
+  ) async {
     var current = entry;
     if (source.trim() != (entry.source ?? '').trim()) {
       current = await updateEntry(entry, {'source': source.trim()});
@@ -731,7 +837,10 @@ class AdminStore extends ChangeNotifier {
     return updateEntry(current, {'is_verified': true});
   }
 
-  Future<DictionaryEntry> updateEntry(DictionaryEntry entry, Map<String, Object?> changes) async {
+  Future<DictionaryEntry> updateEntry(
+    DictionaryEntry entry,
+    Map<String, Object?> changes,
+  ) async {
     final updated = await _guard(() => api.updateEntry(entry.id, changes));
     _replaceEntry(updated);
     return updated;
@@ -749,15 +858,189 @@ class AdminStore extends ChangeNotifier {
       final results = await Future.wait([api.learners(), api.classReport()]);
       learners = Loadable(data: results[0] as List<LearnerSummary>);
       classReport = Loadable(data: results[1] as ClassReport);
+      unawaited(loadLearnerAccounts());
     } catch (e) {
-      learners = Loadable(data: learners.data, error: '$e');
-      classReport = Loadable(data: classReport.data, error: '$e');
+      learners = Loadable(data: learners.data, error: plainErrorText(e));
+      classReport = Loadable(data: classReport.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
   }
 
-  Future<LearnerDetail> learnerDetail(String uid) => _guard(() => api.learner(uid));
+  Future<LearnerDetail> learnerDetail(String uid) =>
+      _guard(() => api.learner(uid));
+
+  /// Reads account status for every learner. Failures are only logged: the
+  /// progress list still works, and a learner without a known account shows
+  /// no status controls.
+  Future<void> loadLearnerAccounts() async {
+    if (!can('learners.view')) return;
+    try {
+      final list = await api.learnerAccounts();
+      learnerAccounts = {for (final a in list) a.uid: a};
+      learnerAccountsError = null;
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) _handleError(e);
+      learnerAccountsError = e.message;
+      appLog('LearnLite admin: learner accounts not loaded: ${e.message}');
+    } catch (e) {
+      learnerAccountsError = 'The account list could not be loaded. Try again.';
+      appLog('LearnLite admin: learner accounts not loaded: ${e.runtimeType}');
+    }
+    notifyListeners();
+  }
+
+  /// Deactivates or reactivates [account]. Returns the Firebase outcome
+  /// (`done`, `skipped`, `failed`, `unavailable`); the account list is
+  /// reloaded either way so the version stays current.
+  Future<String> setLearnerStatus(
+    LearnerAccount account, {
+    required bool deactivate,
+    required String reason,
+  }) async {
+    try {
+      final result = await _guard(
+        () => api.setLearnerStatus(
+          account.uid,
+          deactivate: deactivate,
+          reason: reason,
+          expectedVersion: account.version,
+        ),
+      );
+      return '${result['firebase'] ?? 'skipped'}';
+    } finally {
+      await loadLearnerAccounts();
+    }
+  }
+
+  // ---- Notifications ----
+
+  Future<void> loadNotifications() async {
+    if (!can('notifications.send')) return;
+    notifications = notifications.start();
+    notifyListeners();
+    try {
+      notifications = Loadable(data: await api.notifications());
+    } catch (e) {
+      notifications = Loadable(
+        data: notifications.data,
+        error: e is ApiException
+            ? e.message
+            : 'The announcements could not be loaded.',
+      );
+      _handleError(e);
+    }
+    notifyListeners();
+  }
+
+  Future<AdminNotification> sendNotification({
+    required String requestId,
+    required String title,
+    required String body,
+    String? targetUid,
+    int expiresInDays = 14,
+  }) async {
+    final sent = await _guard(
+      () => api.sendNotification(
+        requestId: requestId,
+        title: title,
+        body: body,
+        targetUid: targetUid,
+        expiresInDays: expiresInDays,
+      ),
+    );
+    notifications = Loadable(
+      data: [
+        sent,
+        for (final n in notifications.data ?? const <AdminNotification>[])
+          if (n.id != sent.id) n,
+      ],
+    );
+    notifyListeners();
+    return sent;
+  }
+
+  Future<void> withdrawNotification(AdminNotification notification) async {
+    final updated = await _guard(
+      () => api.withdrawNotification(notification.id),
+    );
+    notifications = Loadable(
+      data: [
+        for (final n in notifications.data ?? const <AdminNotification>[])
+          n.id == updated.id ? updated : n,
+      ],
+    );
+    notifyListeners();
+  }
+
+  // ---- Security reports and learner activity ----
+
+  Future<void> loadIncidents() async {
+    final tasks = <Future<void>>[];
+    if (can('incidents.view')) {
+      securityReports = securityReports.start();
+      tasks.add(() async {
+        try {
+          securityReports = Loadable(data: await api.securityReports());
+        } catch (e) {
+          securityReports = Loadable(
+            data: securityReports.data,
+            error: e is ApiException
+                ? e.message
+                : 'The security reports could not be loaded.',
+          );
+          _handleError(e);
+        }
+      }());
+    }
+    if (can('security.view')) {
+      learnerActivity = learnerActivity.start();
+      tasks.add(() async {
+        try {
+          learnerActivity = Loadable(data: await api.learnerActivity());
+        } catch (e) {
+          learnerActivity = Loadable(
+            data: learnerActivity.data,
+            error: e is ApiException
+                ? e.message
+                : 'Learner activity could not be loaded.',
+          );
+          _handleError(e);
+        }
+      }());
+    }
+    notifyListeners();
+    await Future.wait(tasks);
+    notifyListeners();
+  }
+
+  Future<void> reviewSecurityReport(
+    SecurityReport report, {
+    required String status,
+    String? note,
+  }) async {
+    try {
+      final updated = await _guard(
+        () => api.reviewSecurityReport(
+          report.id,
+          status: status,
+          note: note,
+          expectedVersion: report.version,
+        ),
+      );
+      securityReports = Loadable(
+        data: [
+          for (final r in securityReports.data ?? const <SecurityReport>[])
+            r.id == updated.id ? updated : r,
+        ],
+      );
+      notifyListeners();
+    } on ApiException catch (e) {
+      // Someone else changed it: show the newer version.
+      if (e.statusCode == 409) unawaited(loadIncidents());
+      rethrow;
+    }
+  }
 
   // ---- Media ----
 
@@ -775,13 +1058,15 @@ class AdminStore extends ChangeNotifier {
     if (file.bytes.length > maxUploadBytes) {
       throw const ApiException('Files must be 25 MB or smaller.');
     }
-    return await _guard(() => api.uploadResource(
-          filename: file.name,
-          bytes: file.bytes,
-          moduleId: moduleId,
-          lessonIndex: lessonIndex,
-          vocabularyId: vocabularyId,
-        ));
+    return await _guard(
+      () => api.uploadResource(
+        filename: file.name,
+        bytes: file.bytes,
+        moduleId: moduleId,
+        lessonIndex: lessonIndex,
+        vocabularyId: vocabularyId,
+      ),
+    );
   }
 
   /// Bytes of an uploaded file, for previews. Cached for this session.
@@ -806,7 +1091,7 @@ class AdminStore extends ChangeNotifier {
     try {
       security = Loadable(data: await api.securityOverview());
     } catch (e) {
-      security = Loadable(data: security.data, error: '$e');
+      security = Loadable(data: security.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -819,7 +1104,7 @@ class AdminStore extends ChangeNotifier {
     try {
       sessions = Loadable(data: await api.sessions(all: sessionsShowAll));
     } catch (e) {
-      sessions = Loadable(data: sessions.data, error: '$e');
+      sessions = Loadable(data: sessions.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -839,7 +1124,9 @@ class AdminStore extends ChangeNotifier {
   Future<void> revokeAllSessions(String uid) async {
     await _guard(() => api.revokeAllSessions(uid));
     if (uid == _identity?.uid) {
-      signOut(reason: 'You signed out all your sessions from the Security Center.');
+      signOut(
+        reason: 'You signed out all your sessions from the Security Center.',
+      );
       return;
     }
     await Future.wait([loadSessions(), loadAdmins()]);
@@ -852,20 +1139,35 @@ class AdminStore extends ChangeNotifier {
     try {
       admins = Loadable(data: await api.admins());
     } catch (e) {
-      admins = Loadable(data: admins.data, error: '$e');
+      admins = Loadable(data: admins.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
   }
 
-  Future<void> createAdmin({required String uid, String? email, required List<String> roles}) async {
+  Future<void> createAdmin({
+    required String uid,
+    String? email,
+    required List<String> roles,
+  }) async {
     await _guard(() => api.createAdmin(uid: uid, email: email, roles: roles));
     await loadAdmins();
   }
 
-  Future<void> updateAdmin(AdminAccount a, {List<String>? roles, String? status}) async {
+  Future<void> updateAdmin(
+    AdminAccount a, {
+    List<String>? roles,
+    String? status,
+  }) async {
     try {
-      await _guard(() => api.updateAdmin(a.uid, expectedVersion: a.version, roles: roles, status: status));
+      await _guard(
+        () => api.updateAdmin(
+          a.uid,
+          expectedVersion: a.version,
+          roles: roles,
+          status: status,
+        ),
+      );
     } finally {
       // Also after a conflict (409): show the current version.
       await loadAdmins();
@@ -884,11 +1186,14 @@ class AdminStore extends ChangeNotifier {
       final page = await api.audit(beforeSeq: before, outcome: auditOutcome);
       audit = Loadable(
         data: more
-            ? AuditPage(items: [...?audit.data?.items, ...page.items], nextBeforeSeq: page.nextBeforeSeq)
+            ? AuditPage(
+                items: [...?audit.data?.items, ...page.items],
+                nextBeforeSeq: page.nextBeforeSeq,
+              )
             : page,
       );
     } catch (e) {
-      audit = Loadable(data: audit.data, error: '$e');
+      audit = Loadable(data: audit.data, error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
@@ -900,17 +1205,19 @@ class AdminStore extends ChangeNotifier {
     try {
       auditCheck = Loadable(data: await api.verifyAudit());
     } catch (e) {
-      auditCheck = Loadable(error: '$e');
+      auditCheck = Loadable(error: plainErrorText(e));
       _handleError(e);
     }
     notifyListeners();
   }
 
   void _replaceEntry(DictionaryEntry updated) {
-    dictionary = Loadable(data: [
-      for (final e in dictionary.data ?? const <DictionaryEntry>[])
-        e.id == updated.id ? updated : e,
-    ]);
+    dictionary = Loadable(
+      data: [
+        for (final e in dictionary.data ?? const <DictionaryEntry>[])
+          e.id == updated.id ? updated : e,
+      ],
+    );
     notifyListeners();
   }
 }

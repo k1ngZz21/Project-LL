@@ -3,73 +3,28 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
+import '../../app/app_theme.dart';
 import '../../app/responsive_layout.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/info_note.dart';
 import '../../widgets/icon_badge.dart';
 import '../../widgets/learnlite_card.dart';
+import '../../widgets/learnlite_search_field.dart';
 import '../../widgets/loading_indicator.dart';
-import '../../widgets/pressable.dart';
 import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
 import '../content/content_gateway.dart';
 import 'lesson_screen.dart';
+import '../../core/localization/app_language.dart';
 
 /// A tappable tool shortcut shown on the Lessons screen (Dictionary,
 /// Offline downloads). At least 56 px tall, so it is an easy touch target.
-class _LessonToolCard extends StatelessWidget {
-  const _LessonToolCard({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    required this.caption,
-    this.tone = IconBadgeTone.red,
-    super.key,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  final String caption;
-  final IconBadgeTone tone;
-
-  @override
-  Widget build(BuildContext context) => LearnLiteCard(
-    onTap: onTap,
-    padding: const EdgeInsets.all(14),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconBadge(icon: icon, tone: tone, size: 40),
-          const SizedBox(height: 10),
-          Text(
-            label,
-            maxLines: 2,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            caption,
-            maxLines: 2,
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: AppColors.inkSoft),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 class ModulesScreen extends StatefulWidget {
   const ModulesScreen({
     required this.gateway,
     required this.onProgressChanged,
-    this.isGuest = false,
     this.onModuleSelected,
     this.onOpenDictionary,
     this.onOpenDownloads,
@@ -78,7 +33,6 @@ class ModulesScreen extends StatefulWidget {
 
   final AuthGateway gateway;
   final VoidCallback onProgressChanged;
-  final bool isGuest;
   final ValueChanged<LearningModule>? onModuleSelected;
 
   /// Opens the Dictionary. When null, the tool card is hidden.
@@ -154,21 +108,18 @@ class _ModulesScreenState extends State<ModulesScreen> {
       if (!mounted) return;
       final updated = await Navigator.of(context).push<LearningModule>(
         MaterialPageRoute(
-          builder: (_) => ModuleDetailScreen(
-            gateway: widget.gateway,
-            module: detail,
-            isGuest: widget.isGuest,
-          ),
+          builder: (_) =>
+              ModuleDetailScreen(gateway: widget.gateway, module: detail),
         ),
       );
       if (updated != null) {
-        if (!widget.isGuest) widget.onProgressChanged();
+        widget.onProgressChanged();
         await _refresh();
       }
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
   }
@@ -186,6 +137,8 @@ class _ModulesScreenState extends State<ModulesScreen> {
             return RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.fromLTRB(
                   horizontalPadding,
                   26,
@@ -205,26 +158,12 @@ class _ModulesScreenState extends State<ModulesScreen> {
                             title: 'Learning Modules',
                             subtitle: 'Explore available language and culture lessons.',
                           ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: const [
-                              StatusPill(
-                                icon: Icons.offline_pin_rounded,
-                                label: 'Lessons stored on this device work offline.',
-                              ),
-                            ],
+                          const SizedBox(height: AppSpace.md),
+                          const InfoNote(
+                            icon: Icons.offline_pin_outlined,
+                            message:
+                                'Lessons stored on this device work offline.',
                           ),
-                          if (widget.isGuest)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Text(
-                                'Offline guest progress stays on this device and is not linked to Firebase.',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: AppColors.inkSoft),
-                              ),
-                            ),
                           FutureBuilder<String?>(
                             future: _syncNoticeFuture,
                             builder: (context, notice) {
@@ -232,88 +171,24 @@ class _ModulesScreenState extends State<ModulesScreen> {
                                 return const SizedBox.shrink();
                               }
                               return Padding(
-                                padding: const EdgeInsets.only(top: 10),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(
-                                      Icons.sync_problem_rounded,
-                                      size: 16,
-                                      color: AppColors.primary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        notice.data!,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                              color: AppColors.primary,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
+                                padding: const EdgeInsets.only(
+                                  top: AppSpace.sm,
+                                ),
+                                child: InfoNote(
+                                  icon: Icons.sync_problem_rounded,
+                                  tone: InfoNoteTone.danger,
+                                  message: notice.data!,
                                 ),
                               );
                             },
                           ),
-                          if (widget.onOpenDictionary != null ||
-                              widget.onOpenDownloads != null) ...[
-                            const SizedBox(height: 16),
-                            Row(
-                              children: [
-                                if (widget.onOpenDictionary != null)
-                                  Expanded(
-                                    child: _LessonToolCard(
-                                      key: const ValueKey(
-                                        'lessons-open-dictionary',
-                                      ),
-                                      icon: Icons.translate_rounded,
-                                      label: 'Dictionary',
-                                      caption: 'Search Subanen words',
-                                      onTap: widget.onOpenDictionary!,
-                                    ),
-                                  ),
-                                if (widget.onOpenDictionary != null &&
-                                    widget.onOpenDownloads != null)
-                                  const SizedBox(width: 12),
-                                if (widget.onOpenDownloads != null)
-                                  Expanded(
-                                    child: _LessonToolCard(
-                                      key: const ValueKey(
-                                        'lessons-open-downloads',
-                                      ),
-                                      icon: Icons.download_for_offline_rounded,
-                                      label: 'Offline downloads',
-                                      caption: 'Content packs',
-                                      tone: IconBadgeTone.gold,
-                                      onTap: widget.onOpenDownloads!,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                          const SizedBox(height: 18),
-                          TextField(
+                          const SizedBox(height: AppSpace.lg),
+                          LearnLiteSearchField(
                             controller: _searchController,
+                            hint: 'Search modules',
                             onChanged: _searchChanged,
-                            decoration: InputDecoration(
-                              hintText: 'Search modules',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: _searchController.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        _searchChanged('');
-                                      },
-                                      icon: const Icon(Icons.close),
-                                    ),
-                            ),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: AppSpace.lg),
                           if (snapshot.connectionState ==
                               ConnectionState.waiting)
                             const LoadingCard(height: 150)
@@ -346,19 +221,52 @@ class _ModulesScreenState extends State<ModulesScreen> {
                               index < snapshot.data!.length;
                               index++
                             ) ...[
-                              EntranceFade(
-                                delayIndex: index,
-                                child: _ModuleCard(
-                                  number: index + 1,
-                                  module: snapshot.data![index],
-                                  showProgress: !widget.isGuest,
-                                  onTap: () =>
-                                      _openModule(snapshot.data![index]),
-                                ),
+                              _ModuleCard(
+                                number: index + 1,
+                                module: snapshot.data![index],
+                                showProgress: true,
+                                onTap: () => _openModule(snapshot.data![index]),
                               ),
                               if (index < snapshot.data!.length - 1)
-                                const SizedBox(height: 14),
+                                const SizedBox(height: AppSpace.md),
                             ],
+                          ],
+                          if (widget.onOpenDictionary != null ||
+                              widget.onOpenDownloads != null) ...[
+                            const SizedBox(height: AppSpace.xl),
+                            const SectionHeader(title: 'Study tools'),
+                            const SizedBox(height: AppSpace.sm),
+                            LearnLiteCard(
+                              padding: EdgeInsets.zero,
+                              child: Column(
+                                children: [
+                                  if (widget.onOpenDictionary != null)
+                                    _ToolRow(
+                                      key: const ValueKey(
+                                        'lessons-open-dictionary',
+                                      ),
+                                      icon: Icons.translate_rounded,
+                                      label: 'Dictionary',
+                                      caption: 'Search Subanen words',
+                                      onTap: widget.onOpenDictionary!,
+                                    ),
+                                  if (widget.onOpenDictionary != null &&
+                                      widget.onOpenDownloads != null)
+                                    const Divider(indent: 56),
+                                  if (widget.onOpenDownloads != null)
+                                    _ToolRow(
+                                      key: const ValueKey(
+                                        'lessons-open-downloads',
+                                      ),
+                                      icon: Icons.download_for_offline_outlined,
+                                      label: 'Offline downloads',
+                                      caption:
+                                          'Save content packs to this phone',
+                                      onTap: widget.onOpenDownloads!,
+                                    ),
+                                ],
+                              ),
+                            ),
                           ],
                         ],
                       ),
@@ -404,71 +312,71 @@ class _ModuleCard extends StatelessWidget {
       button: true,
       child: LearnLiteCard(
         onTap: onTap,
-        padding: EdgeInsets.zero,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.lg,
+          AppSpace.lg,
+          AppSpace.md,
+          AppSpace.lg,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 14, 16),
+            _ModuleNumberTile(number: number),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _ModuleNumberTile(number: number),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'MODULE $number',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: AppColors.goldDeep,
-                                letterSpacing: 1.2,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(module.title, style: textTheme.titleMedium),
-                          ],
-                        ),
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: Icon(
-                          Icons.chevron_right_rounded,
-                          color: AppColors.gray,
-                        ),
-                      ),
-                    ],
-                  ),
+                  Text(module.title, style: textTheme.titleMedium),
                   if (module.description.isNotEmpty) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppSpace.xs),
                     Text(
                       module.description,
-                      style: textTheme.bodyMedium?.copyWith(
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
                         color: AppColors.inkSoft,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  Row(
+                  const SizedBox(height: AppSpace.md),
+                  if (showProgress) ...[
+                    LearnLiteProgressIndicator(
+                      progress: progress,
+                      minHeight: 6,
+                    ),
+                    const SizedBox(height: AppSpace.sm),
+                  ],
+                  // Wraps at large text sizes instead of overflowing.
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpace.sm,
+                    runSpacing: AppSpace.xs,
                     children: [
-                      StatusPill(
-                        icon: Icons.menu_book_rounded,
-                        label:
-                            '${module.lessonCount} ${module.lessonCount == 1 ? 'lesson' : 'lessons'}',
+                      Text(
+                        showProgress
+                            ? context.tr('{done} of {total} lessons', {
+                                'done': module.completedLessons,
+                                'total': module.lessonCount,
+                              })
+                            : context.tr(
+                                module.lessonCount == 1
+                                    ? '{count} lesson'
+                                    : '{count} lessons',
+                                {'count': module.lessonCount},
+                              ),
+                        style: textTheme.labelMedium?.copyWith(
+                          color: AppColors.inkSoft,
+                        ),
                       ),
-                      const Spacer(),
                       if (showProgress)
                         StatusPill(
                           icon: isComplete
                               ? Icons.check_circle_rounded
                               : module.completedLessons > 0
                               ? Icons.timelapse_rounded
-                              : Icons.radio_button_unchecked_rounded,
+                              : null,
                           label: status,
                           tone: isComplete
                               ? IconBadgeTone.dark
@@ -478,19 +386,12 @@ class _ModuleCard extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (showProgress) ...[
-                    const SizedBox(height: 12),
-                    LearnLiteProgressIndicator(progress: progress),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${module.completedLessons} of ${module.lessonCount} lessons completed',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: AppColors.gray,
-                      ),
-                    ),
-                  ],
                 ],
               ),
+            ),
+            const SizedBox(width: AppSpace.xs),
+            const ExcludeSemantics(
+              child: Icon(Icons.chevron_right_rounded, color: AppColors.gray),
             ),
           ],
         ),
@@ -499,7 +400,7 @@ class _ModuleCard extends StatelessWidget {
   }
 }
 
-/// A red gradient tile with the module number and a small gold diamond.
+/// The module number on a flat red tile.
 class _ModuleNumberTile extends StatelessWidget {
   const _ModuleNumberTile({required this.number});
 
@@ -507,43 +408,47 @@ class _ModuleNumberTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    width: 50,
-    height: 50,
+    width: 40,
+    height: 40,
+    alignment: Alignment.center,
     decoration: BoxDecoration(
-      gradient: const LinearGradient(
-        colors: [AppColors.primary, AppColors.redDark],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ),
-      borderRadius: BorderRadius.circular(16),
-      boxShadow: [
-        BoxShadow(
-          color: AppColors.primary.withValues(alpha: 0.25),
-          blurRadius: 10,
-          offset: const Offset(0, 4),
-        ),
-      ],
+      color: AppColors.primary,
+      borderRadius: BorderRadius.circular(AppRadius.sm),
     ),
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        Positioned(
-          top: 6,
-          right: 6,
-          child: Transform.rotate(
-            angle: 0.785398,
-            child: Container(width: 6, height: 6, color: AppColors.gold),
-          ),
-        ),
-        Text(
-          '$number',
-          style: const TextStyle(
-            color: AppColors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ],
+    child: Text(
+      '$number',
+      style: Theme.of(context).textTheme.titleMedium
+          ?.copyWith(color: AppColors.white),
+    ),
+  );
+}
+
+/// A tool link inside the Study tools panel.
+class _ToolRow extends StatelessWidget {
+  const _ToolRow({
+    required this.icon,
+    required this.label,
+    required this.caption,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final String label;
+  final String caption;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    // Its own Material so the ripple shows on the white panel.
+    type: MaterialType.transparency,
+    child: ListTile(
+      onTap: onTap,
+      minVerticalPadding: AppSpace.md,
+      leading: Icon(icon, color: AppColors.primary),
+      title: TrText(label),
+      subtitle: TrText(caption),
+      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.gray),
     ),
   );
 }
@@ -563,7 +468,7 @@ class _LoadError extends StatelessWidget {
           message: 'Check your connection and try again.',
         ),
         const SizedBox(height: 12),
-        OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+        OutlinedButton(onPressed: onRetry, child: const TrText('Try again')),
       ],
     );
   }
@@ -573,13 +478,11 @@ class ModuleDetailScreen extends StatefulWidget {
   const ModuleDetailScreen({
     required this.gateway,
     required this.module,
-    this.isGuest = false,
     super.key,
   });
 
   final AuthGateway gateway;
   final LearningModule module;
-  final bool isGuest;
 
   @override
   State<ModuleDetailScreen> createState() => _ModuleDetailScreenState();
@@ -615,7 +518,6 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
             gateway: widget.gateway,
             module: updated,
             lesson: activeLesson,
-            isGuest: widget.isGuest,
           ),
         ),
       );
@@ -637,7 +539,7 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
       appBar: AppBar(
         title: Text(_module.title),
         leading: IconButton(
-          tooltip: 'Back to modules',
+          tooltip: context.tr('Back to modules'),
           onPressed: _closeModule,
           icon: const Icon(Icons.arrow_back),
         ),
@@ -647,14 +549,6 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
         children: [
           _ModuleHeroCard(module: _module),
-          if (widget.isGuest) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Guest quizzes and progress are stored on this device and are not linked to Firebase.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColors.inkSoft),
-            ),
-          ],
           const SizedBox(height: 24),
           const SectionHeader(title: 'Lessons'),
           const SizedBox(height: 12),
@@ -664,8 +558,8 @@ class _ModuleDetailScreenState extends State<ModuleDetailScreen> {
               child: Text(
                 _errorMessage!,
                 style: const TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w600,
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -705,65 +599,47 @@ class _ModuleHeroCard extends StatelessWidget {
         : (module.completedLessons / module.lessonCount).clamp(0.0, 1.0);
     return LearnLiteCard(
       backgroundColor: AppColors.charcoal,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.all(AppSpace.xl - 4),
       elevated: true,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const IconBadge(
-                  icon: Icons.auto_stories_rounded,
-                  tone: IconBadgeTone.dark,
-                  size: 46,
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  module.title,
-                  style: textTheme.headlineSmall?.copyWith(
-                    color: AppColors.white,
-                  ),
-                ),
-                if (module.description.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    module.description,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: AppColors.white.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Text(
-                      '${module.completedLessons} of ${module.lessonCount} lessons',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: AppColors.white,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${(progress * 100).round()}%',
-                      style: textTheme.labelLarge?.copyWith(
-                        color: AppColors.gold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                LearnLiteProgressIndicator(
-                  progress: progress,
-                  color: AppColors.gold,
-                  backgroundColor: AppColors.white.withValues(alpha: 0.12),
-                ),
-              ],
-            ),
+          Text(
+            module.title,
+            style: textTheme.headlineSmall?.copyWith(color: AppColors.white),
           ),
-          const DecorativeBorder(height: 8),
+          if (module.description.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              module.description,
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.white.withValues(alpha: 0.78),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Text(
+                context.tr('{done} of {total} lessons', {
+                  'done': module.completedLessons,
+                  'total': module.lessonCount,
+                }),
+                style: textTheme.labelLarge?.copyWith(color: AppColors.white),
+              ),
+              const Spacer(),
+              Text(
+                '${(progress * 100).round()}%',
+                style: textTheme.labelLarge?.copyWith(color: AppColors.gold),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LearnLiteProgressIndicator(
+            progress: progress,
+            color: AppColors.gold,
+            backgroundColor: AppColors.white.withValues(alpha: 0.12),
+          ),
         ],
       ),
     );
@@ -819,7 +695,7 @@ class _LessonRow extends StatelessWidget {
                     style: TextStyle(
                       color: isResume ? AppColors.primary : AppColors.inkSoft,
                       fontSize: 16,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
           ),
@@ -831,7 +707,7 @@ class _LessonRow extends StatelessWidget {
                 Text(lesson.title, style: textTheme.titleSmall),
                 const SizedBox(height: 2),
                 Text(
-                  status,
+                  context.tr(status),
                   style: textTheme.labelMedium?.copyWith(
                     color: lesson.completed || isResume
                         ? AppColors.primary

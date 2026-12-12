@@ -21,8 +21,9 @@ class DecorativeBorder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Decorative geometric border',
+    // Pure ornament: hidden from screen readers so TalkBack does not read it
+    // under every app bar.
+    return ExcludeSemantics(
       child: CustomPaint(
         size: Size(double.infinity, height),
         painter: _GeometricBorderPainter(color),

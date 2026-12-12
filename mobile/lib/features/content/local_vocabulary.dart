@@ -142,11 +142,20 @@ class LocalVocabularyCatalog {
     required this.starterList,
     required this.stillNeeded,
     required this.sourceRowCounts,
+    this.dictionary = const [],
   });
+
+  /// Source filter label for the Subanen Dictionary A–Z rows.
+  static const dictionarySource = 'Subanen Dictionary A–Z';
 
   final List<LocalVocabularyEntry> vocabulary;
   final List<LocalVocabularyEntry> starterList;
   final List<LocalVocabularyEntry> stillNeeded;
+
+  /// Rows of Subanen_Dictionary_A-Z.xlsx. Searchable and practisable, but
+  /// kept out of the generated lessons, the Tutor context and the PDF, which
+  /// read [vocabulary], [starterList] and [stillNeeded] only.
+  final List<LocalVocabularyEntry> dictionary;
   final Map<String, int> sourceRowCounts;
 
   List<LocalVocabularyEntry> search(
@@ -159,7 +168,8 @@ class LocalVocabularyCatalog {
       'LearnLite vocabulary' => vocabulary,
       'Starter list' => starterList,
       'Still needed' => stillNeeded,
-      _ => [...vocabulary, ...starterList, ...stillNeeded],
+      dictionarySource => dictionary,
+      _ => [...vocabulary, ...starterList, ...stillNeeded, ...dictionary],
     };
     return entries.where((entry) {
       final matchesQuery =
@@ -170,8 +180,14 @@ class LocalVocabularyCatalog {
     }).toList();
   }
 
+  /// Category names that have at least one word; empty ones never appear.
   List<String> get categories => {
-    for (final entry in [...vocabulary, ...starterList, ...stillNeeded])
+    for (final entry in [
+      ...vocabulary,
+      ...starterList,
+      ...stillNeeded,
+      ...dictionary,
+    ])
       if (entry.category.isNotEmpty) entry.category,
   }.toList()..sort();
 }
@@ -192,13 +208,22 @@ class LocalVocabularyRepository {
     'assets/vocabulary/subanen_vocabulary_starter_list.json',
   ];
 
+  /// Generated from Subanen_Dictionary_A-Z.xlsx by
+  /// `tool/convert_subanen_dictionary.py`, which also writes [dictionaryMetaPath].
+  static const dictionaryPath = 'assets/vocabulary/subanen_dictionary_a_z.json';
+
+  /// Small file holding the SHA-256 of [dictionaryPath]. The fingerprint hashes
+  /// this instead of the 3 MB dictionary so startup stays fast.
+  static const dictionaryMetaPath =
+      'assets/vocabulary/subanen_dictionary_a_z.meta.json';
+
   /// A cheap fingerprint (64-bit FNV-1a) of the bundled vocabulary files and
   /// the importer version. Startup compares it with the stored value and
   /// skips the import when nothing changed.
   Future<String> fingerprint() async {
     final hash = Fnv1a64();
     hash.mix(importerVersion);
-    for (final path in assetPaths) {
+    for (final path in [...assetPaths, dictionaryMetaPath]) {
       for (final unit in (await _bundle.loadString(path)).codeUnits) {
         hash.mix(unit);
       }
@@ -207,7 +232,9 @@ class LocalVocabularyRepository {
     return 'v$importerVersion:${hash.hex}';
   }
 
-  Future<LocalVocabularyCatalog> load() async {
+  /// Reads the bundled files. [includeDictionary] false skips parsing the
+  /// large dictionary file for callers that do not use it (lesson building).
+  Future<LocalVocabularyCatalog> load({bool includeDictionary = true}) async {
     final vocabularyData = await _readAsset(assetPaths[0]);
     final neededData = await _readAsset(assetPaths[1]);
     final starterData = await _readAsset(assetPaths[2]);
@@ -261,16 +288,79 @@ class LocalVocabularyRepository {
       reviewStatus: 'Starter list · verify with a fluent speaker',
     );
 
+    final dictionaryData = includeDictionary
+        ? await _readAsset(dictionaryPath)
+        : null;
+    final dictionary = dictionaryData == null
+        ? const <LocalVocabularyEntry>[]
+        : _dictionaryEntries(dictionaryData);
+
     return LocalVocabularyCatalog(
       vocabulary: vocabulary,
       starterList: starter,
       stillNeeded: needed,
+      dictionary: dictionary,
       sourceRowCounts: {
         'vocabulary': _rowCount(vocabularyData),
         'still_needed': _rowCount(neededData),
         'starter_list': _rowCount(starterData),
+        if (dictionaryData != null) 'dictionary': _rowCount(dictionaryData),
       },
     );
+  }
+
+  /// Dictionary columns: A Letter, B Subanen, C Pronunciation, D No.,
+  /// E English, F Meaning, G Bisaya, H–J examples (Subanen, English,
+  /// Bisaya), K Category (assigned by the converter).
+  List<LocalVocabularyEntry> _dictionaryEntries(Map<String, dynamic> data) {
+    final entries = <LocalVocabularyEntry>[];
+    for (final item in data['rows'] as List) {
+      if (item is! Map<String, dynamic> ||
+          item['cells'] is! Map ||
+          item['row'] is! int) {
+        throw const FormatException(
+          'Dictionary asset contains an invalid row.',
+        );
+      }
+      final cells = Map<String, dynamic>.from(item['cells'] as Map);
+      String value(String column) {
+        final cell = cells[column];
+        return cell is String ? cell.trim() : '';
+      }
+
+      final english = value('E');
+      final subanen = value('B');
+      if (english.isEmpty && subanen.isEmpty) continue;
+      final example = [
+        value('H'),
+        value('I'),
+        value('J'),
+      ].where((part) => part.isNotEmpty).join(' / ');
+      String sentence(String text) =>
+          RegExp(r'[.!?]$').hasMatch(text) ? text : '$text.';
+      final notes = [
+        if (value('C').isNotEmpty) 'Pronunciation: ${sentence(value('C'))}',
+        if (value('F').isNotEmpty) 'Meaning: ${sentence(value('F'))}',
+        if (example.isNotEmpty) 'Example: $example',
+      ].join(' ');
+      entries.add(
+        LocalVocabularyEntry(
+          english: english,
+          bisaya: value('G'),
+          subanen: subanen,
+          module: '',
+          topic: value('K'),
+          variety: '',
+          alternateForms: '',
+          source: 'Subanen Dictionary A–Z',
+          reviewStatus: 'Dictionary A–Z · verify with a fluent speaker',
+          notes: notes,
+          sourceFile: 'Subanen_Dictionary_A-Z.xlsx',
+          sourceRow: item['row'] as int,
+        ),
+      );
+    }
+    return entries;
   }
 
   Future<Map<String, dynamic>> _readAsset(String path) async {

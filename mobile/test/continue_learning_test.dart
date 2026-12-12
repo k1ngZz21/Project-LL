@@ -97,7 +97,7 @@ void main() {
         key: bundledOfflineModuleKey,
         module: bundledOfflineModule,
       );
-      final gateway = FirebaseAuthGateway(database: database);
+      final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
       await gateway.submitLessonQuiz(guideId, 0, [0]);
 
       expect(await database.retireBundledModule(bundledOfflineModuleKey),
@@ -131,7 +131,7 @@ void main() {
         key: 'test-second',
         module: _lessonModule('Second'),
       );
-      final gateway = FirebaseAuthGateway(database: database);
+      final gateway = FirebaseAuthGateway(database: database, testOwnerUid: 'offline-guest');
 
       var modules = await gateway.fetchModules();
       expect(modules.every((m) => m.lastActivityAt == null), isTrue,

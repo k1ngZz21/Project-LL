@@ -1,14 +1,55 @@
 rules_version = '2';
 
-// LearnLite does not use Cloud Firestore (decision D2: Firebase is used for
-// authentication only; learning data lives in SQLite on the device and on the
-// classroom server). The project's (default) database exists, so every read
-// and write from client SDKs and the REST API is refused. The Admin SDK is
-// not affected by these rules.
+// LearnLite keeps learning data in SQLite on the device. The one Firestore
+// use is the per-account backup in learner_backups/{uid} (with its parts
+// subcollection): the learner's profile and progress, so they come back after
+// the app is reinstalled or used on another phone (decision D2, revised
+// 2026-12-05, MASTER_ROADMAP.md). Only the signed-in owner, with a verified
+// email, may read or write their own backup. Everything else is refused. The
+// Admin SDK is not affected by these rules.
 //
+// The app (mobile/lib/core/learner_cloud_store.dart) writes, in one batch:
+//   learner_backups/{uid}           {format: int, revision: string,
+//                                    parts: int 1..40, updated_at: server time}
+//   learner_backups/{uid}/parts/{n} {revision: string, data: string <= 250000}
+// with n = 0 .. parts-1, and deletes leftover parts.
+//
+// Tests: firestore_tests/ (run against the Firestore emulator).
 // Deploy:  firebase deploy --only firestore:rules --project learnlite-f1dd5
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    match /learner_backups/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['format', 'revision', 'parts', 'updated_at'])
+        && request.resource.data.format is int
+        && request.resource.data.revision is string
+        && request.resource.data.revision.size() <= 64
+        && request.resource.data.updated_at == request.time
+        && request.resource.data.parts is int
+        && request.resource.data.parts >= 1
+        && request.resource.data.parts <= 40;
+
+      match /parts/{part} {
+        allow read, delete: if isOwner(uid);
+        // Part IDs are "0" to "39" only, so a backup cannot grow without
+        // limit (at most 40 parts of 250000 characters).
+        allow create, update: if isOwner(uid)
+          && part.matches('^([0-9]|[1-3][0-9])$')
+          && request.resource.data.keys().hasOnly(['revision', 'data'])
+          && request.resource.data.revision is string
+          && request.resource.data.revision.size() <= 64
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 250000;
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

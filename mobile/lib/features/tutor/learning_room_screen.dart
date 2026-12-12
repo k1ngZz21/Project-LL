@@ -16,6 +16,8 @@ import 'tutor_gateway.dart';
 import 'tutor_learning_service.dart';
 import 'tutor_screen.dart' show TutorThinkingIndicator;
 import 'tutor_state.dart';
+import '../../widgets/formatted_text.dart';
+import '../../core/localization/app_language.dart';
 
 /// The Learning Room: choose a workbook lesson and be taught it step by
 /// step. It replaces the old Tutor Classroom and keeps what was useful from
@@ -28,7 +30,6 @@ class LearningRoomScreen extends StatelessWidget {
     required this.gateway,
     required this.level,
     this.tutorUnavailable,
-    this.onSignIn,
     this.initialLesson,
     super.key,
   });
@@ -40,7 +41,6 @@ class LearningRoomScreen extends StatelessWidget {
 
   /// Why the AI Tutor cannot be used, or null.
   final String? tutorUnavailable;
-  final VoidCallback? onSignIn;
 
   /// Opened straight away (from a recommendation).
   final TutorLessonRef? initialLesson;
@@ -55,7 +55,7 @@ class LearningRoomScreen extends StatelessWidget {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Learning Room'),
+        title: const TrText('Learning Room'),
         bottom: weaveAppBarBottom,
       ),
       body: SafeArea(
@@ -63,13 +63,15 @@ class LearningRoomScreen extends StatelessWidget {
             ? const Center(
                 child: Padding(
                   padding: EdgeInsets.all(24),
-                  child: Text(
+                  child: TrText(
                     'No lessons are on this device yet.',
                     textAlign: TextAlign.center,
                   ),
                 ),
               )
             : ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   for (final MapEntry(key: module, value: lessons)
@@ -232,7 +234,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
   late int _section = widget.initialPosition?.section ?? 0;
 
   /// Sections opened so far (saved, and shown as done in the bar).
-  late final Set<int> _reached = {...?widget.initialPosition?.reached, _section};
+  late final Set<int> _reached = {
+    ...?widget.initialPosition?.reached,
+    _section,
+  };
 
   // Guided practice (workbook data only).
   PracticeQuestion? _guided;
@@ -405,7 +410,9 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       });
     } on Object {
       if (mounted) {
-        setState(() => _checkError = 'The lesson could not be saved. Try again.');
+        setState(
+          () => _checkError = 'The lesson could not be saved. Try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -454,8 +461,14 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             _tutor?.level = _level;
           }),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'easier', child: Text('Explain more simply')),
-            const PopupMenuItem(value: 'harder', child: Text('Make it harder')),
+            const PopupMenuItem(
+              value: 'easier',
+              child: TrText('Explain more simply'),
+            ),
+            const PopupMenuItem(
+              value: 'harder',
+              child: TrText('Make it harder'),
+            ),
             const PopupMenuDivider(),
             for (final language in tutorLanguages)
               CheckedPopupMenuItem(
@@ -484,6 +497,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
       ),
       Expanded(
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           children: [
             Text(
@@ -510,7 +524,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
           if (_section > 0)
             OutlinedButton(
               onPressed: () => _goTo(_section - 1),
-              child: const Text('Back'),
+              child: const TrText('Back'),
             ),
           const Spacer(),
           if (_current != LessonSection.check)
@@ -537,7 +551,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              TrText(
                 'In this lesson you will:',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
@@ -549,7 +563,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                 ),
               if (words.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Text(
+                TrText(
                   'Key meanings',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
@@ -564,14 +578,16 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                 ),
               ] else ...[
                 const SizedBox(height: 10),
-                Text(lesson.lesson.content),
+                FormattedText(lesson.lesson.content, selectable: false),
               ],
             ],
           ),
         );
       case LessonSection.explanation:
         if (words.isEmpty) {
-          return LearnLiteCard(child: Text(lesson.lesson.content));
+          return LearnLiteCard(
+            child: FormattedText(lesson.lesson.content, selectable: false),
+          );
         }
         return Column(
           children: [
@@ -619,14 +635,16 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              const TrText(
                 'Say each word out loud, then think of a moment you would '
                 'use it.',
               ),
               const SizedBox(height: 8),
               for (final word in words.take(6))
-                Text('• "${word.subanen.trim()}" — when you mean '
-                    '"${word.english.trim()}".'),
+                Text(
+                  '• "${word.subanen.trim()}" — when you mean '
+                  '"${word.english.trim()}".',
+                ),
               for (final word in noted)
                 Text('• ${word.subanen.trim()}: ${word.notes.trim()}'),
               const SizedBox(height: 8),
@@ -648,12 +666,12 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (words.isEmpty)
-                Text(lesson.lesson.content)
+                FormattedText(lesson.lesson.content, selectable: false)
               else
                 for (final word in words)
                   Text('• ${word.subanen.trim()} = ${word.english.trim()}'),
               const SizedBox(height: 8),
-              const Text(
+              const TrText(
                 'These words come from the LearnLite workbook and are '
                 'pending review by a fluent Subanen speaker.',
               ),
@@ -669,7 +687,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
     final question = _guided;
     if (question == null) {
       return const LearnLiteCard(
-        child: Text('This lesson has no workbook words to practise.'),
+        child: TrText('This lesson has no workbook words to practise.'),
       );
     }
     final check = _guidedCheck;
@@ -701,7 +719,13 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               ),
             ),
           if (_guidedHint && check == null) Text('Hint: ${question.hint()}'),
-          if (check != null) Text(check.message),
+          // Announced by TalkBack as soon as the answer is checked.
+          if (check != null)
+            Semantics(
+              key: const ValueKey('learning-room-feedback'),
+              liveRegion: true,
+              child: Text(check.message),
+            ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -709,7 +733,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               if (check == null) ...[
                 TextButton(
                   onPressed: () => setState(() => _guidedHint = true),
-                  child: const Text('Hint'),
+                  child: const TrText('Hint'),
                 ),
                 FilledButton(
                   key: const ValueKey('guided-check'),
@@ -721,12 +745,12 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                             choice: _guidedChoice,
                           ),
                         ),
-                  child: const Text('Check'),
+                  child: const TrText('Check'),
                 ),
               ] else
                 OutlinedButton(
                   onPressed: () => setState(_newGuidedQuestion),
-                  child: const Text('Another question'),
+                  child: const TrText('Another question'),
                 ),
             ],
           ),
@@ -742,12 +766,12 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('This lesson has no check questions.'),
+            const TrText('This lesson has no check questions.'),
             if (_checkError case final error?) Text(error),
             const SizedBox(height: 8),
             FilledButton(
               onPressed: _submitting ? null : _finishWithoutCheck,
-              child: const Text('Finish the lesson'),
+              child: const TrText('Finish the lesson'),
             ),
           ],
         ),
@@ -756,7 +780,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        const TrText(
           'Answer every question. Your answers are checked on this device '
           'against the workbook.',
         ),
@@ -788,7 +812,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
           ),
         if (_checkError case final error?)
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error)),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(error),
+          ),
         FilledButton(
           key: const ValueKey('check-submit'),
           onPressed: _submitting || _answers.any((answer) => answer == null)
@@ -809,10 +836,14 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
     );
     final recommendation = after?.next;
     return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       key: const ValueKey('lesson-complete'),
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Lesson complete', style: Theme.of(context).textTheme.headlineSmall),
+        TrText(
+          'Lesson complete',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
         const SizedBox(height: 8),
         if (result != null) ...[
           Text(
@@ -854,7 +885,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                           onPressed: _tutor.isSending
                               ? null
                               : () => _explainMistake(question),
-                          child: const Text('Ask the Tutor why'),
+                          child: const TrText('Ask the Tutor why'),
                         ),
                     ],
                     if (question.explanation case final explanation?)
@@ -868,8 +899,10 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
         ],
         if (topic != null)
-          Text('Topic status: ${topic.status.label}. '
-              '${topic.masteredWords} of ${topic.words.length} words known.'),
+          Text(
+            'Topic status: ${topic.status.label}. '
+            '${topic.masteredWords} of ${topic.words.length} words known.',
+          ),
         const SizedBox(height: 12),
         if (recommendation != null)
           LearnLiteCard(
@@ -909,7 +942,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                     ),
                   ),
                 ),
-                child: const Text('Practise these words'),
+                child: const TrText('Practise these words'),
               ),
             if (result != null && result.score < 100)
               OutlinedButton(
@@ -918,11 +951,11 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                   _result = null;
                   _answers.fillRange(0, _answers.length, null);
                 }),
-                child: const Text('Retry the check'),
+                child: const TrText('Retry the check'),
               ),
             OutlinedButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Back to lessons'),
+              child: const TrText('Back to lessons'),
             ),
           ],
         ),
@@ -952,9 +985,12 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome_rounded, color: AppColors.primary),
+              const Icon(Icons.forum_outlined, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text('Your Tutor', style: Theme.of(context).textTheme.titleSmall),
+              TrText(
+                'Your Tutor',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -962,7 +998,9 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                entry.fromLearner ? 'You: ${entry.text}' : entry.text,
+                entry.fromLearner
+                    ? 'You: ${entry.text}'
+                    : formattedPlain(entry.text),
                 style: entry.isNotice
                     ? Theme.of(context).textTheme.bodySmall
                           ?.copyWith(fontStyle: FontStyle.italic)
@@ -982,7 +1020,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
             TextButton.icon(
               onPressed: tutor.stop,
               icon: const Icon(Icons.stop_circle_outlined),
-              label: const Text('Stop'),
+              label: const TrText('Stop'),
             ),
           if (tutor.error case final error? when !tutor.isSending) ...[
             Text(error),
@@ -990,11 +1028,11 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
               TextButton.icon(
                 onPressed: tutor.retry,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Try again'),
+                label: const TrText('Try again'),
               ),
           ],
           if (inCheck)
-            const Text(
+            const TrText(
               'The Tutor waits while you take the check. Ask it about your '
               'answers afterwards.',
             )
@@ -1012,17 +1050,17 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                 if (tutor.entries.isNotEmpty) ...[
                   OutlinedButton(
                     onPressed: tutor.isSending ? null : () => _quick('simpler'),
-                    child: const Text('Simpler, please'),
+                    child: const TrText('Simpler, please'),
                   ),
                   OutlinedButton(
                     onPressed: tutor.isSending ? null : () => _quick('example'),
-                    child: const Text('Another example'),
+                    child: const TrText('Another example'),
                   ),
                 ],
                 if (_current == LessonSection.guided)
                   OutlinedButton(
                     onPressed: tutor.isSending ? null : () => _quick('hint'),
-                    child: const Text('Hint from the Tutor'),
+                    child: const TrText('Hint from the Tutor'),
                   ),
                 if (tutor.lastReplyTruncated && !tutor.isSending)
                   OutlinedButton(
@@ -1030,7 +1068,7 @@ class _LessonSessionScreenState extends State<LessonSessionScreen> {
                       continuePrompt(tutor.language),
                       step: 'question',
                     ),
-                    child: const Text('Continue the answer'),
+                    child: const TrText('Continue the answer'),
                   ),
               ],
             ),

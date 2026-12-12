@@ -104,7 +104,7 @@ void main() {
   group('Tutor screen connection states', () {
     Future<void> open(WidgetTester tester, OllamaTutorGateway gateway) async {
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: gateway)),
+        MaterialApp(home: TutorScreen(gateway: gateway)),
       );
       await tester.pump();
     }
@@ -201,6 +201,14 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
       expect(requests, 1);
       // The learner can still type and send; the server answers clearly.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('tutor-message-input')),
+          matching: find.byType(TextField),
+        ),
+        'Hi',
+      );
+      await tester.pump();
       expect(
         tester
             .widget<IconButton>(find.byKey(const ValueKey('tutor-send')))
@@ -259,6 +267,7 @@ void main() {
         ),
         'Hi',
       );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('tutor-send')));
       await tester.pump();
       await tester.pump();

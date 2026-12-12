@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart'
@@ -40,6 +41,26 @@ abstract final class LearnLiteFirebase {
     await auth.useAuthEmulator(address.host, address.port);
     appLog(
       'LearnLite: using the Firebase Auth emulator at '
+      '${address.host}:${address.port}',
+    );
+  }
+
+  /// `--dart-define=LEARNLITE_FIRESTORE_EMULATOR=host:port` does the same
+  /// for the online backup (Cloud Firestore), so a backup made in a test
+  /// never reaches the real project. Release builds ignore it, like
+  /// [authEmulatorAddress]; test with a debug or profile build.
+  static const firestoreEmulatorAddress = String.fromEnvironment(
+    'LEARNLITE_FIRESTORE_EMULATOR',
+  );
+
+  /// Call after [FirebaseFirestore.settings] is set (setting it later keeps
+  /// the emulator host, but this order does not depend on that).
+  static void useFirestoreEmulatorIfRequested(FirebaseFirestore firestore) {
+    final address = parseEmulatorAddress(firestoreEmulatorAddress);
+    if (address == null) return;
+    firestore.useFirestoreEmulator(address.host, address.port);
+    appLog(
+      'LearnLite: using the Cloud Firestore emulator at '
       '${address.host}:${address.port}',
     );
   }
@@ -202,6 +223,11 @@ abstract class FirebaseIdentity {
 
   Future<void> sendEmailVerification();
 
+  /// Confirms the signed-in account's password with Firebase, so the next
+  /// ID token carries a fresh sign-in time (auth_time). The server needs
+  /// one, minutes old, to start an admin session.
+  Future<void> reauthenticate(String password);
+
   /// Firebase answers the same way whether or not the address has an
   /// account, so a missing account is not reported.
   Future<void> sendPasswordReset(String email);
@@ -272,6 +298,24 @@ class PluginFirebaseIdentity implements FirebaseIdentity {
       await user.sendEmailVerification();
     } on FirebaseAuthException catch (e) {
       throw FirebaseAuthErrors.verificationFailure(e);
+    }
+  }
+
+  @override
+  Future<void> reauthenticate(String password) async {
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      throw const AuthFailure('You are signed out. Sign in again.');
+    }
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: password),
+      );
+      // A new token now, so the server sees the new sign-in time.
+      await user.getIdToken(true);
+    } on FirebaseAuthException catch (e) {
+      throw FirebaseAuthErrors.signInFailure(e);
     }
   }
 

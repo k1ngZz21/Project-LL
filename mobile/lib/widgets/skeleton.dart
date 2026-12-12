@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app/app_colors.dart';
 import '../app/app_theme.dart';
 import 'pressable.dart';
+import '../core/localization/app_language.dart';
 
 /// Placeholder layouts shown while content whose shape is known is loading.
 ///
@@ -98,7 +99,7 @@ class _SkeletonState extends State<Skeleton>
       );
     }
     return Semantics(
-      label: _visible ? widget.label : null,
+      label: _visible ? context.tr(widget.label) : null,
       liveRegion: _visible,
       child: ExcludeSemantics(
         child: AnimatedOpacity(
@@ -238,7 +239,7 @@ class SkeletonList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Skeleton(
-    label: label,
+    label: context.tr(label),
     child: Column(
       children: [
         for (var i = 0; i < count; i++)

@@ -36,7 +36,7 @@ Nothing unverified may be marked COMPLETED.
 | # | Topic | Decision |
 |---|---|---|
 | D1 | AI bridge | Keep the existing Python backend as the Ollama bridge only. Apply the minimal fix so `/ai/chat` accepts any verified Firebase user without a backend learner row. The Ollama model and URL stay unchanged. No other backend features are used. |
-| D2 | Firebase scope | Firebase is used for authentication only. No Firestore and no cloud sync. Phase 6 is deferred. |
+| D2 | Firebase scope | Firebase is used for authentication only. No Firestore and no cloud sync. Phase 6 is deferred. **Revised 2026-12-05:** one Firestore learner backup per account is allowed (see "Recorded decisions (2026-12-05)" below). |
 | D3 | Vocabulary storage | The bundled workbook JSON stays the source asset and is seeded into SQLite. This overrides the "no vocabulary tables" line in `mobile/.cursor/rules/learnlite.mdc` §9A. |
 | D4 | Vocabulary categories | Keep the Module/Topic categories from the workbooks. Common/Intermediate/Difficult levels are not available in the source data and will not be invented. |
 | D5 | Dictionary | Search all workbook entries, with a clear "Pending review" label on every unverified entry. Nothing is presented as a verified translation. |
@@ -155,6 +155,13 @@ provider, Ollama unchanged, nothing unverified marked COMPLETED.
 |---|---|---|
 | D8 | Learner progress reporting | Signed-in learners' progress summaries (lessons completed, quiz scores, words missed) are sent to the **classroom server** during content sync, so the admin can see learners and class reports. Guests never report. Firebase stays authentication-only (D2 unchanged); the classroom server's SQLite stores the reports. |
 | D9 | Order | Phone install first, then admin content tools, then reporting, then admin look, then student features. |
+
+### Recorded decisions (2026-12-05, owner, after the seven-phase audit)
+
+| # | Topic | Decision |
+|---|---|---|
+| D2 (revised) | Firebase scope | Firebase Authentication **plus one Cloud Firestore use**: each verified account's learner backup in `learner_backups/{uid}` (owner-only rules, everything else denied), so profile and progress come back after a reinstall. SQLite on the phone stays the primary learning store; there is no other cloud sync. The backup holds no dictionary searches and no Tutor conversations. Replaces D2's "No Firestore". The privacy notice draft and the app's wording were updated to say so. |
+| D10 | Online AI Tutor | The backend code (`online_provider.py`, commit `090e2b7`) is **kept and switched off**: `LEARNLITE_ONLINE_AI=false`, `LEARNLITE_ONLINE_FALLBACK=none`, and the app has no way to choose it. Using it with learners is **not approved**; that needs the proposal in `docs/ONLINE_AI_DECISION_PROPOSAL.md` approved, consent in the app, and an updated privacy notice first. |
 
 ### Phase 10: Phone install and real-device baseline
 - **Tasks:** install `app-arm64-v8a-release.apk` on the owner's phone; sign in; lessons, quiz and dictionary in airplane mode; Tutor and content sync over the classroom LAN; first real admin sign-in on the web.

@@ -160,4 +160,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(exporter.shared, hasLength(2));
   });
+
+  test('pdfSafeText keeps Latin-1 and replaces what Helvetica drops', () {
+    expect(pdfSafeText('Ñiño Pérez'), 'Ñiño Pérez');
+    expect(pdfSafeText('Module 1 – Greetings'), 'Module 1 - Greetings');
+    expect(pdfSafeText('Kumusta’ka “ok”…'), 'Kumusta\'ka "ok"...');
+    expect(pdfSafeText('Ana ✓'), 'Ana ?');
+  });
 }

@@ -8,6 +8,7 @@ import '../../widgets/learnlite_progress_indicator.dart';
 import '../../widgets/loading_indicator.dart';
 import '../../widgets/section_header.dart';
 import '../auth/auth_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 class DailyEngagementCard extends StatelessWidget {
   const DailyEngagementCard({
@@ -35,7 +36,7 @@ class DailyEngagementCard extends StatelessWidget {
               message: 'Check your connection to load quests and streaks.',
               action: TextButton(
                 onPressed: onRetry,
-                child: const Text('Try again'),
+                child: const TrText('Try again'),
               ),
             ),
           );
@@ -60,18 +61,23 @@ class DailyEngagementCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
+                        flex: 2,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            TrText(
                               'Learning streak',
                               style: textTheme.titleMedium?.copyWith(
                                 color: AppColors.white,
                               ),
                             ),
                             Text(
-                              'Best streak: ${overview.longestStreak} '
-                              '${overview.longestStreak == 1 ? 'day' : 'days'}',
+                              context.tr(
+                                overview.longestStreak == 1
+                                    ? 'Best streak: {count} day'
+                                    : 'Best streak: {count} days',
+                                {'count': overview.longestStreak},
+                              ),
                               style: textTheme.bodySmall?.copyWith(
                                 color: AppColors.white.withValues(alpha: 0.65),
                               ),
@@ -83,12 +89,20 @@ class DailyEngagementCard extends StatelessWidget {
                       // Flexible + scaleDown: with large system text on a
                       // narrow phone the count shrinks instead of
                       // overflowing the row.
+                      // The title gets two thirds of the row so it does not
+                      // wrap; at large text sizes the number scales down
+                      // rather than overflowing.
                       Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
                           child: Text(
-                            '${overview.streak} ${overview.streak == 1 ? 'day' : 'days'}',
+                            context.tr(
+                              overview.streak == 1
+                                  ? '{count} day'
+                                  : '{count} days',
+                              {'count': overview.streak},
+                            ),
                             style: textTheme.titleLarge?.copyWith(
                               color: AppColors.gold,
                             ),
@@ -119,15 +133,18 @@ class DailyEngagementCard extends StatelessWidget {
               title: overview.dailyQuest.title,
               description: overview.dailyQuest.description,
               reward: overview.dailyQuest.completed
-                  ? '+${overview.dailyQuest.xpAwarded} XP earned'
+                  ? context.tr('+{xp} XP earned', {
+                      'xp': overview.dailyQuest.xpAwarded,
+                    })
                   : '${overview.dailyQuest.xpReward} XP',
               done: overview.dailyQuest.completed,
               progress: overview.dailyQuest.target == 0
                   ? 0
                   : overview.dailyQuest.progress / overview.dailyQuest.target,
-              progressLabel:
-                  '${overview.dailyQuest.progress} of '
-                  '${overview.dailyQuest.target} lessons',
+              progressLabel: context.tr('{done} of {total} lessons', {
+                'done': overview.dailyQuest.progress,
+                'total': overview.dailyQuest.target,
+              }),
             ),
             const SizedBox(height: 12),
             _QuestRow(
@@ -140,15 +157,18 @@ class DailyEngagementCard extends StatelessWidget {
                   ? 'Weekly reward unlocked.'
                   : overview.weeklyChest.description,
               reward: overview.weeklyChest.unlocked
-                  ? '+${overview.weeklyChest.xpAwarded} XP earned'
+                  ? context.tr('+{xp} XP earned', {
+                      'xp': overview.weeklyChest.xpAwarded,
+                    })
                   : '${overview.weeklyChest.xpReward} XP',
               done: overview.weeklyChest.unlocked,
               progress: overview.weeklyChest.target == 0
                   ? 0
                   : overview.weeklyChest.progress / overview.weeklyChest.target,
-              progressLabel:
-                  '${overview.weeklyChest.progress} of '
-                  '${overview.weeklyChest.target} lessons this week',
+              progressLabel: context.tr('{done} of {total} lessons this week', {
+                'done': overview.weeklyChest.progress,
+                'total': overview.weeklyChest.target,
+              }),
             ),
           ],
         );
@@ -195,7 +215,7 @@ class _QuestRow extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(child: Text(title, style: textTheme.titleSmall)),
+                    Expanded(child: TrText(title, style: textTheme.titleSmall)),
                     const SizedBox(width: 8),
                     StatusPill(
                       label: reward,
@@ -206,7 +226,7 @@ class _QuestRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  description,
+                  context.tr(description),
                   style: textTheme.bodySmall?.copyWith(
                     color: AppColors.inkSoft,
                   ),
@@ -248,17 +268,20 @@ class _CalendarDay extends StatelessWidget {
         ? AppColors.white.withValues(alpha: 0.35)
         : AppColors.white.withValues(alpha: 0.7);
     final dateText = day.date.day.toString();
+    final weekday = context.tr(day.weekday);
     return Semantics(
-      label:
-          '${day.weekday} $dateText${day.active ? ', learning activity recorded' : ''}',
+      label: day.active
+          ? context.tr('{day} {date}, learning activity recorded', {
+              'day': weekday,
+              'date': dateText,
+            })
+          : '$weekday $dateText',
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Column(
           children: [
             Text(
-              day.weekday.length > 3
-                  ? day.weekday.substring(0, 3)
-                  : day.weekday,
+              weekday.length > 3 ? weekday.substring(0, 3) : weekday,
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: AppColors.white.withValues(alpha: 0.55)),
             ),

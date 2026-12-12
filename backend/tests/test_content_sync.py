@@ -8,9 +8,11 @@ served in the default bridge-only mode.
 """
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from learnlite_api import main
@@ -64,7 +66,13 @@ class ContentSyncTest(unittest.TestCase):
             legacy_routes=legacy_routes,
         )
         app = main._make_app(settings)
-        app.dependency_overrides[main.get_current_uid] = lambda: "admin-uid"
+
+        def signed_in(request: Request) -> str:
+            # A fresh, verified sign-in (admin sessions need a recent one).
+            request.state.firebase_claims = {"uid": "admin-uid", "auth_time": int(time.time())}
+            return "admin-uid"
+
+        app.dependency_overrides[main.get_current_uid] = signed_in
         return _AdminClient(app) if legacy_routes else TestClient(app)
 
     def test_returns_only_published_modules_and_active_entries(self) -> None:
@@ -118,7 +126,7 @@ class ContentSyncTest(unittest.TestCase):
                 return response.json()["url"]
 
             audio = upload("hello.mp3", b"ID3-audio")
-            image = upload("hello.png", b"\x89PNG-image")
+            image = upload("hello.png", b"\x89PNG\r\n\x1a\n-image")
             word_audio = upload("word.mp3", b"ID3-word")
             draft_audio = upload("draft.mp3", b"ID3-draft")
 
@@ -145,11 +153,11 @@ class ContentSyncTest(unittest.TestCase):
             by_url = {item["url"]: item for item in body["resources"]}
             image_url = image.replace("/resources/", "/content/resources/")
             self.assertEqual(by_url[image_url]["media_type"], "image/png")
-            self.assertEqual(by_url[image_url]["size_bytes"], len(b"\x89PNG-image"))
+            self.assertEqual(by_url[image_url]["size_bytes"], len(b"\x89PNG\r\n\x1a\n-image"))
 
             response = app_client.get(image_url)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.content, b"\x89PNG-image")
+            self.assertEqual(response.content, b"\x89PNG\r\n\x1a\n-image")
             self.assertEqual(response.headers["content-type"], "image/png")
 
             draft = app_client.get(draft_audio.replace("/resources/", "/content/resources/"))

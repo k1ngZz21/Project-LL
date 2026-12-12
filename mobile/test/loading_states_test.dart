@@ -290,7 +290,7 @@ void main() {
       );
       addTearDown(gateway.close);
       await tester.pumpWidget(
-        MaterialApp(home: TutorScreen(isGuest: false, gateway: gateway)),
+        MaterialApp(home: TutorScreen(gateway: gateway)),
       );
       return gateway;
     }
@@ -303,6 +303,7 @@ void main() {
         ),
         text,
       );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('tutor-send')));
       await tester.pump();
     }
@@ -323,8 +324,18 @@ void main() {
       expect(find.textContaining('%'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
 
-      // The box stays usable for the next question; sending again is blocked.
-      await ask(tester, 'Second question');
+      // The box stays usable for the next question; sending again is blocked:
+      // while a reply is coming, Send is replaced by Stop.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('tutor-message-input')),
+          matching: find.byType(TextField),
+        ),
+        'Second question',
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('tutor-send')), findsNothing);
+      expect(find.byKey(const ValueKey('tutor-stop')), findsOneWidget);
       expect(requests, 1);
       expect(find.text('Second question'), findsOneWidget); // still typed
 
@@ -355,7 +366,16 @@ void main() {
       expect(find.text('Explain greetings'), findsOneWidget);
       expect(find.textContaining('timed out'), findsOneWidget);
       expect(find.text('Waiting for the local Tutor service…'), findsNothing);
-      // The send button is usable again (not stuck disabled).
+      // The send button is usable again (not stuck disabled) once the
+      // learner types; it stays disabled while the box is empty.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('tutor-message-input')),
+          matching: find.byType(TextField),
+        ),
+        'Next question',
+      );
+      await tester.pump();
       final send = tester.widget<IconButton>(
         find.byKey(const ValueKey('tutor-send')),
       );

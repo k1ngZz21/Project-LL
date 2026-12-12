@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../admin/data/admin_store.dart';
 import '../../admin/learnlite/config.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/auth/firebase_auth_core.dart';
+import '../../core/learning_experience/learning_experience.dart';
+import '../../core/privacy_notice.dart';
+import '../privacy/privacy_notice_screen.dart';
 import '../../app/app_navigation.dart';
-import '../../widgets/glass_edge_frame.dart';
 import 'auth_gateway.dart';
 import 'avatar_creation_screen.dart';
 import 'email_verification_screen.dart';
@@ -14,6 +18,7 @@ import 'registration_screen.dart';
 import 'role_router.dart';
 import '../../core/startup/startup_progress.dart';
 import '../../widgets/startup_screen.dart';
+import '../../core/localization/app_language.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({
@@ -40,15 +45,9 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate>
-    with SingleTickerProviderStateMixin {
+class _AuthGateState extends State<AuthGate> {
   bool _showRegistration = false;
 
-  /// Drives the glass edges between Login and Sign Up (GlassEdgeScope):
-  /// 0 = corners closed around the panel, 1 = corners open.
-  late final AnimationController _edges = AnimationController(vsync: this);
-  bool _switchingPanel = false;
-  bool _showOfflineLearning = false;
   String? _profileUid;
   String? _verifiedUid;
   Future<LearnerProfile>? _profileFuture;
@@ -70,54 +69,20 @@ class _AuthGateState extends State<AuthGate>
     _authStates = widget.gateway.authStateChanges;
   }
 
-  @override
-  void dispose() {
-    _edges.dispose();
-    super.dispose();
+  /// Login <-> Sign Up. The panel cross-fades (see [_authPanel]); a
+  /// repeated request for the panel already shown does nothing.
+  void _switchPanel(bool showRegistration) {
+    if (showRegistration == _showRegistration) return;
+    setState(() => _showRegistration = showRegistration);
   }
 
-  /// Login <-> Sign Up: the corners open while the form fades, the screens
-  /// swap at the open point, then the corners close as the new form fades
-  /// in. A request during a switch is ignored, so rapid taps cannot stack
-  /// transitions. Reduced motion swaps at once.
-  Future<void> _switchPanel(bool showRegistration) async {
-    if (_switchingPanel || showRegistration == _showRegistration) return;
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
-      setState(() => _showRegistration = showRegistration);
-      return;
-    }
-    _switchingPanel = true;
-    try {
-      await _edges.animateTo(
-        1,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeIn,
-      );
-      if (!mounted) return;
-      setState(() => _showRegistration = showRegistration);
-      await _edges.animateBack(
-        0,
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOut,
-      );
-    } on TickerCanceled {
-      // The gate was disposed mid-switch.
-    } finally {
-      _switchingPanel = false;
-    }
-  }
-
-  /// The Login or Sign Up screen with the shared edge animation, cross-faded
-  /// at the swap so the screen change is not a hard cut.
-  Widget _authPanel(Widget screen) => GlassEdgeScope(
-    animation: _edges,
-    child: AnimatedSwitcher(
-      duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      child: KeyedSubtree(key: ValueKey(_showRegistration), child: screen),
-    ),
+  /// The Login or Sign Up screen, cross-faded so the change is not a hard
+  /// cut. Reduced motion swaps at once.
+  Widget _authPanel(Widget screen) => AnimatedSwitcher(
+    duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+        ? Duration.zero
+        : const Duration(milliseconds: 200),
+    child: KeyedSubtree(key: ValueKey(_showRegistration), child: screen),
   );
 
   /// Fades (with a very slight scale) from one sign-in state to the next,
@@ -156,38 +121,44 @@ class _AuthGateState extends State<AuthGate>
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           _startup?.begin(StartupProgress.session);
-          return _screen('restoring', _splash('Restoring your sign-in'));
+          return _screen(
+            'restoring',
+            _splash(context.tr('Restoring your sign-in')),
+          );
         }
         _startup?.complete(StartupProgress.session);
+        // Loads this account's Standard / Easy choice and its interface
+        // language. They only change how screens look; nothing below
+        // depends on them.
+        // The email lets a sign-up choice reach only the account created
+        // with that email.
+        if (!snapshot.hasError) {
+          final session = snapshot.data;
+          LearningExperienceScope.controllerOf(context)
+              ?.bindAccount(session?.uid, email: session?.email);
+          LanguageScope.controllerOf(context)
+              ?.bindAccount(session?.uid, email: session?.email);
+        }
         if (snapshot.hasError) {
           _startup?.finishRemaining();
           return _screen(
             'auth-error',
             LoginScreen(
               authGateway: widget.gateway,
-              initialErrorMessage:
-                  'Could not read your sign-in state. Please try again.',
+              initialErrorMessage: context.tr(
+                'Could not read your sign-in state. Please try again.',
+              ),
             ),
           );
         }
         if (snapshot.data == null) {
-          // Signed out: no profile or role to load. Login or guest opens.
+          // Signed out: no profile or role to load. Login opens; the app
+          // has no guest mode, so nothing opens without an account.
           _startup?.finishRemaining();
           _profileUid = null;
           _verifiedUid = null;
           _profileFuture = null;
           _savedProfile = null;
-          if (_showOfflineLearning) {
-            return _screen(
-              'guest',
-              AppShell(
-                profile: const LearnerProfile(username: '', fullName: ''),
-                authGateway: widget.gateway,
-                isGuest: true,
-                onSignIn: () => setState(() => _showOfflineLearning = false),
-              ),
-            );
-          }
         }
         if (snapshot.data != null) {
           final session = snapshot.data!;
@@ -202,6 +173,7 @@ class _AuthGateState extends State<AuthGate>
                 email: session.email!,
                 authGateway: widget.gateway,
                 onSignOut: _signOut,
+                onChangeEmail: _startAgainWithNewEmail,
                 onVerified: () {
                   if (!mounted) return;
                   setState(() {
@@ -229,7 +201,7 @@ class _AuthGateState extends State<AuthGate>
                   _startup?.begin(StartupProgress.profile);
                   return _screen(
                     'profile-loading',
-                    _splash('Loading your profile'),
+                    _splash(context.tr('Loading your profile')),
                   );
                 }
                 _startup?.complete(StartupProgress.profile);
@@ -239,8 +211,10 @@ class _AuthGateState extends State<AuthGate>
                     'profile-error',
                     _ProfileLoadFailure(
                       message: profileSnapshot.error is AuthFailure
-                          ? (profileSnapshot.error as AuthFailure).message
-                          : 'Could not load your learner profile.',
+                          ? context.tr(
+                              (profileSnapshot.error as AuthFailure).message,
+                            )
+                          : context.tr('Could not load your learner profile.'),
                       onRetry: () {
                         setState(() {
                           _profileFuture = widget.gateway.fetchProfile();
@@ -252,35 +226,38 @@ class _AuthGateState extends State<AuthGate>
                   );
                 }
                 final profile = _savedProfile ?? profileSnapshot.data!;
-                if (!profile.avatarCompleted) {
-                  _startup?.finishRemaining();
-                  return _screen(
-                    'avatar',
-                    AvatarCreationScreen(
-                      profile: profile,
-                      authGateway: widget.gateway,
-                      onSaved: (updated) => setState(() {
-                        _savedProfile = updated;
-                      }),
-                      onSignOut: _signOut,
-                    ),
-                  );
-                }
+                // The role is checked before the avatar: administrators go
+                // straight to the admin dashboard. Only the learner view asks
+                // for a character first.
                 return _screen(
                   'app',
                   RoleRouter(
                     key: ValueKey('role:${session.uid}'),
                     uid: session.uid,
                     roleClient: _roleClient,
+                    roleUnavailableReason: _roleUnavailableReason,
                     adminStoreFactory: _adminStore,
                     startup: _startup,
-                    learnerView: AppShell(
-                      profile: profile,
-                      authGateway: widget.gateway,
-                      onProfileUpdated: (updated) => setState(() {
-                        _savedProfile = updated;
-                      }),
-                      onSignOut: _signOut,
+                    onSignOut: _signOut,
+                    learnerView: _withNotice(
+                      session.uid,
+                      profile.avatarCompleted
+                          ? AppShell(
+                              profile: profile,
+                              authGateway: widget.gateway,
+                              onProfileUpdated: (updated) => setState(() {
+                                _savedProfile = updated;
+                              }),
+                              onSignOut: _signOut,
+                            )
+                          : AvatarCreationScreen(
+                              profile: profile,
+                              authGateway: widget.gateway,
+                              onSaved: (updated) => setState(() {
+                                _savedProfile = updated;
+                              }),
+                              onSignOut: _signOut,
+                            ),
                     ),
                   ),
                 );
@@ -307,8 +284,6 @@ class _AuthGateState extends State<AuthGate>
             LoginScreen(
               authGateway: widget.gateway,
               onCreateAccount: () => _switchPanel(true),
-              onContinueOffline: () =>
-                  setState(() => _showOfflineLearning = true),
             ),
           ),
         );
@@ -342,6 +317,18 @@ class _AuthGateState extends State<AuthGate>
     );
   }
 
+  /// The build-configuration reason [_roleClient] is null, for the notice in
+  /// Settings. Null when a client exists, or when there is no Firebase sign-in
+  /// to check a role for (nothing a rebuild with a server address would fix).
+  String? get _roleUnavailableReason {
+    if (widget.roleClientFactory != null) return null;
+    final gateway = widget.gateway;
+    if (gateway is! FirebaseAuthGateway || gateway.firebaseAuth == null) {
+      return null;
+    }
+    return LearnLiteConfig.fromEnvironment().configurationError;
+  }
+
   AdminStore _adminStore() {
     final factory = widget.adminStoreFactory;
     if (factory != null) return factory();
@@ -349,22 +336,53 @@ class _AuthGateState extends State<AuthGate>
     return AdminStore(identity: PluginFirebaseIdentity(auth));
   }
 
+  /// "Wrong email?": signs out of the unverified account and opens Sign Up
+  /// again. The unverified account is not deleted; an abandoned sign-up's
+  /// username is released when it is used again (see `register`).
+  Future<void> _startAgainWithNewEmail() async {
+    await _signOut();
+    if (mounted) setState(() => _showRegistration = true);
+  }
+
   Future<void> _signOut() async {
+    // Records the sign-out on the classroom server while the token is still
+    // valid. Best effort and bounded, so signing out never waits on it.
+    final roleClient = _roleClient;
+    if (roleClient != null && roleClient.isConfigured) {
+      try {
+        await roleClient
+            .recordSignInEvent('sign_out')
+            .timeout(const Duration(seconds: 3));
+      } on TimeoutException {
+        // Signing out goes ahead without the record.
+      }
+    }
     try {
       await widget.gateway.signOut();
       if (mounted) {
-        _edges.value = 0;
-        setState(() {
-          _showRegistration = false;
-          _showOfflineLearning = false;
-        });
+        setState(() => _showRegistration = false);
       }
     } on AuthFailure catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
+  }
+
+  /// Learners read and accept the privacy and security notice before the
+  /// learner view opens (requirement 19). Administrators are routed to the
+  /// admin dashboard and see it in the admin console instead.
+  Widget _withNotice(String uid, Widget learnerView) {
+    final gateway = widget.gateway;
+    if (gateway is! PrivacyNoticeProvider) return learnerView;
+    return PrivacyNoticeGate(
+      key: ValueKey('notice:$uid'),
+      uid: uid,
+      store: (gateway as PrivacyNoticeProvider).privacyNotice,
+      onSignOut: _signOut,
+      child: learnerView,
+    );
   }
 }
 
@@ -389,23 +407,23 @@ class _ProfileLoadFailure extends StatelessWidget {
           children: [
             const Icon(Icons.cloud_off_outlined, size: 44),
             const SizedBox(height: 16),
-            const Text(
+            const TrText(
               'Your profile could not be loaded.',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
-            Text(message, textAlign: TextAlign.center),
+            TrText(message, textAlign: TextAlign.center),
             const SizedBox(height: 18),
             Wrap(
               spacing: 12,
               children: [
                 OutlinedButton(
                   onPressed: onSignOut,
-                  child: const Text('Sign out'),
+                  child: const TrText('Sign out'),
                 ),
                 FilledButton(
                   onPressed: onRetry,
-                  child: const Text('Try again'),
+                  child: const TrText('Try again'),
                 ),
               ],
             ),

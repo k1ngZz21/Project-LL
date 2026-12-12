@@ -115,7 +115,7 @@ Device: ______________________ Android: ______ APK file and build date: ________
 
 - [ ] Force-stop the app (or restart the phone) and reopen it while still offline.
 - [ ] You are still signed in, and progress, XP, avatar, and quiz results are unchanged.
-- [ ] Turn the network back on. Nothing is lost (there is no cloud sync, by decision D2).
+- [ ] Turn the network back on. Nothing is lost (the only cloud copy is the account's own Firestore backup, D2 revised).
 
 ## 11. AI Tutor over Wi-Fi (needs 0a–0d)
 

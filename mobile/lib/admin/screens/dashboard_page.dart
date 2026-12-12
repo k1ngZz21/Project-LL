@@ -101,7 +101,7 @@ class _DashboardBody extends StatelessWidget {
     final stats = [
       _Stat('Modules', data.totalModules, Icons.menu_book_rounded, GlassTokens.accent),
       _Stat('Published', data.publishedModules, Icons.public_rounded, GlassTokens.success),
-      _Stat('Lessons', data.totalLessons, Icons.school_rounded, const Color(0xFFE07A1F)),
+      _Stat('Lessons', data.totalLessons, Icons.school_rounded, GlassTokens.success),
       _Stat('Verified words', data.verifiedEntries, Icons.verified_rounded, GlassTokens.success),
       _Stat('Resources', data.uploadedResources, Icons.perm_media_rounded, GlassTokens.accent),
       _Stat('Quiz attempts', data.quizAttempts, Icons.quiz_rounded, GlassTokens.danger),
@@ -231,27 +231,10 @@ class _AccessCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(GlassTokens.radius),
           border: Border.all(color: GlassTokens.hairline),
-          gradient: LinearGradient(
-            colors: [
-              GlassTokens.accent2.withValues(alpha: 0.22),
-              GlassTokens.panel.withValues(alpha: 0.94),
-              GlassTokens.panel.withValues(alpha: 0.94),
-            ],
-            stops: const [0, 0.55, 1],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: GlassTokens.panel,
         ),
         child: Stack(
           children: [
-            // Woven diamond accent in the corner.
-            const Positioned(
-              right: -30,
-              top: -30,
-              child: IgnorePointer(
-                child: SizedBox(width: 200, height: 200, child: CustomPaint(painter: _DiamondPainter())),
-              ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
               child: wide && actions.isNotEmpty
@@ -278,33 +261,6 @@ class _AccessCard extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Nested gold diamonds, the Subanen woven motif, drawn faintly.
-class _DiamondPainter extends CustomPainter {
-  const _DiamondPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    for (var i = 0; i < 4; i++) {
-      final r = size.width / 2 - i * 22;
-      paint.color = (i.isEven ? GlassTokens.accent : GlassTokens.accent2).withValues(alpha: 0.16 - i * 0.025);
-      final path = Path()
-        ..moveTo(c.dx, c.dy - r)
-        ..lineTo(c.dx + r, c.dy)
-        ..lineTo(c.dx, c.dy + r)
-        ..lineTo(c.dx - r, c.dy)
-        ..close();
-      canvas.drawPath(path, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DiamondPainter oldDelegate) => false;
 }
 
 /// Security notifications on the dashboard, for roles that may see them.
@@ -470,7 +426,7 @@ class _Bar extends StatelessWidget {
       borderRadius: BorderRadius.circular(height),
       child: Container(
         height: height,
-        color: Colors.white.withValues(alpha: 0.06),
+        color: GlassTokens.overlay.withValues(alpha: 0.06),
         alignment: Alignment.centerLeft,
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: fraction.clamp(0, 1).toDouble()),
@@ -644,7 +600,7 @@ class _UploadsCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
+                      color: GlassTokens.overlay.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(_icon(r.mediaType), size: 16, color: GlassTokens.accent),

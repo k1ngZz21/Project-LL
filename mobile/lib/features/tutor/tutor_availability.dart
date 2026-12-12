@@ -7,6 +7,7 @@ import '../../app/app_colors.dart';
 import '../../widgets/async_states.dart';
 import '../../widgets/learnlite_card.dart';
 import 'tutor_gateway.dart';
+import '../../core/localization/app_language.dart';
 
 /// Waits between progress checks while the classroom computer starts Ollama
 /// or loads the Tutor model.
@@ -118,6 +119,8 @@ class TutorAvailabilityController extends ChangeNotifier {
   /// The learner tapped Retry.
   void retry() {
     if (_inFlight) return;
+    // Check the Internet and classroom Wi-Fi addresses again.
+    gateway.resetEndpoints();
     _timer?.cancel();
     _timer = null;
     _beginRound();
@@ -151,7 +154,10 @@ class TutorAvailabilityController extends ChangeNotifier {
         );
       } else {
         _schedule(
-          tutorPreparePollDelays[min(_polls++, tutorPreparePollDelays.length - 1)],
+          tutorPreparePollDelays[min(
+            _polls++,
+            tutorPreparePollDelays.length - 1,
+          )],
         );
       }
     } else if (result.state == TutorServiceState.unavailable &&
@@ -195,6 +201,55 @@ class TutorAvailabilityBanner extends StatelessWidget {
     TutorServiceState.unknown => '',
   };
 
+  /// Whether [state] means the AI cannot be used until it is fixed or retried.
+  static bool isFailure(TutorServiceState state) =>
+      state == TutorServiceState.unavailable ||
+      state == TutorServiceState.modelMissing;
+
+  /// The explanation under the title: how long a start takes, or why the AI
+  /// cannot be used and what still works offline.
+  static String detailFor(TutorAvailabilityController controller) {
+    final availability = controller.availability;
+    return switch (availability.state) {
+      TutorServiceState.checking ||
+      TutorServiceState.starting ||
+      TutorServiceState.loadingModel =>
+        'The first start can take up to a minute.',
+      TutorServiceState.ready =>
+        'It runs on your classroom computer over Wi-Fi; no internet needed.',
+      _ =>
+        '${availability.message ?? 'The classroom computer cannot be reached.'}'
+            '${controller.isWaitingToRetry ? ' Trying again shortly.' : ''}'
+            ' Lessons, quizzes and the dictionary still work offline.',
+    };
+  }
+
+  /// [detailFor] in the learner's interface language, sentence by sentence
+  /// so each part comes from the shared translation tables.
+  static String localizedDetailFor(
+    BuildContext context,
+    TutorAvailabilityController controller,
+  ) {
+    final availability = controller.availability;
+    return switch (availability.state) {
+      TutorServiceState.checking ||
+      TutorServiceState.starting ||
+      TutorServiceState.loadingModel => context.tr(
+        'The first start can take up to a minute.',
+      ),
+      TutorServiceState.ready => context.tr(
+        'It runs on your classroom computer over Wi-Fi; no internet needed.',
+      ),
+      _ => [
+        context.tr(
+          availability.message ?? 'The classroom computer cannot be reached.',
+        ),
+        if (controller.isWaitingToRetry) context.tr('Trying again shortly.'),
+        context.tr('Lessons, quizzes and the dictionary still work offline.'),
+      ].join(' '),
+    };
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -202,21 +257,8 @@ class TutorAvailabilityBanner extends StatelessWidget {
       final availability = controller.availability;
       final state = availability.state;
       if (state == TutorServiceState.unknown) return const SizedBox.shrink();
-      final failed =
-          state == TutorServiceState.unavailable ||
-          state == TutorServiceState.modelMissing;
-      final detail = switch (state) {
-        TutorServiceState.checking ||
-        TutorServiceState.starting ||
-        TutorServiceState.loadingModel =>
-          'The first start can take up to a minute.',
-        TutorServiceState.ready =>
-          'It runs on your classroom computer over Wi-Fi; no internet needed.',
-        _ =>
-          '${availability.message ?? 'The classroom computer cannot be reached.'}'
-              '${controller.isWaitingToRetry ? ' Trying again shortly.' : ''}'
-              ' Lessons, quizzes and the dictionary still work offline.',
-      };
+      final failed = isFailure(state);
+      final detail = localizedDetailFor(context, controller);
       final theme = Theme.of(context);
       return Semantics(
         liveRegion: true,
@@ -251,7 +293,7 @@ class TutorAvailabilityBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      titleFor(state),
+                      context.tr(titleFor(state)),
                       key: const ValueKey('tutor-service-title'),
                       style: theme.textTheme.titleSmall,
                     ),
@@ -264,7 +306,7 @@ class TutorAvailabilityBanner extends StatelessWidget {
                 TextButton(
                   key: const ValueKey('tutor-service-retry'),
                   onPressed: controller.retry,
-                  child: const Text('Retry'),
+                  child: const TrText('Retry'),
                 ),
             ],
           ),

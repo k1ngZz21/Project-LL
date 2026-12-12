@@ -255,7 +255,6 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: TutorScreen(
-            isGuest: false,
             apiBaseUrl: 'http://127.0.0.1:8000',
             idTokenProvider: () async => _token,
           ),

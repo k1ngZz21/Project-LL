@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_colors.dart';
+import '../core/localization/app_language.dart';
 
 /// A section title with a small woven-diamond accent, an optional subtitle
 /// and an optional trailing action.
@@ -30,11 +31,11 @@ class SectionHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title, style: textTheme.titleLarge),
+              Text(context.tr(title), style: textTheme.titleLarge),
               if (subtitle != null) ...[
                 const SizedBox(height: 2),
                 Text(
-                  subtitle!,
+                  context.tr(subtitle!),
                   style: textTheme.bodySmall?.copyWith(
                     color: AppColors.inkSoft,
                   ),

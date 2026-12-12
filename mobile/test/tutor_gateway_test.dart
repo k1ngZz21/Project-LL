@@ -243,6 +243,7 @@ void main() {
         'http://192.168.1.10:8000',
         'http://10.0.2.2:8000',
         'http://172.20.0.5:8000',
+        'http://127.0.0.1:8000',
       ]) {
         expect(
           gatewayFor(url, allowLanHttp: true).configurationMessage,

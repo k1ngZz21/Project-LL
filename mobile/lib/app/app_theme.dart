@@ -1,94 +1,111 @@
 import 'package:flutter/material.dart';
 
+import '../core/learning_experience/learning_experience.dart';
 import 'app_colors.dart';
 
-/// Shared radii and spacing so every screen uses the same rhythm.
+/// Corner radii. Small enough that panels read as panels, not bubbles; the
+/// pill is reserved for buttons, chips and status labels.
 abstract final class AppRadius {
-  static const double sm = 12;
-  static const double md = 16;
-  static const double lg = 20;
-  static const double xl = 28;
+  /// Chips, icon tiles, small controls.
+  static const double sm = 8;
+
+  /// Inputs, list panels, answer options.
+  static const double md = 12;
+
+  /// Cards and the one hero block per screen.
+  static const double lg = 16;
+
+  /// Dialogs and bottom sheets.
+  static const double xl = 24;
   static const double pill = 999;
 }
 
+/// The spacing scale. Every gap and padding should be one of these.
+abstract final class AppSpace {
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+
+  /// Between sections of a screen.
+  static const double xl = 24;
+  static const double xxl = 32;
+}
+
 abstract final class AppShadows {
-  /// Soft, warm elevation for white cards on cream.
+  /// Kept for floating bars (bottom action bars) only. Cards are flat.
   static const card = [
-    BoxShadow(color: Color(0x0F5A3A1A), blurRadius: 18, offset: Offset(0, 6)),
-    BoxShadow(color: Color(0x0A5A3A1A), blurRadius: 3, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0F5A3A1A), blurRadius: 12, offset: Offset(0, 4)),
   ];
 
-  /// Stronger lift for hero and dark feature cards.
+  /// The one hero block per screen.
   static const raised = [
-    BoxShadow(color: Color(0x295A3A1A), blurRadius: 24, offset: Offset(0, 10)),
+    BoxShadow(color: Color(0x1F5A3A1A), blurRadius: 20, offset: Offset(0, 8)),
   ];
 }
 
 abstract final class AppTheme {
-  /// The app font family. `null` uses the platform font (Roboto on Android).
-  /// If the Nunito font is approved and bundled, set this to 'Nunito'.
-  static const String? fontFamily = null;
+  /// Noto Sans, bundled in `assets/fonts` (see pubspec). Only Regular and
+  /// Bold exist, so the scale uses two visible weights: 400 and 700.
+  static const String fontFamily = 'NotoSans';
 
+  /// Type scale: display 28 · headline 22/20 · title 18/16/15 · body 16/14
+  /// · label 14/13 · caption 12. Nothing smaller than 12.
   static final TextTheme _textTheme =
       const TextTheme(
         displaySmall: TextStyle(
-          fontSize: 34,
-          fontWeight: FontWeight.w800,
-          height: 1.15,
-          letterSpacing: -0.6,
-        ),
-        headlineLarge: TextStyle(
-          fontSize: 30,
-          fontWeight: FontWeight.w800,
-          height: 1.18,
-          letterSpacing: -0.5,
-        ),
-        headlineMedium: TextStyle(
-          fontSize: 26,
-          fontWeight: FontWeight.w800,
+          fontSize: 28,
+          fontWeight: FontWeight.w700,
           height: 1.2,
           letterSpacing: -0.4,
         ),
-        headlineSmall: TextStyle(
-          fontSize: 22,
-          fontWeight: FontWeight.w800,
+        headlineLarge: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
           height: 1.25,
           letterSpacing: -0.3,
         ),
-        titleLarge: TextStyle(
-          fontSize: 19,
-          fontWeight: FontWeight.w800,
+        headlineMedium: TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
           height: 1.25,
+          letterSpacing: -0.3,
+        ),
+        headlineSmall: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          height: 1.3,
           letterSpacing: -0.2,
         ),
-        titleMedium: TextStyle(
-          fontSize: 16,
+        titleLarge: TextStyle(
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           height: 1.3,
           letterSpacing: -0.1,
         ),
-        titleSmall: TextStyle(
-          fontSize: 14,
+        titleMedium: TextStyle(
+          fontSize: 16,
           fontWeight: FontWeight.w700,
-          height: 1.3,
+          height: 1.35,
+        ),
+        titleSmall: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          height: 1.35,
         ),
         bodyLarge: TextStyle(fontSize: 16, height: 1.55),
-        bodyMedium: TextStyle(fontSize: 14.5, height: 1.5),
-        bodySmall: TextStyle(fontSize: 12.5, height: 1.4),
-        labelLarge: TextStyle(
-          fontSize: 14,
+        bodyMedium: TextStyle(fontSize: 14, height: 1.5),
+        bodySmall: TextStyle(fontSize: 13, height: 1.45),
+        labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        labelMedium: TextStyle(
+          fontSize: 13,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.1,
         ),
-        labelMedium: TextStyle(
-          fontSize: 12.5,
+        labelSmall: TextStyle(
+          fontSize: 12,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.2,
-        ),
-        labelSmall: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.3,
         ),
       ).apply(
         fontFamily: fontFamily,
@@ -101,6 +118,7 @@ abstract final class AppTheme {
   );
 
   static const TextStyle _buttonLabel = TextStyle(
+    fontFamily: fontFamily,
     fontSize: 15,
     fontWeight: FontWeight.w700,
     letterSpacing: 0.1,
@@ -111,6 +129,41 @@ abstract final class AppTheme {
         borderRadius: BorderRadius.circular(AppRadius.md),
         borderSide: BorderSide(color: color, width: width),
       );
+
+  /// The theme for a learner's [LearningExperience]. Easy Mode only makes
+  /// controls larger; colours, shapes and the type scale stay the same (the
+  /// text itself is enlarged by [ExperiencePresentation.scaleText]).
+  static ThemeData forExperience(LearningExperience experience) =>
+      experience == LearningExperience.easy ? easy : light;
+
+  static final easy = _easyTheme();
+
+  static ThemeData _easyTheme() {
+    const presentation = ExperiencePresentation.easy;
+    final buttonSize = WidgetStatePropertyAll(
+      Size(64, presentation.buttonHeight),
+    );
+    final iconSize = Size.square(presentation.iconButtonSize);
+    return light.copyWith(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      filledButtonTheme: FilledButtonThemeData(
+        style: light.filledButtonTheme.style!.copyWith(minimumSize: buttonSize),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: light.outlinedButtonTheme.style!.copyWith(
+          minimumSize: buttonSize,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: light.textButtonTheme.style!.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(64, 48)),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(minimumSize: iconSize),
+      ),
+    );
+  }
 
   static final light = ThemeData(
     useMaterial3: true,
@@ -140,7 +193,10 @@ abstract final class AppTheme {
           surfaceContainerHighest: AppColors.creamSecondary,
           outline: AppColors.border,
           outlineVariant: AppColors.borderSoft,
-          error: AppColors.primary,
+          error: AppColors.danger,
+          onError: AppColors.white,
+          errorContainer: AppColors.dangerSoft,
+          onErrorContainer: AppColors.danger,
         ),
     scaffoldBackgroundColor: AppColors.cream,
     textTheme: _textTheme,
@@ -161,7 +217,7 @@ abstract final class AppTheme {
       centerTitle: false,
       elevation: 0,
       titleSpacing: 16,
-      titleTextStyle: _textTheme.titleLarge?.copyWith(fontSize: 19),
+      titleTextStyle: _textTheme.titleLarge,
     ),
     cardTheme: CardThemeData(
       color: AppColors.white,
@@ -200,7 +256,11 @@ abstract final class AppTheme {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: AppColors.primary,
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        textStyle: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+        ),
         shape: _pillShape,
       ),
     ),
@@ -238,7 +298,8 @@ abstract final class AppTheme {
       secondarySelectedColor: AppColors.darkBackground,
       checkmarkColor: AppColors.gold,
       labelStyle: TextStyle(
-        fontSize: 13.5,
+        fontFamily: fontFamily,
+        fontSize: 13,
         fontWeight: FontWeight.w700,
         color: WidgetStateColor.resolveWith(
           (states) => states.contains(WidgetState.selected)
@@ -247,7 +308,8 @@ abstract final class AppTheme {
         ),
       ),
       secondaryLabelStyle: const TextStyle(
-        fontSize: 13.5,
+        fontFamily: fontFamily,
+        fontSize: 13,
         fontWeight: FontWeight.w700,
         color: AppColors.gold,
       ),
@@ -259,9 +321,13 @@ abstract final class AppTheme {
       filled: true,
       fillColor: AppColors.white,
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      hintStyle: const TextStyle(color: AppColors.gray),
-      labelStyle: const TextStyle(color: AppColors.inkSoft),
+      hintStyle: const TextStyle(fontFamily: fontFamily, color: AppColors.gray),
+      labelStyle: const TextStyle(
+        fontFamily: fontFamily,
+        color: AppColors.inkSoft,
+      ),
       floatingLabelStyle: const TextStyle(
+        fontFamily: fontFamily,
         color: AppColors.primary,
         fontWeight: FontWeight.w700,
       ),
@@ -271,8 +337,8 @@ abstract final class AppTheme {
       enabledBorder: _inputBorder(AppColors.border),
       disabledBorder: _inputBorder(AppColors.borderSoft),
       focusedBorder: _inputBorder(AppColors.primary, 1.8),
-      errorBorder: _inputBorder(AppColors.primary),
-      focusedErrorBorder: _inputBorder(AppColors.primary, 1.8),
+      errorBorder: _inputBorder(AppColors.danger),
+      focusedErrorBorder: _inputBorder(AppColors.danger, 1.8),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: AppColors.white,
@@ -291,6 +357,7 @@ abstract final class AppTheme {
       ),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         return TextStyle(
+          fontFamily: fontFamily,
           color: states.contains(WidgetState.selected)
               ? AppColors.primary
               : AppColors.gray,
@@ -304,8 +371,13 @@ abstract final class AppTheme {
     tabBarTheme: TabBarThemeData(
       labelColor: AppColors.gold,
       unselectedLabelColor: AppColors.inkSoft,
-      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+      labelStyle: const TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 14,
+        fontWeight: FontWeight.w800,
+      ),
       unselectedLabelStyle: const TextStyle(
+        fontFamily: fontFamily,
         fontSize: 14,
         fontWeight: FontWeight.w600,
       ),
@@ -320,11 +392,13 @@ abstract final class AppTheme {
     listTileTheme: const ListTileThemeData(
       iconColor: AppColors.primary,
       titleTextStyle: TextStyle(
+        fontFamily: fontFamily,
         fontSize: 15,
         fontWeight: FontWeight.w700,
         color: AppColors.ink,
       ),
       subtitleTextStyle: TextStyle(
+        fontFamily: fontFamily,
         fontSize: 13,
         height: 1.35,
         color: AppColors.inkSoft,
@@ -362,6 +436,7 @@ abstract final class AppTheme {
       behavior: SnackBarBehavior.floating,
       backgroundColor: AppColors.charcoal,
       contentTextStyle: const TextStyle(
+        fontFamily: fontFamily,
         color: AppColors.white,
         fontSize: 14,
         fontWeight: FontWeight.w600,
@@ -408,9 +483,13 @@ abstract final class AppTheme {
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
         color: AppColors.charcoal,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
       ),
-      textStyle: const TextStyle(color: AppColors.white, fontSize: 12.5),
+      textStyle: const TextStyle(
+        fontFamily: fontFamily,
+        color: AppColors.white,
+        fontSize: 13,
+      ),
     ),
   );
 }

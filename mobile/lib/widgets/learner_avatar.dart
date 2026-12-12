@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app/app_colors.dart';
 import '../core/avatar_design.dart';
 import 'subanen_avatar.dart';
+import '../core/localization/app_language.dart';
 
 class LearnerAvatar extends StatelessWidget {
   const LearnerAvatar({
@@ -60,7 +61,7 @@ class LearnerAvatar extends StatelessWidget {
     );
     if (drawn != null) return avatar; // SubanenAvatar has its own label.
     return Semantics(
-      label: hasImage ? 'Learner avatar' : 'No learner avatar set',
+      label: context.tr(hasImage ? 'Learner avatar' : 'No learner avatar set'),
       image: true,
       child: avatar,
     );

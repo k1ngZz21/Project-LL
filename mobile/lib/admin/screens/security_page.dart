@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 
@@ -157,7 +158,7 @@ class _SecurityPageState extends State<SecurityPage> {
                 ],
               ),
               const SizedBox(height: 14),
-              Divider(color: Colors.white.withValues(alpha: 0.12), height: 1),
+              Divider(color: GlassTokens.overlay.withValues(alpha: 0.12), height: 1),
               Expanded(
                 child: switch (current) {
                   _Tab.overview => _Overview(store: _s),
@@ -195,9 +196,9 @@ Widget _loadable<T>(Loadable<T> state, VoidCallback retry, String what, Widget F
 Widget _rowBox({required Widget child}) => Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
+        color: GlassTokens.overlay.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.08)),
       ),
       child: child,
     );
@@ -691,7 +692,7 @@ class _AdminEditorState extends State<_AdminEditor> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -833,7 +834,7 @@ class _Audit extends StatelessWidget {
             return ListView.separated(
               padding: const EdgeInsets.only(top: 12),
               itemCount: page.items.length + 1,
-              separatorBuilder: (_, _) => Divider(color: Colors.white.withValues(alpha: 0.06), height: 1),
+              separatorBuilder: (_, _) => Divider(color: GlassTokens.overlay.withValues(alpha: 0.06), height: 1),
               itemBuilder: (_, i) {
                 if (i == page.items.length) {
                   return Padding(
