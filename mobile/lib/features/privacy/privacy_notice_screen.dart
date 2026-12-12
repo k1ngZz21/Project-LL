@@ -7,6 +7,7 @@ import '../../core/privacy_notice.dart';
 import '../../widgets/learnlite_button.dart';
 import '../../widgets/learnlite_card.dart';
 import '../../widgets/section_header.dart';
+import 'privacy_policy_screen.dart';
 
 /// The notice's text, for the first-sign-in gate and for Settings.
 class PrivacyNoticeText extends StatelessWidget {
@@ -42,11 +43,16 @@ class PrivacyNoticeGate extends StatefulWidget {
     required this.uid,
     required this.store,
     required this.child,
+    this.email,
     this.onSignOut,
     super.key,
   });
 
   final String uid;
+
+  /// The account's email, so an account just created on this phone can
+  /// claim the acknowledgment given on the sign-up form.
+  final String? email;
   final PrivacyNoticeStore store;
   final Widget child;
   final Future<void> Function()? onSignOut;
@@ -56,14 +62,19 @@ class PrivacyNoticeGate extends StatefulWidget {
 }
 
 class _PrivacyNoticeGateState extends State<PrivacyNoticeGate> {
-  late Future<DateTime?> _accepted = widget.store.acceptedAt(widget.uid);
+  late Future<DateTime?> _accepted = widget.store.acceptedAt(
+    widget.uid,
+    email: widget.email,
+  );
   bool _saving = false;
   String? _error;
 
   @override
   void didUpdateWidget(PrivacyNoticeGate old) {
     super.didUpdateWidget(old);
-    if (old.uid != widget.uid) _accepted = widget.store.acceptedAt(widget.uid);
+    if (old.uid != widget.uid) {
+      _accepted = widget.store.acceptedAt(widget.uid, email: widget.email);
+    }
   }
 
   Future<void> _accept() async {
@@ -112,6 +123,8 @@ class _PrivacyNoticeGateState extends State<PrivacyNoticeGate> {
                         padding: EdgeInsets.all(AppSpace.lg),
                         child: PrivacyNoticeText(),
                       ),
+                      const SizedBox(height: 4),
+                      const PrivacyPolicyLink(),
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         TrText(
@@ -171,6 +184,8 @@ class PrivacyNoticeScreen extends StatelessWidget {
                 padding: EdgeInsets.all(AppSpace.lg),
                 child: PrivacyNoticeText(),
               ),
+              const SizedBox(height: 4),
+              const PrivacyPolicyLink(),
               if (uid != null)
                 FutureBuilder<DateTime?>(
                   future: store.acceptedAt(uid!),

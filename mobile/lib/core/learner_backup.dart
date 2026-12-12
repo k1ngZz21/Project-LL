@@ -9,11 +9,17 @@ import 'learning_database.dart';
 const learnerBackupFormat = 1;
 
 /// `app_metadata` key holding cloud rows this phone could not place yet (for
-/// example progress in a module that has not been downloaded here). They
+/// example progress in a module, or a word, that has not been downloaded
+/// here: a new phone restores before it fetches server content). They
 /// are kept and sent back with the next backup, so nothing is dropped.
 String learnerBackupLeftoversKey(String uid) => 'cloud_backup_unrestored:$uid';
 
-const _leftoverLists = ['module_progress', 'lesson_completions', 'quiz_results'];
+const _leftoverLists = [
+  'module_progress',
+  'lesson_completions',
+  'quiz_results',
+  'words',
+];
 
 /// One learner's profile and progress as a JSON snapshot, so an account gets
 /// its data back after the app is reinstalled or used on another phone.
@@ -66,6 +72,7 @@ extension LearnerBackup on LearningDatabase {
       ''',
       [uid],
     );
+    final localWords = {for (final row in words) row['source_key']};
     final history = await db.query(
       'learning_history',
       where: 'uid = ?',
@@ -129,6 +136,10 @@ extension LearnerBackup on LearningDatabase {
           },
       ],
       'words': [
+        // A word restored here since the leftovers were stored is sent
+        // from this phone's own record instead.
+        for (final item in leftovers['words'] ?? const [])
+          if (!localWords.contains(item['word'])) item,
         for (final row in words)
           {
             'word': row['source_key'],
@@ -161,7 +172,13 @@ extension LearnerBackup on LearningDatabase {
   /// transaction. Nothing local is deleted:
   /// - completions, quiz results and history are combined;
   /// - resume positions and word progress keep the newer value;
-  /// - XP keeps the higher value;
+  /// - XP: each XP award is a history event with a unique ID, so awards
+  ///   from both sides are combined once; XP from before awards were
+  ///   recorded (the baseline: XP minus recorded awards) keeps the higher
+  ///   side's value. XP = baseline + all awards, never less than before.
+  ///   Lesson, daily and weekly XP that an older app version gave without
+  ///   an award is first recorded as one (under the same ID this version
+  ///   uses), so the same lesson, day or week counts once;
   /// - the profile (username, name, avatar) comes from the cloud when this
   ///   phone's profile is a fresh one (created after the cloud's), and the
   ///   avatar also when only the cloud has one.
@@ -186,11 +203,66 @@ extension LearnerBackup on LearningDatabase {
       if (learners.isEmpty) {
         throw StateError('Cannot restore into a missing learner profile.');
       }
-      await _mergeProfile(txn, uid, learners.single, _map(backup['profile']));
+      final cloudProfile = _map(backup['profile']);
+      final refById = await _moduleRefs(txn);
+      // XP an older app version gave on either side without recording an
+      // award (it is in that side's total). Recorded now, under the IDs this
+      // version uses, so a lesson, day or week earned on both an older and
+      // a newer phone counts once.
+      final localLegacy = LearningDatabase.unrecordedLegacyXpAwards(
+        uid: uid,
+        completions: [
+          for (final row in await txn.query(
+            'lesson_completions',
+            columns: ['module_id', 'lesson_index', 'completed_at'],
+            where: 'uid = ?',
+            whereArgs: [uid],
+          ))
+            (
+              module:
+                  refById[row['module_id']! as int] ??
+                  'local:${row['module_id']}',
+              lessonIndex: row['lesson_index'],
+              at: row['completed_at']! as String,
+            ),
+        ],
+        history: await txn.query(
+          'learning_history',
+          columns: ['id', 'event_type', 'entity_id', 'created_at'],
+          where: 'uid = ?',
+          whereArgs: [uid],
+        ),
+      );
+      final cloudLegacy = LearningDatabase.unrecordedLegacyXpAwards(
+        uid: uid,
+        completions: [
+          for (final item in _list(backup['lesson_completions']))
+            if (item['module'] case final String module)
+              if (item['completed_at'] case final String at)
+                (module: module, lessonIndex: item['lesson_index'], at: at),
+        ],
+        history: _list(backup['history']),
+      );
+      int sum(Map<String, LegacyXpAward> awards) =>
+          awards.values.fold(0, (total, award) => total + award.amount);
+
+      // XP not covered by awards, on each side, before merging.
+      final localXp = (learners.single['xp'] as int?) ?? 0;
+      final localBaseline =
+          localXp -
+          await LearningDatabase.recordedXpAwards(txn, uid) -
+          sum(localLegacy);
+      final cloudXp = cloudProfile['xp'];
+      final cloudBaseline = cloudXp is int
+          ? cloudXp - _backupXpAwards(backup['history']) - sum(cloudLegacy)
+          : null;
+      for (final award in {...localLegacy, ...cloudLegacy}.values) {
+        await LearningDatabase.recordLegacyXpAward(txn, uid, award);
+      }
+      await _mergeProfile(txn, uid, learners.single, cloudProfile);
 
       final idByRef = {
-        for (final entry in (await _moduleRefs(txn)).entries)
-          entry.value: entry.key,
+        for (final entry in refById.entries) entry.value: entry.key,
       };
       final existingModules = {
         for (final row in await txn.query('learning_modules', columns: ['id']))
@@ -244,6 +316,9 @@ extension LearnerBackup on LearningDatabase {
         }
       }
 
+      // Lessons this merge adds, so only their weeks are checked for a
+      // weekly bonus (older weeks were settled when they happened).
+      final addedCompletions = <String>[];
       for (final item in _list(backup['lesson_completions'])) {
         final id = moduleId(item['module']);
         final index = item['lesson_index'];
@@ -253,12 +328,21 @@ extension LearnerBackup on LearningDatabase {
           leftovers['lesson_completions']!.add(item);
           continue;
         }
+        final existing = await txn.query(
+          'lesson_completions',
+          columns: ['uid'],
+          where: 'uid = ? AND module_id = ? AND lesson_index = ?',
+          whereArgs: [uid, id, index],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) continue;
         await txn.insert('lesson_completions', {
           'uid': uid,
           'module_id': id,
           'lesson_index': index,
           'completed_at': completedAt,
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        });
+        addedCompletions.add(completedAt);
       }
 
       var highestQuizId = 0;
@@ -278,8 +362,8 @@ extension LearnerBackup on LearningDatabase {
           [uid, id, index, completedAt],
         );
         if (duplicate.isNotEmpty) continue;
-        // Keep the original ID when it is free: history events refer to
-        // quiz results by ID ("<uid>_quiz_<id>").
+        // Keep the original ID when it is free: older history events name
+        // quiz results by ID ("<uid>_quiz_<id>", "result_id").
         final originalId = item['id'];
         var keepId = false;
         if (originalId is int) {
@@ -331,7 +415,10 @@ extension LearnerBackup on LearningDatabase {
           whereArgs: [word],
           limit: 1,
         );
-        if (vocabulary.isEmpty) continue;
+        if (vocabulary.isEmpty) {
+          leftovers['words']!.add(item);
+          continue;
+        }
         final vocabularyId = vocabulary.single['id']! as int;
         final local = await txn.query(
           'vocabulary_progress',
@@ -358,14 +445,73 @@ extension LearnerBackup on LearningDatabase {
         final type = item['event_type'];
         final createdAt = item['created_at'];
         if (id is! String || type is! String || createdAt is! String) continue;
+        var insertId = id;
+        if (type == 'quiz_completed') {
+          // Older apps named quiz events by this phone's result ID, which
+          // another phone may use for a different attempt. The same attempt
+          // is the same event wherever it is stored (same time, lesson and
+          // data); a different attempt under a taken ID gets its own ID.
+          final data = item['event_data_json'] ?? '{}';
+          final same = await txn.query(
+            'learning_history',
+            columns: ['id'],
+            where:
+                'uid = ? AND event_type = ? AND created_at = ? '
+                'AND entity_id IS ? AND event_data_json = ?',
+            whereArgs: [uid, type, createdAt, item['entity_id'], data],
+            limit: 1,
+          );
+          if (same.isNotEmpty) continue;
+          final taken = await txn.query(
+            'learning_history',
+            columns: ['id'],
+            where: 'id = ?',
+            whereArgs: [id],
+            limit: 1,
+          );
+          if (taken.isNotEmpty) insertId = '$id@$createdAt';
+        }
         await txn.insert('learning_history', {
-          'id': id,
+          'id': insertId,
           'uid': uid,
           'event_type': type,
           'entity_id': item['entity_id'],
           'event_data_json': item['event_data_json'] ?? '{}',
           'created_at': createdAt,
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+
+      // Combined lessons may reach five in a week that neither phone
+      // rewarded on its own.
+      await awardMissingWeeklyBonuses(
+        txn,
+        uid,
+        onlyWeeksOf: addedCompletions,
+      );
+
+      // Awards are now combined in learning_history: XP follows them.
+      final baseline =
+          cloudBaseline != null && cloudBaseline > localBaseline
+          ? cloudBaseline
+          : localBaseline;
+      final mergedXp =
+          baseline + await LearningDatabase.recordedXpAwards(txn, uid);
+      final current =
+          ((await txn.query(
+                    'learners',
+                    columns: ['xp'],
+                    where: 'uid = ?',
+                    whereArgs: [uid],
+                  )).single['xp']
+                  as int?) ??
+          0;
+      if (mergedXp > current) {
+        await txn.update(
+          'learners',
+          {'xp': mergedXp},
+          where: 'uid = ?',
+          whereArgs: [uid],
+        );
       }
 
       final settings = _map(backup['settings']);
@@ -438,10 +584,6 @@ extension LearnerBackup on LearningDatabase {
         ..['outfit_color'] = cloud['outfit_color']
         ..['avatar_completed'] = 1;
     }
-    final cloudXp = cloud['xp'];
-    if (cloudXp is int && cloudXp > ((local['xp'] as int?) ?? 0)) {
-      updates['xp'] = cloudXp;
-    }
     if (updates.isEmpty) return;
     await txn.update(
       'learners',
@@ -486,6 +628,19 @@ extension LearnerBackup on LearningDatabase {
       return const {};
     }
   }
+}
+
+/// Sum of the XP awards in a backup's history (each ID counted once).
+int _backupXpAwards(Object? history) {
+  final amounts = <String, int>{};
+  for (final item in _list(history)) {
+    final id = item['id'];
+    if (id is! String || item['event_type'] != LearningDatabase.xpAwardEvent) {
+      continue;
+    }
+    amounts[id] = LearningDatabase.xpAwardAmount(item['event_data_json']);
+  }
+  return amounts.values.fold(0, (sum, amount) => sum + amount);
 }
 
 Map<String, Object?> _map(Object? value) =>

@@ -24,7 +24,8 @@ const privacyNoticeSections = <(String, String)>[
   (
     'Your account and progress backup',
     'You sign in with an email and password through Google Firebase. '
-        'LearnLite never sees or stores your password. After your email is '
+        'Your password is handled by Firebase Authentication. LearnLite does '
+        'not store your password in its database. After your email is '
         'verified, a copy of your progress is kept in your own backup on '
         'Google Cloud Firestore, so it comes back on a new phone. Only you, '
         'signed in, can read it. It does not include your searches or Tutor '
@@ -77,9 +78,50 @@ const privacyNoticeSections = <(String, String)>[
 class PrivacyNoticeStore {
   const PrivacyNoticeStore();
 
-  static String _key(String uid) => 'privacy_notice_accepted:$uid';
+  static String accountKey(String uid) => 'privacy_notice_accepted:$uid';
+  static String _key(String uid) => accountKey(uid);
 
-  Future<DateTime?> acceptedAt(String uid) async {
+  /// The sign-up form's acknowledgment, held in memory for the account it
+  /// is creating (email, notice version). Only that account claims it, the
+  /// first time it reaches the notice gate in this app session; a failed or
+  /// abandoned sign-up clears it.
+  static ({String email, String version})? _signup;
+
+  /// The learner ticked "I have read the Privacy Notice" while creating the
+  /// account for [email].
+  void beginSignup(String email) {
+    final normalized = email.trim().toLowerCase();
+    _signup = normalized.isEmpty
+        ? null
+        : (email: normalized, version: privacyNoticeVersion);
+  }
+
+  void cancelSignup() => _signup = null;
+
+  /// When [uid] acknowledged the current notice, or null. [email] lets the
+  /// account just created on this phone claim the sign-up form's
+  /// acknowledgment, so it is not asked twice.
+  Future<DateTime?> acceptedAt(String uid, {String? email}) async {
+    final stored = await _storedAcceptance(uid);
+    if (stored != null) return stored;
+    final signup = _signup;
+    if (signup == null ||
+        email == null ||
+        email.trim().toLowerCase() != signup.email ||
+        signup.version != privacyNoticeVersion) {
+      return null;
+    }
+    _signup = null;
+    try {
+      await accept(uid);
+    } on Object catch (error) {
+      appLog('LearnLite: notice acknowledgment not saved (${error.runtimeType})');
+      return null;
+    }
+    return DateTime.now().toUtc();
+  }
+
+  Future<DateTime?> _storedAcceptance(String uid) async {
     try {
       final raw = (await SharedPreferences.getInstance()).getString(_key(uid));
       if (raw == null) return null;

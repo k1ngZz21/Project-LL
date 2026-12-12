@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_log.dart';
 import '../core/connectivity/connectivity_monitor.dart';
+import '../core/learner_backup_sync.dart';
 import '../core/learning_experience/experience_strings.dart';
 import '../core/learning_experience/learning_experience.dart';
 import '../core/learning_snapshot.dart';
@@ -57,7 +58,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppDestination _destination;
   late LearnerProfile _profile;
   bool _isOpeningLearning = false;
@@ -68,10 +69,13 @@ class _AppShellState extends State<AppShell> {
     _destination = AppDestination.home;
     _profile = widget.profile;
     _syncServerContentQuietly();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _noteMissingBackup());
   }
 
   ConnectivityMonitor? _connectivity;
   Reachability? _lastServerReachability;
+  Reachability? _lastInternetReachability;
 
   @override
   void didChangeDependencies() {
@@ -81,6 +85,7 @@ class _AppShellState extends State<AppShell> {
     _connectivity?.removeListener(_connectivityChanged);
     _connectivity = monitor?..addListener(_connectivityChanged);
     _lastServerReachability = monitor?.snapshot.classroomServer;
+    _lastInternetReachability = monitor?.snapshot.internet;
   }
 
   /// When the classroom computer answers again after not answering, new
@@ -94,10 +99,67 @@ class _AppShellState extends State<AppShell> {
         _lastServerReachability == Reachability.unreachable;
     _lastServerReachability = server;
     if (cameBack) _syncServerContentQuietly();
+
+    // Back online: send changes saved offline and fetch progress made on
+    // the account's other devices.
+    final internet = _connectivity?.snapshot.internet;
+    final internetBack =
+        internet == Reachability.reachable &&
+        _lastInternetReachability == Reachability.unreachable;
+    _lastInternetReachability = internet;
+    if (internetBack) _syncLearnerBackupQuietly(force: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final gateway = widget.authGateway;
+    if (gateway is! LearnerBackupSyncProvider) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _syncLearnerBackupQuietly();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        // The app may be closed next: save pending changes online now.
+        (gateway as LearnerBackupSyncProvider).flushLearnerBackup();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        break;
+    }
+  }
+
+  /// Syncs the learner's online backup; when progress from another device
+  /// arrived, the profile and the open tab show it.
+  Future<void> _syncLearnerBackupQuietly({bool force = false}) async {
+    final gateway = widget.authGateway;
+    if (gateway is! LearnerBackupSyncProvider) return;
+    final changed = await (gateway as LearnerBackupSyncProvider)
+        .refreshLearnerBackup(force: force);
+    if (!changed || !mounted) return;
+    setState(() => _contentVersion++);
+    await _refreshProfileQuietly();
+  }
+
+  /// Says once, quietly, when the account's progress from other devices
+  /// could not be loaded (offline at sign-in). It loads later by itself.
+  void _noteMissingBackup() {
+    final gateway = widget.authGateway;
+    if (!mounted ||
+        gateway is! LearnerBackupSyncProvider ||
+        !(gateway as LearnerBackupSyncProvider).learnerBackupRestorePending) {
+      return;
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: TrText(
+          'Progress from your other devices has not loaded yet. It will load when you are back online.',
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connectivity?.removeListener(_connectivityChanged);
     super.dispose();
   }

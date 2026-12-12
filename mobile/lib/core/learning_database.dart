@@ -9,6 +9,10 @@ import '../features/content/local_vocabulary.dart';
 import 'local_day.dart';
 import 'workbook_modules.dart';
 
+/// XP an older app version gave without recording an award (see
+/// [LearningDatabase.unrecordedLegacyXpAwards]).
+typedef LegacyXpAward = ({String id, int amount, String reason, String at});
+
 class LearningDatabase {
   LearningDatabase({
     this.factory,
@@ -1880,7 +1884,18 @@ class LearningDatabase {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     if (inserted == 0) return (completed: false, xpAwarded: 0);
 
-    var earnedXp = 10;
+    // Each award has an ID derived from what earned it (stable module
+    // reference, not this phone's module ID), so the same lesson or bonus
+    // earned on two phones counts once after their backups merge.
+    final moduleRef = await _moduleRef(txn, moduleId);
+    var earnedXp = await _awardXp(
+      txn,
+      uid,
+      amount: 10,
+      awardId: '${uid}_xp_lesson_${moduleRef}_$lessonIndex',
+      reason: 'lesson',
+      now: now,
+    );
     // Day and week boundaries follow the device's local calendar; the stored
     // timestamps remain UTC, so the boundaries are converted to UTC for the
     // comparisons.
@@ -1893,7 +1908,14 @@ class LearningDatabase {
           [uid, dayStart, nextDayStart],
         ) ==
         1) {
-      earnedXp += 5;
+      earnedXp += await _awardXp(
+        txn,
+        uid,
+        amount: 5,
+        awardId: '${uid}_xp_daily_$todayKey',
+        reason: 'daily_bonus',
+        now: now,
+      );
       await txn.insert('learning_history', {
         'id': '${uid}_daily_$todayKey',
         'uid': uid,
@@ -1904,26 +1926,21 @@ class LearningDatabase {
     }
     final localWeek = localWeekStart(nowTime);
     final weekStart = localWeek.toUtc().toIso8601String();
-    final weekKey = dateKeyOf(localWeek);
+    // At least (not exactly) five: lessons merged from another phone may
+    // already have passed five this week without a bonus. Given once.
     if (await _count(
           txn,
           'SELECT COUNT(*) AS count FROM lesson_completions WHERE uid = ? AND completed_at >= ?',
           [uid, weekStart],
-        ) ==
-        5) {
-      earnedXp += 25;
-      await txn.insert('learning_history', {
-        'id': '${uid}_weekly_$weekKey',
-        'uid': uid,
-        'event_type': 'weekly_bonus_awarded',
-        'entity_id': weekKey,
-        'created_at': now,
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        ) >=
+        weeklyBonusLessons) {
+      earnedXp += await _awardWeeklyBonus(
+        txn,
+        uid,
+        weekKey: dateKeyOf(localWeek),
+        at: now,
+      );
     }
-    await txn.rawUpdate(
-      'UPDATE learners SET xp = xp + ?, updated_at = ? WHERE uid = ?',
-      [earnedXp, now, uid],
-    );
     await txn.insert('learning_history', {
       'id': '${uid}_${moduleId}_${lessonIndex}_$now',
       'uid': uid,
@@ -2031,9 +2048,15 @@ class LearningDatabase {
           ? correctAnswers
           : 0;
       if (xpAwarded > 0) {
-        await txn.rawUpdate(
-          'UPDATE learners SET xp = xp + ?, updated_at = ? WHERE uid = ?',
-          [xpAwarded, now, uid],
+        // Every improved attempt is its own award: a random ID, so attempts
+        // on two phones both count and a re-merged attempt does not.
+        await _awardXp(
+          txn,
+          uid,
+          amount: xpAwarded,
+          awardId: '${uid}_xp_quiz_${const Uuid().v4()}',
+          reason: 'quiz',
+          now: now,
         );
       }
       final resultId = await txn.insert('quiz_results', {
@@ -2047,7 +2070,9 @@ class LearningDatabase {
         'completed_at': now,
       });
       await txn.insert('learning_history', {
-        'id': '${uid}_quiz_$resultId',
+        // Unique across phones, so merging two phones' histories keeps
+        // both attempts (a local result ID repeats on another phone).
+        'id': '${uid}_quiz_${const Uuid().v4()}',
         'uid': uid,
         'event_type': 'quiz_completed',
         'entity_id': '$moduleId:$lessonIndex',
@@ -2378,6 +2403,273 @@ class LearningDatabase {
       where: 'id = ?',
       whereArgs: [entryId],
     );
+  }
+
+  /// Lessons in one local calendar week that earn the weekly bonus.
+  static const weeklyBonusLessons = 5;
+
+  /// Gives the weekly bonus for [weekKey] unless the account already has it:
+  /// as an XP award, or as a `weekly_bonus_awarded` event from before awards
+  /// were recorded (that XP is already in the account's total). Returns the
+  /// XP added.
+  Future<int> _awardWeeklyBonus(
+    DatabaseExecutor txn,
+    String uid, {
+    required String weekKey,
+    required String at,
+  }) async {
+    final eventId = '${uid}_weekly_$weekKey';
+    final given = await txn.query(
+      'learning_history',
+      columns: ['id'],
+      where: 'id IN (?, ?)',
+      whereArgs: [eventId, '${uid}_xp_weekly_$weekKey'],
+      limit: 1,
+    );
+    if (given.isNotEmpty) return 0;
+    final added = await _awardXp(
+      txn,
+      uid,
+      amount: 25,
+      awardId: '${uid}_xp_weekly_$weekKey',
+      reason: 'weekly_bonus',
+      now: at,
+    );
+    await txn.insert('learning_history', {
+      'id': eventId,
+      'uid': uid,
+      'event_type': 'weekly_bonus_awarded',
+      'entity_id': weekKey,
+      'created_at': at,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    return added;
+  }
+
+  /// After lessons from another phone are merged in: gives the weekly bonus
+  /// for every local week whose combined lessons reach
+  /// [weeklyBonusLessons] and that has no bonus yet (neither phone reached
+  /// five on its own). Run inside the merge's transaction. Repeating it adds
+  /// nothing. Only the weeks of [onlyWeeksOf] (the merged lessons' times)
+  /// are checked, so lessons from long ago never earn a late bonus. Returns
+  /// the XP added.
+  Future<int> awardMissingWeeklyBonuses(
+    DatabaseExecutor txn,
+    String uid, {
+    required Iterable<String> onlyWeeksOf,
+  }) async {
+    final weeks = {
+      for (final at in onlyWeeksOf)
+        if (DateTime.tryParse(at) case final time?)
+          dateKeyOf(localWeekStart(time)),
+    };
+    if (weeks.isEmpty) return 0;
+    final rows = await txn.query(
+      'lesson_completions',
+      columns: ['completed_at'],
+      where: 'uid = ?',
+      whereArgs: [uid],
+      orderBy: 'completed_at',
+    );
+    final countByWeek = <String, int>{};
+    final reachedAt = <String, String>{};
+    for (final row in rows) {
+      final at = row['completed_at']! as String;
+      final time = DateTime.tryParse(at);
+      if (time == null) continue;
+      final week = dateKeyOf(localWeekStart(time));
+      final count = (countByWeek[week] ?? 0) + 1;
+      countByWeek[week] = count;
+      // Dated at the lesson that reached five.
+      if (count == weeklyBonusLessons && weeks.contains(week)) {
+        reachedAt[week] = at;
+      }
+    }
+    var added = 0;
+    for (final MapEntry(key: week, value: at) in reachedAt.entries) {
+      added += await _awardWeeklyBonus(txn, uid, weekKey: week, at: at);
+    }
+    return added;
+  }
+
+  /// `learning_history` event type of one XP award. Its `event_data_json`
+  /// holds `{"amount": n}`.
+  static const xpAwardEvent = 'xp_awarded';
+
+  /// Gives [uid] [amount] XP once per [awardId] (which must start with the
+  /// UID): the award is recorded in `learning_history`, which the online
+  /// backup merges by ID, and `learners.xp` grows by the same amount in the
+  /// same transaction. Returns the XP added (0 if this award already
+  /// exists).
+  ///
+  /// `learners.xp` = (XP from before awards were recorded) + every award, so
+  /// two phones' XP can be merged without counting an award twice (see
+  /// `LearnerBackup`).
+  Future<int> _awardXp(
+    DatabaseExecutor txn,
+    String uid, {
+    required int amount,
+    required String awardId,
+    required String reason,
+    required String now,
+  }) async {
+    if (amount <= 0) return 0;
+    final existing = await txn.query(
+      'learning_history',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [awardId],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return 0;
+    await txn.insert('learning_history', {
+      'id': awardId,
+      'uid': uid,
+      'event_type': xpAwardEvent,
+      'entity_id': reason,
+      'event_data_json': jsonEncode({'amount': amount}),
+      'created_at': now,
+    });
+    await txn.rawUpdate(
+      'UPDATE learners SET xp = xp + ?, updated_at = ? WHERE uid = ?',
+      [amount, now, uid],
+    );
+    return amount;
+  }
+
+  /// Records one XP award (see [_awardXp]) in its own transaction.
+  Future<int> awardXp({
+    required String uid,
+    required int amount,
+    required String awardId,
+    required String reason,
+  }) async {
+    if (!awardId.startsWith('${uid}_')) {
+      throw ArgumentError.value(awardId, 'awardId', 'must start with the UID');
+    }
+    final now = clock().toUtc().toIso8601String();
+    return (await database).transaction(
+      (txn) => _awardXp(
+        txn,
+        uid,
+        amount: amount,
+        awardId: awardId,
+        reason: reason,
+        now: now,
+      ),
+    );
+  }
+
+  /// Sum of [uid]'s recorded XP awards.
+  static Future<int> recordedXpAwards(DatabaseExecutor db, String uid) async {
+    final rows = await db.query(
+      'learning_history',
+      columns: ['event_data_json'],
+      where: 'uid = ? AND event_type = ?',
+      whereArgs: [uid, xpAwardEvent],
+    );
+    var total = 0;
+    for (final row in rows) {
+      total += xpAwardAmount(row['event_data_json']);
+    }
+    return total;
+  }
+
+  /// XP that an older app version gave without recording an award: one
+  /// award per lesson completion (10), `daily_bonus_awarded` event (5) and
+  /// `weekly_bonus_awarded` event (25) that has no award with the ID this
+  /// version would have used. That XP is already in the account's total;
+  /// recording it as an award (see [recordLegacyXpAward]) lets the same
+  /// lesson, day or week earned on a newer phone count once after a merge.
+  ///
+  /// [completions] are (module reference, lesson index) pairs; [history]
+  /// holds `learning_history` rows or backup history items. Keyed by award
+  /// ID.
+  static Map<String, LegacyXpAward> unrecordedLegacyXpAwards({
+    required String uid,
+    required Iterable<({String module, Object? lessonIndex, String at})>
+    completions,
+    required Iterable<Map<String, Object?>> history,
+  }) {
+    final recorded = {
+      for (final item in history)
+        if (item['event_type'] == xpAwardEvent && item['id'] is String)
+          item['id']! as String,
+    };
+    final awards = <String, LegacyXpAward>{};
+    void add(String id, int amount, String reason, String at) {
+      if (!recorded.contains(id)) {
+        awards.putIfAbsent(
+          id,
+          () => (id: id, amount: amount, reason: reason, at: at),
+        );
+      }
+    }
+
+    for (final completion in completions) {
+      final index = completion.lessonIndex;
+      if (index is! int) continue;
+      add(
+        '${uid}_xp_lesson_${completion.module}_$index',
+        10,
+        'lesson',
+        completion.at,
+      );
+    }
+    for (final item in history) {
+      final key = item['entity_id'];
+      final at = item['created_at'];
+      if (key is! String || key.isEmpty || at is! String) continue;
+      switch (item['event_type']) {
+        case 'daily_bonus_awarded':
+          add('${uid}_xp_daily_$key', 5, 'daily_bonus', at);
+        case 'weekly_bonus_awarded':
+          add('${uid}_xp_weekly_$key', 25, 'weekly_bonus', at);
+      }
+    }
+    return awards;
+  }
+
+  /// Records [award] (see [unrecordedLegacyXpAwards]) without changing
+  /// `learners.xp`: its XP is already counted there. Does nothing when the
+  /// award exists.
+  static Future<void> recordLegacyXpAward(
+    DatabaseExecutor txn,
+    String uid,
+    LegacyXpAward award,
+  ) async {
+    await txn.insert('learning_history', {
+      'id': award.id,
+      'uid': uid,
+      'event_type': xpAwardEvent,
+      'entity_id': award.reason,
+      'event_data_json': jsonEncode({'amount': award.amount, 'legacy': true}),
+      'created_at': award.at,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  /// The amount in one award's `event_data_json`; 0 when unreadable.
+  static int xpAwardAmount(Object? eventDataJson) {
+    if (eventDataJson is! String) return 0;
+    try {
+      final data = jsonDecode(eventDataJson);
+      final amount = data is Map ? data['amount'] : null;
+      return amount is int && amount > 0 ? amount : 0;
+    } on FormatException {
+      return 0;
+    }
+  }
+
+  /// A module's reference that is the same on every phone
+  /// (`bundled_module:<key>` or `server_module:<id>`), or `local:<id>`.
+  Future<String> _moduleRef(DatabaseExecutor txn, int moduleId) async {
+    final rows = await txn.query(
+      'app_metadata',
+      columns: ['key'],
+      where: "value = ? AND (key LIKE 'bundled_module:%' OR key LIKE ?)",
+      whereArgs: ['$moduleId', '$serverModuleKeyPrefix%'],
+      limit: 1,
+    );
+    return rows.isEmpty ? 'local:$moduleId' : rows.single['key']! as String;
   }
 
   Future<int> _count(

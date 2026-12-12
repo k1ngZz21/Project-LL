@@ -206,6 +206,69 @@ void main() {
     await phone.close();
   });
 
+  test('progress on a word this phone lacks is kept for later', () async {
+    // A new phone restores before it downloads the server dictionary.
+    final phone = await _phone();
+    await phone.ensureLearner(uid: uid, email: 'maria@example.com', fullName: '');
+    final missing = {
+      'word': 'server:42',
+      'is_learned': 1,
+      'is_bookmarked': 0,
+      'updated_at': '2026-11-01T10:00:00.000Z',
+    };
+    await phone.mergeLearnerBackup(uid, {
+      'format': learnerBackupFormat,
+      'words': [missing],
+    });
+    expect(await _count(phone, 'vocabulary_progress', uid), 0);
+    expect((await phone.exportLearnerBackup(uid))['words'], [missing]);
+
+    // The word arrives with the server dictionary: the next merge places it.
+    await (await phone.database).insert('vocabulary', {
+      'source_key': 'server:42',
+      'source_file': 'server',
+      'english': 'river',
+    });
+    await phone.mergeLearnerBackup(uid, {
+      'format': learnerBackupFormat,
+      'words': [missing],
+    });
+    expect(await _count(phone, 'vocabulary_progress', uid), 1);
+    expect((await phone.exportLearnerBackup(uid))['words'], [missing]);
+    await phone.close();
+  });
+
+  test('a kept word is sent once after this phone records it', () async {
+    final phone = await _phone();
+    await phone.ensureLearner(uid: uid, email: 'maria@example.com', fullName: '');
+    await phone.mergeLearnerBackup(uid, {
+      'format': learnerBackupFormat,
+      'words': [
+        {
+          'word': 'server:42',
+          'is_learned': 1,
+          'is_bookmarked': 0,
+          'updated_at': '2026-11-01T10:00:00.000Z',
+        },
+      ],
+    });
+    final id = await (await phone.database).insert('vocabulary', {
+      'source_key': 'server:42',
+      'source_file': 'server',
+      'english': 'river',
+    });
+    await phone.setVocabularyProgress(
+      uid: uid,
+      vocabularyId: id,
+      learned: false,
+      bookmarked: true,
+    );
+    final words = (await phone.exportLearnerBackup(uid))['words']! as List;
+    expect(words, hasLength(1));
+    expect((words.single as Map)['is_bookmarked'], 1);
+    await phone.close();
+  });
+
   test('a backup from a newer app version is refused', () async {
     final phone = await _phone();
     await phone.ensureLearner(uid: uid, email: 'maria@example.com', fullName: '');
