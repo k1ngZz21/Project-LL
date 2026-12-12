@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 
@@ -691,7 +692,7 @@ class _AdminEditorState extends State<_AdminEditor> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

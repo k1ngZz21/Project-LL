@@ -63,7 +63,7 @@ No recorded pronunciation audio is bundled.
 | Cloud database | Firestore `learner_backups/{uid}`: each account's profile and progress backup, owner-only; everything else denied | `firestore.rules`, `mobile/lib/core/learner_cloud_store.dart`, `mobile/lib/core/learner_backup.dart` |
 | Classroom server | Python FastAPI app run with uvicorn, its own SQLite file | `backend/learnlite_api/` |
 | AI model | Ollama with `qwen2.5:3b`, on the classroom computer | `backend/learnlite_api/main.py` (settings `OLLAMA_*`) |
-| Web hosting options | Firebase Hosting, Vercel, Cloudflare Workers | `firebase.json`, `backend/vercel.json`, `wrangler.jsonc`, `cloudflare/worker.js` |
+| Web hosting options | Firebase Hosting (Cloudflare removed 2026-12-09, Vercel removed 2026-12-12) | `firebase.json` |
 | Android build | Gradle (Kotlin DSL), app ID `com.innobytes.learnlite` | `mobile/android/app/build.gradle.kts` |
 
 ---
@@ -82,13 +82,11 @@ No recorded pronunciation audio is bundled.
 | `mobile/lib/widgets/` | Shared buttons, cards, loaders, the drawn avatar, etc. |
 | `mobile/assets/vocabulary/` | The bundled workbook data (3 JSON files exported from the Excel workbooks). |
 | `mobile/test/`, `mobile/integration_test/` | App tests (unit/widget) and on-device account tests. |
-| `mobile/tool/` | Scripts: verify, build classroom APK, create signing key, deploy to Firebase, Cloudflare build, workbook audit. |
+| `mobile/tool/` | Scripts: verify, build classroom APK, create signing key, deploy to Firebase, workbook audit. |
 | `mobile/android/`, `mobile/ios/`, `mobile/web/` | Platform projects. iOS is not set up for Firebase (see §12). |
 | `backend/learnlite_api/` | The classroom server: `main.py` (routes, Tutor, sync), `admin_security.py` (roles, sessions, audit log), `progress_backup.py` (backup merge rules). |
 | `backend/tests/` | 15 server test files. |
-| `backend/public/` | A **prebuilt** copy of the Flutter web app, committed so Vercel and Cloudflare can serve it without building. |
 | `backend/*.py`, `backend/start_admin_server.ps1` | Admin provisioning tools and the server start script. |
-| `cloudflare/worker.js`, `wrangler.jsonc` | Cloudflare Worker that forwards the web app's API calls to the FastAPI server. |
 | `docs/` | Deployment guide, test reports, device checklist, audio recording inventory, screenshots. |
 | Root `.md` files | `README.md`, `MASTER_ROADMAP.md`, `PHASE_PROGRESS.md`, `SYSTEM_AUDIT.md`, `IMPLEMENTATION_NOTES.md`, `OWNER_ACTIONS.md`. |
 | Root `.xlsx` files | The source vocabulary workbooks. |
@@ -209,11 +207,10 @@ in the code but are removed unless `LEARNLITE_LEGACY_ROUTES=true`.
 | **Audio, pictures and PDFs on the phone** | Stored **inside the SQLite database** as BLOBs in table `local_resources` (ids `server-<id>`). Lesson URLs are rewritten to `local://resource/server-<id>` so they play offline | `learning_database.dart:257-268`, `:1115-1180` |
 | Saved offline packs and the word-list PDF | Phone SQLite table `content_packs` (PDF bytes base64 in `media_json`) | `features/auth/auth_gateway.dart:897-948` |
 | Older cached data | `SharedPreferences` (migrated into SQLite at startup) | `core/offline_content_store.dart` |
-| Learner data in a browser (web learner app) | Browser storage via SQLite-in-WebAssembly; clearing site data deletes it | `entry/web_entry.dart`; `docs/DEPLOYMENT.md` "Vercel" |
+| Learner data in a browser (web learner app) | Browser storage via SQLite-in-WebAssembly; clearing site data deletes it | `entry/web_entry.dart` |
 | Admin session secret (web) | Browser `localStorage` via `SharedPreferences` | `mobile/lib/admin/data/session_vault.dart:84-101` |
 | Server data (published content, admin accounts, sessions, audit log, learner reports, learner backups) | Server SQLite file, default `backend/data/learnlite.sqlite3`; path from `LEARNLITE_DB_PATH` | `backend/learnlite_api/main.py:57` |
 | **Uploaded audio/images/PDFs on the server** | Files on disk, default `backend/data/resources/`; path from `LEARNLITE_RESOURCE_DIR` | `main.py:62`, upload route near `main.py:3357` |
-| On Vercel | `/tmp` — temporary and per instance; data can be lost | `docs/DEPLOYMENT.md` "Limits on Vercel" |
 | Firestore | Learner backups only (`learner_backups/{uid}`); all other access denied | `firestore.rules` |
 | Bundled audio | **None.** `mobile/assets/` contains only images, an animation and 3 vocabulary JSON files | file listing of `mobile/assets/` |
 
@@ -258,8 +255,8 @@ service account use `google.auth` (comes with `firebase-admin`).
 
 **Outside services:** Firebase Authentication (Google), Ollama (local),
 Google's public signing keys (to verify tokens), and optionally Firebase
-Hosting, Vercel, Cloudflare. The Vercel web build loads CanvasKit from
-Google's CDN (`docs/DEPLOYMENT.md` "Vercel").
+Hosting. The web build loads CanvasKit from
+Google's CDN.
 
 ---
 
@@ -270,7 +267,7 @@ Google's CDN (`docs/DEPLOYMENT.md` "Vercel").
 | Android (release) | `INTERNET` only. No camera, microphone, location, storage or notification permissions. | `mobile/android/app/src/main/AndroidManifest.xml` |
 | Android (debug) | `INTERNET` and `usesCleartextTraffic="true"` (debug only) | `mobile/android/app/src/debug/AndroidManifest.xml` |
 | iOS | No usage-description keys in `Info.plist`. | `mobile/ios/Runner/Info.plist` |
-| Web | Security headers: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. No Content-Security-Policy. | `mobile/web/_headers`, `firebase.json`, `backend/vercel.json` |
+| Web | Security headers: strict Content-Security-Policy (no inline script or eval; API origin filled in at deploy), HSTS, `Permissions-Policy`, COOP, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. | `firebase.json` |
 | Server | Firebase ID token required on every non-public route; email must be verified; admin routes also need a server session and a named permission. | `backend/learnlite_api/main.py:548-570`, `admin_security.py` |
 
 ---
@@ -286,11 +283,11 @@ but see R6).
 |---|---|---|---|
 | R1 | **Sign-in tokens over plain HTTP on classroom Wi-Fi** when the APK is built with `LEARNLITE_ALLOW_LAN_HTTP=true` (the classroom build script does this). | Anyone on the same Wi-Fi can capture a learner's token (valid up to 1 hour). | `mobile/tool/build_classroom_apk.ps1:76-77`; README "Set up the AI Tutor" |
 | R2 | **Revoked tokens are accepted** until they expire, unless a service-account file is set. | A disabled account or signed-out device can still call the server for up to 1 hour. | `main.py:516-545`; OWNER_ACTIONS.md §7 says it is not active |
-| R3 | **Admin session secret in browser localStorage.** | Any script injection on the admin site could read it. It still needs a valid Firebase token for the same account. No Content-Security-Policy header is set (see §9). | `admin/data/session_vault.dart:84-101`; `admin/learnlite/learnlite_api.dart:62-63` |
+| R3 | ~~Admin session secret in browser localStorage.~~ Reduced 2026-12-12: kept in the tab's sessionStorage, and a strict Content-Security-Policy limits script injection. Script running in the page could still read it. | It still needs a valid Firebase token for the same account. | `admin/data/session_vault.dart:84-101`; `admin/learnlite/learnlite_api.dart:62-63` |
 | R4 | **Privacy text was wrong.** **Updated 2026-12-05 (`feat/hybrid-tutor`): fixed.** The Terms note, the Offline Content note and README now say progress is backed up to the account's own Firestore backup (D2 revised); progress reports are off. The privacy notice itself is still a draft awaiting the owner/DPO. | — | `features/auth/registration_screen.dart`; `features/content/offline_content_screen.dart`; README "Data and privacy"; `core/learner_cloud_store.dart` |
 | R5 | Learners cannot delete their server report or backup. | Privacy requests cannot be honoured from the app. | PHASE_PROGRESS.md Phase 12 "Open" |
 | R6 | Firebase API key restriction not confirmed. | An unrestricted key can be used by other apps against the project's Auth quota. | OWNER_ACTIONS.md §3 (owner action; I could not check the Google Cloud console) |
-| R7 | **Vercel deployment stores data in `/tmp`.** | Admin accounts, sessions, audit log, reports and backups can disappear; rate limits are per instance. | `docs/DEPLOYMENT.md` "Limits on Vercel"; `main.py:1855-1893` |
+| R7 | ~~Vercel deployment stores data in `/tmp`.~~ Closed 2026-12-12: Vercel removed. | – | `docs/DEPLOYMENT.md` |
 | R8 | Per-device rate limit uses `request.client.host`; there is no proxy-header handling in the server code. | Behind Vercel/Cloudflare, many learners may share one address bucket (60/min), or limits may not work as intended. **Not verified** — I did not run behind a proxy. | `main.py` `address_limit`; no `proxy_headers`/`X-Forwarded` handling found in `backend/` |
 | R9 | Legacy routes (server-side password login and ~30 others) are still in the code. | Safe while `LEARNLITE_LEGACY_ROUTES` is false; dangerous if someone turns it on. | `main.py:2008-2470`, `:3423-3465` |
 | R10 | Release build silently falls back to the **debug signing key** if `key.properties` is missing (prints a warning). | A debug-signed APK can be shipped by mistake and cannot be updated later by the real key. | `mobile/android/app/build.gradle.kts:55-77` |
@@ -358,9 +355,8 @@ cd mobile
 flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
 ```
 
-**Web deploys:** Firebase Hosting `mobile\tool\firebase_deploy.ps1`; Vercel and
-Cloudflare serve the committed `backend/public/` (rebuild steps in
-`docs/DEPLOYMENT.md`).
+**Web deploys:** Firebase Hosting `mobile\tool\firebase_deploy.ps1` (Vercel and
+Cloudflare removed; see `docs/DEPLOYMENT.md`).
 
 ### Test results from my run (2026-12-01)
 
@@ -385,8 +381,6 @@ Cloudflare serve the committed `backend/public/` (rebuild steps in
 | AI Tutor | Classroom PC running the FastAPI server **and** Ollama with `qwen2.5:3b`; same Wi-Fi; APK built with the PC's address; Windows firewall rule; verified account. |
 | Content sync, reports, backup, admin role check | Classroom server reachable at the build-time address; verified account. |
 | Admin website | Firebase sign-in; classroom server with `LEARNLITE_ADMIN_ROUTES=true`; a Super Admin UID set; `CORS_ORIGINS` matching the site address. |
-| Hosted web (Vercel) | Vercel project `project-ll`, root `backend`, `LEARNLITE_DB_PATH` and `LEARNLITE_RESOURCE_DIR` set; prebuilt `backend/public/`. |
-| Hosted web (Cloudflare) | Workers project `project-ll`; `LEARNLITE_API_ORIGIN` set to an https FastAPI server (empty in `wrangler.jsonc` today, so the API returns 503). |
 | Hosted web (Firebase Hosting) | `firebase login`; server must list the hosting origins in `CORS_ORIGINS`. |
 | Release signing | Upload keystore + `key.properties` outside the repo (owner must back it up — OWNER_ACTIONS.md §1). |
 | Vocabulary correctness | A fluent Subanen speaker to review entries (all pending). |

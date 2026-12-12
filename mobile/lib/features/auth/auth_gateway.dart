@@ -24,6 +24,9 @@ import '../../core/learning_database.dart';
 import '../../core/local_day.dart';
 import '../../core/offline_content_store.dart';
 import '../../core/server_content_sync.dart';
+import '../../core/privacy_notice.dart';
+import '../../core/server_notifications.dart';
+import '../../core/server_security_reports.dart';
 import '../../core/startup/startup_progress.dart';
 import '../content/content_gateway.dart';
 import '../content/local_vocabulary.dart';
@@ -70,6 +73,9 @@ class FirebaseAuthGateway
         OfflineSyncStatusGateway,
         TutorTokenProvider,
         ContentSyncProvider,
+        NotificationsProvider,
+        SecurityReportsProvider,
+        PrivacyNoticeProvider,
         LearnerActivityGateway,
         TutorStateStore,
         TutorChatStore {
@@ -141,6 +147,31 @@ class FirebaseAuthGateway
         ? _progressReport
         : null,
   );
+
+  /// Announcements from the classroom server (in-app only, no push).
+  @override
+  late final ServerNotifications notifications = ServerNotifications(
+    server: contentSync,
+  );
+
+  @override
+  String? get notificationsUid {
+    final user = firebaseAuth?.currentUser;
+    return user != null && user.emailVerified ? user.uid : null;
+  }
+
+  /// Suspected-incident reports to the classroom server, queued offline.
+  @override
+  late final ServerSecurityReports securityReports = ServerSecurityReports(
+    server: contentSync,
+  );
+
+  @override
+  String? get securityReportsUid => notificationsUid;
+
+  /// Which accounts on this phone accepted the privacy and security notice.
+  @override
+  PrivacyNoticeStore get privacyNotice => const PrivacyNoticeStore();
 
   /// The signed-in learner's summary for the classroom server (D8). Guests
   /// never reach this: sync needs a verified sign-in.
@@ -285,6 +316,7 @@ class FirebaseAuthGateway
         // Every read goes to the server, so an offline phone never mistakes
         // a stale cache for the account's backup.
         firestore.settings = const Settings(persistenceEnabled: false);
+        LearnLiteFirebase.useFirestoreEmulatorIfRequested(firestore);
         cloudStore = FirestoreLearnerCloudStore(firestore);
       } on Object catch (error) {
         appLog('LearnLite: online backup unavailable (${error.runtimeType})');
@@ -750,7 +782,9 @@ class FirebaseAuthGateway
         await user.reload();
         emailVerified = auth.currentUser?.emailVerified ?? user.emailVerified;
       } on Object catch (error) {
-        appLog('LearnLite: verification state not reloaded (${error.runtimeType})');
+        appLog(
+          'LearnLite: verification state not reloaded (${error.runtimeType})',
+        );
       }
       await deleteOnlineBackupBeforeAccount(
         store: cloudStore,

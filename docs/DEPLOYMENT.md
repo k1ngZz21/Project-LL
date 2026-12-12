@@ -83,11 +83,22 @@ revalidate and pick up a new deploy at once). To build and deploy:
 powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\firebase_deploy.ps1
 ```
 
-The script builds with `LEARNLITE_API_BASE_URL=https://project-ll-kappa.vercel.app`
-(override with `-ApiBaseUrl`) and runs
-`firebase deploy --only hosting --project learnlite-f1dd5`. It needs
+The script needs `-ApiBaseUrl https://<classroom server>` (no default: an
+HTTPS endpoint for the server is not set up yet, see above), builds with it as
+`LEARNLITE_API_BASE_URL`, writes `.firebase.deploy.json` (firebase.json with
+that address in the Content-Security-Policy), checks the build against it in
+headless Chrome (`mobile/tool/csp_check.py`; the deploy stops on a
+failure), and runs
+`firebase deploy --only hosting --project learnlite-f1dd5 --config .firebase.deploy.json`. It needs
 `firebase login`; in CI use a service-account key in
 `GOOGLE_APPLICATION_CREDENTIALS` (`firebase login:ci` tokens are deprecated).
+
+Do not run `firebase deploy` by hand for hosting. firebase.json's hosting
+predeploy hook (`mobile/tool/predeploy_guard.mjs`, needs Node, which the
+Firebase CLI already uses) stops it while the API address placeholders are
+not filled in, and stops any deploy whose `mobile/build/web` was built for a
+different API address (for example a local test build). Only
+`https://<host>` or `https://<host>:<port>` is accepted as `-ApiBaseUrl`.
 
 The hosted page calls the server cross-origin. The server must list both
 hosting origins in `CORS_ORIGINS`
@@ -95,61 +106,12 @@ hosting origins in `CORS_ORIGINS`
 or the admin, Tutor and content sync fail in the browser. Browsers block
 `http://192.168.x.x` from an HTTPS page.
 
-### Vercel
+### Vercel (removed 2026-12-12)
 
-Vercel project `project-ll` (Root Directory `backend`) runs the FastAPI
-server (`backend/pyproject.toml`, `[tool.vercel] entrypoint`) and serves the
-Flutter web build from `backend/public/` at the same address, so neither
-interface needs CORS:
-
-- `/` is the **student** interface. Its SQLite database runs in the browser
-  (`sqflite_common_ffi_web`: `sqlite3.wasm` and `sqflite_sw.js`, created in
-  `mobile/web/` by `dart run sqflite_common_ffi_web:setup`). Each browser
-  keeps its own local progress; clearing site data deletes it.
-- `/admin` is the **admin** interface (`backend/vercel.json` rewrites it to
-  `index.html`; `lib/entry/web_entry.dart` picks the interface by path).
-
-Vercel cannot run Flutter, so the build is committed prebuilt. Rebuild it
-after app changes:
-
-```powershell
-cd mobile
-flutter build web --release --dart-define=LEARNLITE_API_BASE_URL=same-origin
-robocopy build\web ..\backend\public /MIR /XD canvaskit /XF .last_build_id
-```
-
-`same-origin` makes the admin call the address it was loaded from; CanvasKit
-loads from Google's CDN, so the local `canvaskit/` folder is left out.
-`backend/vercel.json` adds the static-file security headers.
-
-Limits on Vercel (not suitable for real classroom data yet):
-
-- Storage is `/tmp` (`LEARNLITE_DB_PATH`, `LEARNLITE_RESOURCE_DIR`):
-  temporary and separate per instance. Admin sessions, content, learner
-  reports and the audit log can be lost; admins can be signed out.
-- Ollama runs on the classroom computer, which Vercel cannot reach, so the
-  AI Tutor does not work there.
-- Rate limits and the Tutor queue are kept in memory per instance.
-
-### Cloudflare
-
-Cloudflare Workers project `project-ll` (connected to this repository,
-deploy command `npx wrangler deploy`, no build command) serves the same
-prebuilt `backend/public/` bundle as static assets. `wrangler.jsonc` at the
-repository root configures it:
-
-- Page loads of `/admin` and other unknown paths return `index.html`
-  (`not_found_handling: "single-page-application"`).
-- The app's API calls match no file, so they reach `cloudflare/worker.js`,
-  which forwards them to `LEARNLITE_API_ORIGIN` (the https address of the
-  FastAPI server, for example the Vercel deployment). The browser stays on
-  one origin, so no CORS is needed. Unset, the API answers 503 and the
-  student app works offline from the browser database.
-- `backend/public/_headers` (copied from `mobile/web/_headers` by the
-  rebuild) adds the security and no-cache headers.
-
-Cloudflare cannot run the FastAPI server itself; it still runs elsewhere,
-with the Vercel limits above.
+LearnLite no longer uses Vercel. `backend/vercel.json`, the prebuilt
+`backend/public/` web copy, the `[tool.vercel]` entry and the Vercel-only
+storage check were removed. Delete the `project-ll` project in the Vercel
+dashboard so `project-ll-kappa.vercel.app` stops serving an old build.
 
 ### FastAPI
 
@@ -157,79 +119,15 @@ Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
 `admin_security.py`, run with uvicorn). It is the existing classroom server
 (roadmap decision D1), not a new framework.
 
-## 2a. AI Tutor through Cloudflare Tunnel (prepared, not live yet)
+## 2a. Cloudflare (removed 2026-12-09)
 
-The classroom computer stays the only server: FastAPI plus Ollama
-`qwen2.5:3b`, both unchanged. A named Cloudflare Tunnel (`cloudflared`, a
-Windows service that only connects outwards) gives it an HTTPS address,
-`https://tutor.<DOMAIN>`. No router port is opened and Ollama
-(`127.0.0.1:11434`) is never reachable.
-
-```
-Phone ─1─ https://tutor.<DOMAIN> ─ Cloudflare ─ tunnel ─ cloudflared ─┐
-      └2─ http://<classroom-ip>:8000 (classroom Wi-Fi) ───────────────┤
-                                       FastAPI 0.0.0.0:8000 ──────────┘
-                                       └─ Ollama 127.0.0.1:11434
-      3  neither answers: "The AI Tutor needs the Internet or the
-         classroom Wi-Fi…"; lessons, vocabulary, quizzes work offline
-```
-
-What is in place (code):
-
-- `cloudflare/tunnel/config.example.yml`: the tunnel lets through only
-  `/health`, `/ai/{status,prepare,chat,chat/stream}`,
-  `/content/{sync,progress,resources/<id>}` and `/auth/role`. Everything
-  else, every `/admin/*` route included, gets 404 at Cloudflare. The admin
-  console stays on the classroom computer.
-- The server believes `X-Forwarded-For` only from `127.0.0.1`/`::1`
-  (`LEARNLITE_TRUSTED_PROXIES`), so each learner behind the tunnel has their
-  own rate limit and Wi-Fi phones cannot choose their address.
-- `X-Request-ID`: each question is answered once (409 for a repeat).
-- `start_admin_server.ps1 -Tunnel` refuses to start without a Firebase
-  service-account key, so revoked sign-ins are refused.
-- The app tries `LEARNLITE_API_BASE_URL` (tunnel) then
-  `LEARNLITE_LAN_API_BASE_URL` (Wi-Fi) with a cached `/health` check
-  (4 s timeout, 60 s cache, 15 s after a failure), never resends a question
-  by itself, and keeps the conversation and unsent draft in SQLite
-  (`tutor_messages`, database version 4).
-
-Owner steps, in order (each needs the owner's accounts or administrator
-rights):
-
-1. Firebase console → Project settings → Service accounts → Generate new
-   private key. Save it as
-   `%LOCALAPPDATA%\learnlite_backend_data\firebase-admin.json` (not in git,
-   not in OneDrive).
-2. Administrator PowerShell, as the Windows user who ran `ollama pull`:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File backend\install_autostart.ps1 -AtStartup -Tunnel`
-   (the server then starts with Windows, before anyone signs in, as that
-   user, so the same models and data are used).
-3. Power: `powercfg /change standby-timeout-ac 0`,
-   `powercfg /change hibernate-timeout-ac 0`; Windows Update active hours
-   cover class time.
-4. A domain on Cloudflare (Cloudflare Registrar or an existing domain moved
-   to Cloudflare DNS, Free plan).
-5. Install `cloudflared` (`winget install --id Cloudflare.cloudflared`), then
-   `cloudflared tunnel login`, `cloudflared tunnel create learnlite-classroom`,
-   `cloudflared tunnel route dns learnlite-classroom tutor.<DOMAIN>`.
-6. Copy `cloudflare/tunnel/config.example.yml` to
-   `%USERPROFILE%\.cloudflared\config.yml`, fill in the tunnel ID, Windows
-   user and domain, run `cloudflared tunnel ingress validate`, then
-   `cloudflared service install` (administrator).
-7. Check from a phone on mobile data: `https://tutor.<DOMAIN>/health`
-   answers; `https://tutor.<DOMAIN>/admin/summary` is 404.
-8. Build the phone app for both addresses:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File mobile\tool\build_classroom_apk.ps1 -RemoteUrl https://tutor.<DOMAIN>`
-
-Limits: the classroom computer must be on and online (it needs Google to
-check sign-ins); it answers about one Tutor reply at a time. A phone without
-the Internet can still use the classroom Wi-Fi address while its Firebase
-sign-in token is valid (up to about an hour after it was last renewed
-online), and only while the classroom computer itself is online.
-
-Rollback: `cloudflared service uninstall` (administrator) stops all Internet
-access at once; Wi-Fi phones keep working. `install_autostart.ps1
--Uninstall` removes the start-up task.
+The Cloudflare Workers deployment (`wrangler.jsonc`, `cloudflare/worker.js`,
+`_headers`, `mobile/tool/cloudflare_build.sh`) and the Cloudflare Tunnel
+template (`cloudflare/tunnel/config.example.yml`) were removed from the
+repository. The admin runs only on the classroom computer (README,
+"Running the admin interface"). Removing the files does not delete anything
+in the Cloudflare account (Workers project, tunnel `learnlite-classroom`) or
+`%USERPROFILE%\.cloudflared` on this computer.
 
 ## 3. Offline learning mode
 

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 import 'media_field.dart';
+import 'quick_actions.dart';
 import 'review_queue.dart';
 
 enum _Filter { all, verified, pending, hidden }
@@ -13,9 +15,12 @@ enum _Filter { all, verified, pending, hidden }
 enum _Sort { newest, subanen, english }
 
 class DictionaryPage extends StatefulWidget {
-  const DictionaryPage({super.key, required this.store});
+  const DictionaryPage({super.key, required this.store, this.quickActions});
 
   final AdminStore store;
+
+  /// Shortcuts from the shell's floating button.
+  final QuickActionRequests? quickActions;
 
   @override
   State<DictionaryPage> createState() => _DictionaryPageState();
@@ -37,10 +42,19 @@ class _DictionaryPageState extends State<DictionaryPage> {
         if (mounted) s.loadDictionary();
       });
     }
+    widget.quickActions?.addListener(_onQuickAction);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onQuickAction());
+  }
+
+  /// "Add dictionary entry" from the floating button.
+  void _onQuickAction() {
+    if (!mounted || !(widget.quickActions?.take(QuickAction.newDictionaryEntry) ?? false)) return;
+    if (widget.store.can('dictionary.edit')) _openEditor();
   }
 
   @override
   void dispose() {
+    widget.quickActions?.removeListener(_onQuickAction);
     _debounce?.cancel();
     _search.dispose();
     super.dispose();
@@ -497,7 +511,7 @@ class _EntryEditorState extends State<_EntryEditor> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

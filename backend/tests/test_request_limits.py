@@ -192,6 +192,9 @@ class ErrorShapeTest(unittest.TestCase):
             firebase_project_id="learnlite-f1dd5",
             ollama_base_url="http://ollama.test",
         )
+        # The client below skips the app's startup, which creates the tables
+        # (the account status check needs them).
+        main.initialize_databases(settings.database_path)
         app = main._make_app(settings)
         app.dependency_overrides[main.get_current_uid] = lambda: "shape-test-uid"
         self.client = TestClient(app)

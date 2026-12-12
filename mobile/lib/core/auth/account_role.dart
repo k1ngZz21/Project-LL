@@ -65,15 +65,61 @@ class AccountRole {
       };
 }
 
+/// Shown when the classroom server reports that an administrator has
+/// deactivated this account. Same text as the server's message.
+const accountDeactivatedMessage =
+    'This LearnLite account has been deactivated. Contact your teacher or '
+    'the LearnLite administrator.';
+
+/// Response header the server sets on every refusal of a deactivated
+/// account (`learner_security.ACCOUNT_STATUS_HEADER`, lower case as the
+/// http package reports it).
+const accountStatusHeader = 'x-learnlite-account-status';
+
 /// Why the role could not be read. Routing then falls back to the learner
-/// view, which never needs the server.
+/// view, which never needs the server, unless [isDeactivated].
 class AccountRoleFailure implements Exception {
-  const AccountRoleFailure(this.message, {this.statusCode});
+  const AccountRoleFailure(
+    this.message, {
+    this.statusCode,
+    this.isNetwork = false,
+    this.isDeactivated = false,
+  });
   final String message;
   final int? statusCode;
 
+  /// The server refused the account because an administrator deactivated
+  /// it. The app then shows only a notice and the sign-out button.
+  final bool isDeactivated;
+
+  /// True when the server was not reached or did not answer in time (no
+  /// connection, a blocked cross-origin request in the browser, a timeout).
+  /// The account may still be an administrator; it is just not known.
+  final bool isNetwork;
+
   @override
   String toString() => message;
+}
+
+/// Why administrator access was not confirmed after sign-in
+/// ([AdminAccess.adminAccessProblem]).
+@immutable
+class AdminAccessProblem {
+  const AdminAccessProblem(
+    this.message, {
+    this.isNetwork = false,
+    this.openingDashboard = false,
+  });
+
+  /// Shown to the person signed in.
+  final String message;
+
+  /// The server was not reached; the role is unknown, not refused.
+  final bool isNetwork;
+
+  /// The role was confirmed, but the admin dashboard (its server session)
+  /// could not be opened or was ended by the server.
+  final bool openingDashboard;
 }
 
 /// Reads [AccountRole] from the classroom server with the account's Firebase
@@ -108,7 +154,10 @@ class AccountRoleClient {
     try {
       token = await idToken().timeout(timeout);
     } on TimeoutException {
-      throw const AccountRoleFailure('Signing in took too long. Check your internet connection.');
+      throw const AccountRoleFailure(
+        'Signing in took too long. Check your internet connection.',
+        isNetwork: true,
+      );
     }
     if (token == null || token.isEmpty) {
       throw const AccountRoleFailure('Sign in again.');
@@ -122,22 +171,49 @@ class AccountRoleClient {
           )
           .timeout(timeout);
     } on TimeoutException {
-      throw const AccountRoleFailure('The classroom server did not answer in time.');
+      throw const AccountRoleFailure('The classroom server did not answer in time.',
+          isNetwork: true);
     } catch (error) {
+      // In a browser this is also what a request blocked by CORS looks like:
+      // the page never sees the server's answer.
       appLog('LearnLite: role check failed (${error.runtimeType})');
-      throw const AccountRoleFailure('The classroom server could not be reached.');
+      throw const AccountRoleFailure('The classroom server could not be reached.',
+          isNetwork: true);
     }
-    if (response.statusCode == 403) {
+    final status = response.statusCode;
+    if (status == 401) {
+      throw const AccountRoleFailure(
+        'The classroom server could not confirm your sign-in. Sign out and sign in again.',
+        statusCode: 401,
+      );
+    }
+    if (status == 403 && response.headers[accountStatusHeader] == 'deactivated') {
+      throw const AccountRoleFailure(
+        accountDeactivatedMessage,
+        statusCode: 403,
+        isDeactivated: true,
+      );
+    }
+    if (status == 403) {
       throw const AccountRoleFailure('Verify your email before continuing.', statusCode: 403);
     }
-    if (response.statusCode == 404) {
+    if (status == 404) {
       // An older server without role detection: nobody is treated as admin.
       throw const AccountRoleFailure('This classroom server does not support role detection.',
           statusCode: 404);
     }
-    if (response.statusCode != 200) {
-      throw AccountRoleFailure('The classroom server refused the role check.',
-          statusCode: response.statusCode);
+    if (status == 429) {
+      throw const AccountRoleFailure('The classroom server is busy. Wait a minute and try again.',
+          statusCode: 429);
+    }
+    if (status != 200) {
+      // 503 carries a reason worth showing (for example: the server cannot
+      // reach Google to check sign-ins). Other errors get a generic message.
+      final detail = status == 503 ? _detail(response.body) : null;
+      throw AccountRoleFailure(
+        detail ?? 'The classroom server refused the role check (error $status).',
+        statusCode: status,
+      );
     }
     try {
       final decoded = jsonDecode(response.body);
@@ -146,6 +222,47 @@ class AccountRoleClient {
     } on FormatException {
       throw const AccountRoleFailure('The classroom server sent an invalid answer.');
     }
+  }
+
+  /// Records a sign-in or sign-out of this account on the classroom server
+  /// (`POST /auth/sign-in-events`). The server takes the account and the
+  /// sign-in time from the verified token, so sending the same sign-in again
+  /// changes nothing. Best effort: returns false on any problem and never
+  /// throws, so signing in or out never waits on the server.
+  Future<bool> recordSignInEvent(String kind) async {
+    if (!isConfigured || (kind != 'sign_in' && kind != 'sign_out')) return false;
+    try {
+      final token = await idToken().timeout(timeout);
+      if (token == null || token.isEmpty) return false;
+      final response = await _client
+          .post(
+            Uri.parse('$_base/auth/sign-in-events'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({'kind': kind}),
+          )
+          .timeout(timeout);
+      return response.statusCode == 200;
+    } catch (error) {
+      appLog('LearnLite: $kind record not sent (${error.runtimeType})');
+      return false;
+    }
+  }
+
+  /// The server's `detail` text, if the body is FastAPI's error shape and
+  /// the text is short enough to show.
+  static String? _detail(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      final detail = decoded is Map ? decoded['detail'] : null;
+      if (detail is String && detail.isNotEmpty && detail.length <= 300) return detail;
+    } on FormatException {
+      // Not JSON.
+    }
+    return null;
   }
 }
 
@@ -163,9 +280,24 @@ abstract final class AdminAccess {
   /// routing: the learner view opens either way.
   static final ValueNotifier<String?> roleCheckUnavailable = ValueNotifier(null);
 
+  /// Why administrator access could not be confirmed on this sign-in: the
+  /// role check failed (server unreachable, blocked, refused), the account
+  /// is a suspended administrator, or the server refused to start the admin
+  /// session. Null when there is no problem. It never grants anything: the
+  /// learner view stays open and no admin entry is shown until the server
+  /// confirms the role and starts a session. Settings shows it with
+  /// [retryAdminAccess].
+  static final ValueNotifier<AdminAccessProblem?> adminAccessProblem = ValueNotifier(null);
+
+  /// Checks the role again (and opens the admin dashboard if the server now
+  /// confirms it), or null when there is nothing to retry.
+  static Future<void> Function()? retryAdminAccess;
+
   static void clear() {
     role.value = null;
     openDashboard = null;
     roleCheckUnavailable.value = null;
+    adminAccessProblem.value = null;
+    retryAdminAccess = null;
   }
 }

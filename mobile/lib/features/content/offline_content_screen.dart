@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
@@ -128,7 +129,10 @@ class _OfflineContentScreenState extends State<OfflineContentScreen> {
       final bytes = await widget.gateway.fetchResourceBytes(
         vocabularyPdfResourceKey,
       );
-      if (share) {
+      if (share || kIsWeb) {
+        // On the web this is a download: the print route injects an inline
+        // script, which the site's Content-Security-Policy blocks
+        // (PdfExporter.webDownload).
         await Printing.sharePdf(
           bytes: bytes,
           filename: vocabularyPdfResourceKey,

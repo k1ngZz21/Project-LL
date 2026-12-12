@@ -10,15 +10,17 @@
 #   ... -AdminUids "<uid>[,<uid>]"        Super Admins (otherwise FIREBASE_ADMIN_UIDS
 #                                         or %LOCALAPPDATA%\learnlite_backend_data\admin_uids.txt)
 #   ... -BindHost 127.0.0.1               this computer only (no phones)
-#   ... -Tunnel                           also reachable through the Cloudflare
-#                                         Tunnel: refuses to start unless revoked
-#                                         Firebase sign-ins can be detected
+#   ... -RequireRevocationCheck           refuse to start unless revoked Firebase
+#                                         sign-ins can be detected (needs a
+#                                         service-account key). -Tunnel is the
+#                                         old name and still works.
 #   ... -ServiceAccount "C:\secure\x.json" Firebase service-account key (otherwise
 #                                         FIREBASE_ADMIN_CREDENTIALS or
 #                                         %LOCALAPPDATA%\learnlite_backend_data\firebase-admin.json)
 #
-# The server trusts X-Forwarded-For only from 127.0.0.1/::1 (cloudflared on
-# this computer), so phones on the Wi-Fi cannot pick their own address.
+# No reverse proxy is in front of this server, so X-Forwarded-For is never
+# trusted: rate limits and the audit log use the real connecting address.
+# Set LEARNLITE_TRUSTED_PROXIES only if a proxy on this computer is added.
 #
 # Every UID in the Super Admin list gets every permission. Add the other
 # administrators (ADMIN, ANALYST, ...) in the admin console under Security,
@@ -30,7 +32,7 @@ param(
     [switch]$Web,
     [string[]]$WebOrigins = @("http://localhost:5000", "http://127.0.0.1:5000"),
     [string]$AdminUids,
-    [switch]$Tunnel,
+    [Alias("Tunnel")][switch]$RequireRevocationCheck,
     [string]$ServiceAccount
 )
 
@@ -84,10 +86,57 @@ if ($ServiceAccount) {
 } else {
     Write-Warning "No Firebase service-account key: revoked sign-ins are accepted until they expire (up to 1 hour)."
 }
-# Reachable from the Internet: never start without revoked-token checks.
-$env:LEARNLITE_REQUIRE_REVOCATION_CHECK = if ($Tunnel) { "true" } else { "false" }
-# Only cloudflared on this computer may report the learner's address.
-if (-not $env:LEARNLITE_TRUSTED_PROXIES) { $env:LEARNLITE_TRUSTED_PROXIES = "127.0.0.1,::1" }
+$env:LEARNLITE_REQUIRE_REVOCATION_CHECK = if ($RequireRevocationCheck) { "true" } else { "false" }
+# Data folders readable only by this Windows user, SYSTEM and Administrators
+# (data_permissions.ps1): the database and uploads (LEARNLITE_DB_PATH and
+# LEARNLITE_RESOURCE_DIR, default backend\data, which otherwise inherits
+# "every local account may read and change" from the project folder), and
+# %LOCALAPPDATA%\learnlite_backend_data (keys, server log, backups). Checked
+# on every start; only permissions change.
+. (Join-Path $PSScriptRoot "data_permissions.ps1")
+$dbPath = if ($env:LEARNLITE_DB_PATH) { $env:LEARNLITE_DB_PATH } else { Join-Path $PSScriptRoot "data\learnlite.sqlite3" }
+$resourceDir = if ($env:LEARNLITE_RESOURCE_DIR) { $env:LEARNLITE_RESOURCE_DIR } else { Join-Path $PSScriptRoot "data\resources" }
+$privateFolders = @(
+    (Split-Path -Parent $dbPath),
+    $resourceDir,
+    (Join-Path $env:LOCALAPPDATA "learnlite_backend_data")
+)
+if ($env:LEARNLITE_BACKUP_DIR) { $privateFolders += $env:LEARNLITE_BACKUP_DIR }
+foreach ($folder in ($privateFolders | Select-Object -Unique)) {
+    if (-not (Test-LearnLiteFolderPrivate $folder)) {
+        Protect-LearnLiteFolder $folder
+        Write-Host "Restricted access to $folder (this user, SYSTEM, Administrators)."
+    }
+}
+Write-Host "Data folders: private to this Windows user"
+
+# Admin audit log signing key (HMAC-SHA256), kept outside the database so
+# someone who can edit the database file cannot rewrite the log and its hash
+# chain unnoticed. Created once, readable only by this Windows user. BACK IT
+# UP with the database: without it, records signed with it cannot be
+# verified any more. An existing LEARNLITE_AUDIT_HMAC_KEY is kept.
+if (-not $env:LEARNLITE_AUDIT_HMAC_KEY) {
+    $keyDir = Join-Path $env:LOCALAPPDATA "learnlite_backend_data"
+    $keyFile = Join-Path $keyDir "audit_hmac.key"
+    if (-not (Test-Path $keyFile -PathType Leaf)) {
+        New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
+        $bytes = New-Object byte[] 32
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $hex = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+        [System.IO.File]::WriteAllText($keyFile, $hex)
+        # Only this Windows user (plus SYSTEM and Administrators) may read it.
+        $null = & icacls $keyFile /inheritance:r /grant:r "$($env:USERNAME):F" "SYSTEM:F" "*S-1-5-32-544:F"
+        if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to $keyFile." }
+        Write-Host "Created the audit log signing key: $keyFile (back it up with the database)."
+    }
+    $auditKey = ([System.IO.File]::ReadAllText($keyFile)).Trim()
+    if ($auditKey -notmatch '^[0-9a-f]{64}$') {
+        throw "The audit log signing key in $keyFile is damaged. Restore it from your backup."
+    }
+    $env:LEARNLITE_AUDIT_HMAC_KEY = $auditKey
+}
+Write-Host "Admin audit log signing: on"
 if ($Web) {
     foreach ($origin in $WebOrigins) {
         if ($origin -eq "*" -or $origin -notmatch '^https?://[A-Za-z0-9.\-]+(:\d+)?$') {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 
@@ -80,7 +81,7 @@ class _ReviewQueueState extends State<ReviewQueue> {
       _verified++;
       _next();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

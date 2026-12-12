@@ -10,6 +10,7 @@ Run from the `backend` folder:  python -m unittest discover -s tests -v
 """
 
 import sqlite3
+import time
 import tempfile
 import unittest
 from contextlib import closing
@@ -35,7 +36,8 @@ ACCOUNTS = {
 def _claims(token: str) -> dict:
     if token not in ACCOUNTS:
         raise ValueError("bad token")
-    return ACCOUNTS[token]
+    # A fresh sign-in, as after typing the password (admin sessions need one).
+    return {"auth_time": int(time.time()), **ACCOUNTS[token]}
 
 
 def _bearer(token: str) -> dict:
@@ -231,10 +233,10 @@ class SharedLoginTest(unittest.TestCase):
         response = self.client.post(
             "/admin/resources",
             headers=headers,
-            files={"file": ("tone.mp3", b"\x00" * (1024 * 1024 + 10), "audio/mpeg")},
+            files={"file": ("tone.mp3", b"ID3" + b"\x00" * (1024 * 1024 + 10), "audio/mpeg")},
             data={"title": "Tone"},
         )
-        self.assertNotEqual(response.status_code, 413, response.text)
+        self.assertEqual(response.status_code, 201, response.text)
 
 
 if __name__ == "__main__":

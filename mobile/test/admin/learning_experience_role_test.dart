@@ -74,14 +74,20 @@ void main() {
     expect(find.text('Learner dashboard'), findsOneWidget);
     expect(find.byType(AdminShell), findsNothing);
     expect(server.to('POST', '/admin/sessions'), isEmpty);
-    expect(requests, hasLength(1));
-    final request = requests.single;
-    expect(request.url.toString(), isNot(contains('experience')));
-    expect(request.body, isNot(contains('experience')));
+    // The role check, then the best-effort sign-in record. Neither sends
+    // the learning experience.
     expect(
-      request.headers.keys.where((k) => k.contains('experience')),
-      isEmpty,
+      requests.map((r) => r.url.path),
+      ['/auth/role', '/auth/sign-in-events'],
     );
+    for (final request in requests) {
+      expect(request.url.toString(), isNot(contains('experience')));
+      expect(request.body, isNot(contains('experience')));
+      expect(
+        request.headers.keys.where((k) => k.contains('experience')),
+        isEmpty,
+      );
+    }
     expect(controller.experience, LearningExperience.easy);
 
     await tester.pumpWidget(const SizedBox());

@@ -25,16 +25,20 @@
 #                       stored), so this user's Ollama models
 #                       (%USERPROFILE%\.ollama) and server data
 #                       (%LOCALAPPDATA%\learnlite_backend_data) are used.
-#                       Needed for the Cloudflare Tunnel, which runs as a
-#                       service from boot.
-#   ... -Tunnel         passes -Tunnel to start_admin_server.ps1 (refuses to
-#                       start without a Firebase service-account key)
+#   ... -RequireRevocationCheck
+#                       passes -RequireRevocationCheck to start_admin_server.ps1
+#                       (refuses to start without a Firebase service-account
+#                       key). -Tunnel is the old name and still works.
+#   ... -Web            passes -Web to start_admin_server.ps1, so the admin run
+#                       on this computer (flutter run -d chrome --web-port 5000,
+#                       http://localhost:5000) may call the server (CORS)
 param(
     [int]$Port = 8000,
     [switch]$SetNetworkPrivate,
     [switch]$Uninstall,
     [switch]$AtStartup,
-    [switch]$Tunnel
+    [Alias("Tunnel")][switch]$RequireRevocationCheck,
+    [switch]$Web
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,7 +73,8 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 # 1. Scheduled task for the signed-in user (no administrator rights needed).
 $serverArgs = "-Port $Port"
-if ($Tunnel) { $serverArgs += " -Tunnel" }
+if ($RequireRevocationCheck) { $serverArgs += " -RequireRevocationCheck" }
+if ($Web) { $serverArgs += " -Web" }
 $command = "& '$($startScript.Replace("'", "''"))' $serverArgs *>&1 | " +
     "Out-File -Append -Encoding utf8 -FilePath '$($logFile.Replace("'", "''"))'"
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `

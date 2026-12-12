@@ -304,16 +304,24 @@ two Admin accounts):
 
    ```powershell
    cd mobile
-   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    # or a release build, served locally:
-   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    py -3 -m http.server 5000 --bind 127.0.0.1 --directory build\web
    ```
+
+   `LEARNLITE_INTERFACE=admin` opens the admin at `http://localhost:5000/`
+   (without it the web app shows the admin only at `/admin`). The admin runs
+   entirely on this computer: no Cloudflare Tunnel or hosted site is involved.
+   Port 5000 matters: `-Web` allows only `http://localhost:5000` and
+   `http://127.0.0.1:5000`. If the server starts by itself (scheduled task
+   from `install_autostart.ps1`), install it with `-Web` so the task allows
+   these origins too.
 
    The Firebase Web app options are built in (`firebase_options.dart`); no
    `--dart-define` is needed for Firebase. If you set `CORS_ORIGINS` yourself
    instead of `-Web`, allow `http://localhost:5000`. Deployment options
-   (classroom, Firebase Hosting, Vercel) are in
+   (classroom, Firebase Hosting) are in
    [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Admin tests run with the rest: `flutter test` (`test/admin/`). The migration
@@ -358,8 +366,19 @@ cd backend
   account's records from the phone. Other accounts on the phone and the
   lessons stay. Data a classroom server stored earlier (progress reports
   made before this release) must be removed by its administrator.
-- The privacy notice is a draft awaiting review:
+- Learners read and accept a plain-facts privacy and security notice before
+  the learner view opens (Settings > Privacy and security notice). Its legal
+  wording is a draft awaiting review:
   [docs/PRIVACY_NOTICE_DRAFT.md](docs/PRIVACY_NOTICE_DRAFT.md).
+- **Security reports:** Settings > Report a security problem. Reports are
+  queued offline and reviewed by administrators on the console's Incidents
+  page, with learner sign-ins, refused requests and suspicious-activity
+  flags.
+- **Server database backup:** `python backend\backup_db.py backup` (verified
+  copy), `restore-test`, `restore`; `backend\install_backup_task.ps1`
+  schedules a daily backup.
+- Security requirements, evidence and open owner actions:
+  [docs/SECURITY_CHECKLIST.md](docs/SECURITY_CHECKLIST.md).
 
 ## Limitations
 

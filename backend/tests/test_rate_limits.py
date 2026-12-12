@@ -70,6 +70,9 @@ class BridgeRateLimitTest(unittest.TestCase):
             ollama_base_url="http://ollama.test",
             **limits,
         )
+        # Requests below are sent without the app's startup, so the tables it
+        # would create are made here (the account status check needs them).
+        main.initialize_databases(settings.database_path)
         app = main._make_app(settings)
         if signed_in:
             app.dependency_overrides[main.get_current_uid] = lambda: self.uid

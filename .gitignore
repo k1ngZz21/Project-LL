@@ -9,6 +9,8 @@ firebase-debug.*.log*
 
 # Firebase cache
 .firebase/
+# Written by mobile/tool/firebase_deploy.ps1 (firebase.json with the API address).
+.firebase.deploy.json
 
 # Firebase config
 

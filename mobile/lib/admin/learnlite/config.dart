@@ -35,9 +35,8 @@ class LearnLiteConfig {
   static const _apiBaseUrl = String.fromEnvironment('LEARNLITE_API_BASE_URL');
 
   /// `LEARNLITE_API_BASE_URL=same-origin` makes a web build call the server
-  /// it was loaded from (for example the admin served next to the API on
-  /// Vercel), so one build works on every Preview and Production address
-  /// without CORS. Native builds have no page origin and treat it as unset.
+  /// it was loaded from (for example the admin served by the classroom
+  /// server itself), so one build works on any address without CORS. Native builds have no page origin and treat it as unset.
   static const sameOrigin = 'same-origin';
 
   /// [webDefault] is used on the web when nothing is defined: the admin

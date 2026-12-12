@@ -8,7 +8,7 @@ enum PdfSaveOutcome {
   savedToDownloads,
 
   /// Handed to the system print dialog, which offers "Save as PDF". Used
-  /// where no Downloads folder is available (web, desktop).
+  /// where no Downloads folder is available (desktop).
   openedPrintDialog,
 
   /// The learner closed the save picker without saving.
@@ -30,8 +30,14 @@ class PdfExporter {
   static const _channel = MethodChannel('learnlite/files');
 
   /// Android: a real file in Downloads (MainActivity, no permission needed).
+  /// Web: a browser download (see [webDownload]).
   /// Elsewhere: the print dialog, whose "Save as PDF" is the save path.
   Future<PdfSaveResult> save(Uint8List bytes, String filename) async {
+    if (kIsWeb) {
+      return await webDownload(bytes, filename)
+          ? PdfSaveResult(PdfSaveOutcome.savedToDownloads, savedName: filename)
+          : const PdfSaveResult(PdfSaveOutcome.cancelled);
+    }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       final savedName = await _channel.invokeMethod<String>('saveToDownloads', {
         'bytes': bytes,
@@ -48,6 +54,14 @@ class PdfExporter {
     await Printing.layoutPdf(name: filename, onLayout: (_) async => bytes);
     return const PdfSaveResult(PdfSaveOutcome.openedPrintDialog);
   }
+
+  /// Web only: the browser downloads the PDF (a blob link). The print
+  /// dialog route ([Printing.layoutPdf]) is not used on the web because it
+  /// injects an inline script into the page, which the site's
+  /// Content-Security-Policy (firebase.json) blocks. The downloaded file
+  /// opens in the browser's PDF viewer, which can print it.
+  static Future<bool> webDownload(Uint8List bytes, String filename) =>
+      Printing.sharePdf(bytes: bytes, filename: filename);
 
   /// Opens the system share sheet with the PDF as a file. The printing
   /// plugin writes it to the app cache and shares it through its own

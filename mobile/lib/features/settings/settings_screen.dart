@@ -6,7 +6,12 @@ import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
 import '../../core/learning_experience/experience_strings.dart';
 import '../../core/learning_experience/learning_experience.dart';
+import '../../core/privacy_notice.dart';
+import '../../core/server_security_reports.dart';
 import '../../core/user_message.dart';
+import '../../widgets/decorative_border.dart';
+import '../privacy/privacy_notice_screen.dart';
+import 'security_report_screen.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/icon_badge.dart';
@@ -186,6 +191,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  String? get _reportsUid => switch (widget.gateway) {
+    final SecurityReportsProvider provider => provider.securityReportsUid,
+    _ => null,
+  };
+
+  Future<void> _openSecurityReport() async {
+    final gateway = widget.gateway;
+    final uid = _reportsUid;
+    if (gateway is! SecurityReportsProvider || uid == null) return;
+    final reports = (gateway as SecurityReportsProvider).securityReports;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const TrText('Report a security problem'),
+            bottom: weaveAppBarBottom,
+          ),
+          body: SafeArea(
+            child: SecurityReportScreen(reports: reports, uid: uid),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPrivacyNotice() async {
+    final gateway = widget.gateway;
+    final store = gateway is PrivacyNoticeProvider
+        ? (gateway as PrivacyNoticeProvider).privacyNotice
+        : const PrivacyNoticeStore();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const TrText('Privacy and security'),
+            bottom: weaveAppBarBottom,
+          ),
+          body: SafeArea(
+            child: PrivacyNoticeScreen(uid: _reportsUid, store: store),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListView(
     keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -277,6 +327,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: widget.accountEmail == null || _isSendingReset
                           ? null
                           : _sendPasswordReset,
+                    ),
+                    if (_reportsUid != null) ...[
+                      const Divider(indent: 70),
+                      _SettingsRow(
+                        key: const ValueKey('settings-security-report'),
+                        icon: Icons.report_gmailerrorred_rounded,
+                        tone: IconBadgeTone.gold,
+                        label: 'Report a security problem',
+                        onTap: _openSecurityReport,
+                      ),
+                    ],
+                    const Divider(indent: 70),
+                    _SettingsRow(
+                      key: const ValueKey('settings-privacy-notice'),
+                      icon: Icons.privacy_tip_outlined,
+                      label: 'Privacy and security notice',
+                      onTap: _openPrivacyNotice,
                     ),
                     if (widget.accountEmail != null) ...[
                       const Divider(indent: 70),
@@ -436,6 +503,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onPressed: () =>
                               AdminAccess.roleCheckUnavailable.value = null,
                         ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              ValueListenableBuilder<AdminAccessProblem?>(
+                valueListenable: AdminAccess.adminAccessProblem,
+                builder: (context, problem, _) {
+                  if (problem == null) return const SizedBox.shrink();
+                  final retry = AdminAccess.retryAdminAccess;
+                  final text = problem.openingDashboard
+                      ? context.tr(
+                          'The admin dashboard could not be opened: {reason}',
+                          {'reason': context.tr(problem.message)},
+                        )
+                      : context.tr(
+                          'Account role not checked: {reason} Lessons '
+                          'still work offline.',
+                          {'reason': context.tr(problem.message)},
+                        );
+                  return Container(
+                    key: const ValueKey('settings-admin-access-problem'),
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 24),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.creamSecondary.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 18,
+                              color: AppColors.inkSoft,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                text,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (retry != null)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              key: const ValueKey(
+                                'settings-admin-access-retry',
+                              ),
+                              onPressed: () {
+                                Navigator.of(context)
+                                    .popUntil((route) => route.isFirst);
+                                retry();
+                              },
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: const TrText('Check again'),
+                            ),
+                          ),
                       ],
                     ),
                   );

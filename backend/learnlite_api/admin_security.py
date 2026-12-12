@@ -77,6 +77,10 @@ PERMISSIONS: dict[str, tuple[str, bool]] = {
     "security.view": ("Open the Security Center", True),
     "security.configure": ("Change security settings", False),
     "learners.view": ("See learners' progress reports and class reports", True),
+    "learners.manage": ("Deactivate and reactivate learner accounts", False),
+    "incidents.view": ("Read security reports sent by learners", True),
+    "incidents.manage": ("Review and close security reports sent by learners", False),
+    "notifications.send": ("Send and withdraw in-app announcements to learners", False),
 }
 ALL_PERMISSIONS = frozenset(PERMISSIONS)
 READ_ONLY_PERMISSIONS = frozenset(p for p, (_, ro) in PERMISSIONS.items() if ro)
@@ -95,6 +99,7 @@ ROLES: dict[str, tuple[str, frozenset[str]]] = {
         frozenset({
             "dashboard.view", "modules.view", "modules.edit", "modules.publish",
             "dictionary.view", "dictionary.edit", "resources.upload",
+            "notifications.send",
         }),
     ),
     "MODERATOR": (
@@ -102,6 +107,7 @@ ROLES: dict[str, tuple[str, frozenset[str]]] = {
         frozenset({
             "dashboard.view", "modules.view", "dictionary.view",
             "dictionary.verify", "dictionary.hide",
+            "incidents.view", "incidents.manage",
         }),
     ),
     "ANALYST": (
@@ -115,11 +121,29 @@ ROLES: dict[str, tuple[str, frozenset[str]]] = {
 # only once, so these are granted once more to roles that list them by
 # default, on servers seeded before they existed. Each is granted at most
 # once per role, so a Super Admin can still remove it for good.
-ADDED_PERMISSIONS = frozenset({"learners.view"})
+ADDED_PERMISSIONS = frozenset({
+    "learners.view",
+    "learners.manage",
+    "incidents.view",
+    "incidents.manage",
+    "notifications.send",
+})
 CRITICAL_ROLES = frozenset({"SUPER_ADMIN", "ADMIN"})
 READ_ONLY_ROLES = frozenset({"ANALYST"})
 
 SESSION_HEADER = "X-Admin-Session"
+# Response header that tells the app why a request was refused, where the
+# status code alone is ambiguous (several kinds of 401).
+ERROR_CODE_HEADER = "X-LearnLite-Error"
+REAUTH_REQUIRED_CODE = "reauth_required"
+REAUTH_REQUIRED = (
+    "For your security, confirm your password to open the admin dashboard."
+)
+# Longest time since the Firebase sign-in (the token's auth_time) at which
+# an admin session may start. A stolen ID token (valid for an hour) then
+# cannot be turned into a 12-hour admin session unless it is minutes old.
+DEFAULT_REAUTH_SECONDS = 300
+REAUTH_SECONDS_LIMITS = (60, 3600)
 UID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 GENESIS_HASH = "0" * 64
 
@@ -478,7 +502,10 @@ class AdminSecurity:
         bootstrap_uids: frozenset[str],
         audit_key: str | None,
         connect: Callable[[Path], sqlite3.Connection],
+        reauth_seconds: int = DEFAULT_REAUTH_SECONDS,
     ) -> None:
+        low, high = REAUTH_SECONDS_LIMITS
+        self.reauth_seconds = min(max(int(reauth_seconds), low), high)
         self.path = database_path
         self.bootstrap_uids = bootstrap_uids
         self.key = audit_key.encode() if audit_key else None
@@ -724,6 +751,16 @@ class AdminSecurity:
             )
             return None, row["public_id"]
 
+    def _recent_sign_in(self, claims: dict[str, Any], now: datetime) -> bool:
+        """True when the Firebase sign-in behind the token (auth_time, which
+        Google signs) happened within reauth_seconds. A missing or malformed
+        claim counts as old. A little clock skew into the future is allowed."""
+        auth_time = claims.get("auth_time")
+        if isinstance(auth_time, bool) or not isinstance(auth_time, (int, float)):
+            return False
+        age = now.timestamp() - float(auth_time)
+        return -300 <= age <= self.reauth_seconds
+
     def require(self, context: Callable[..., AdminContext], permission: str) -> Callable[..., AdminContext]:
         if permission not in ALL_PERMISSIONS:
             raise ValueError(f"Unknown permission {permission}")
@@ -823,9 +860,20 @@ class AdminSecurity:
         def start_session(request: Request, uid: str = Depends(current_uid)) -> dict[str, Any]:
             claims = getattr(request.state, "firebase_claims", None) or {}
             email = claims.get("email")
+            now = _now()
+            if not self._recent_sign_in(claims, now):
+                self.record(
+                    request, actor_uid=uid, actor_roles=[], action="session.denied",
+                    target_type="admin", target_id=uid, outcome="denied",
+                    detail={"reason": "stale_sign_in"},
+                )
+                raise HTTPException(
+                    status_code=401,
+                    detail=REAUTH_REQUIRED,
+                    headers={ERROR_CODE_HEADER: REAUTH_REQUIRED_CODE},
+                )
             secret = secrets.token_urlsafe(32)
             public_id = secrets.token_hex(12)
-            now = _now()
             with self.tx() as connection:
                 if uid in self.bootstrap_uids:
                     connection.execute(

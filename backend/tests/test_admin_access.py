@@ -8,6 +8,7 @@ Run from the `backend` folder:  python -m unittest discover -s tests -v
 """
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,7 +44,8 @@ def _claims(token: str) -> dict:
     }
     if token not in table:
         raise ValueError("bad token")
-    return table[token]
+    # A fresh sign-in, as after typing the password (admin sessions need one).
+    return {"auth_time": int(time.time()), **table[token]}
 
 
 class AdminAccessTest(unittest.TestCase):

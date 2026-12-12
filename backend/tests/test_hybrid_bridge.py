@@ -167,10 +167,20 @@ class TrustedProxyTest(_BridgeTest):
             pass
         return asyncio.run(run())
 
-    def test_tunnel_clients_get_their_own_limit(self) -> None:
-        # cloudflared connects from 127.0.0.1 and passes Cloudflare's
-        # X-Forwarded-For; each learner is limited separately.
+    def test_default_ignores_forwarded_addresses_even_from_this_computer(self) -> None:
+        # No proxy is configured by default, so a program on the server PC
+        # cannot pick an address to dodge the limit or mislead the audit log.
         app = self._app(signed_in=False, tutor_ip_requests_per_minute=2)
+        self.assertEqual(app.state.settings.trusted_proxies, ())
+        codes = self._codes(app, "127.0.0.1", ["203.0.113.5", "198.51.100.7", "192.0.2.9"])
+        self.assertEqual(codes, [401, 401, 429])
+
+    def test_proxy_clients_get_their_own_limit(self) -> None:
+        # A configured local proxy connects from 127.0.0.1 and passes
+        # X-Forwarded-For; each client is limited separately.
+        app = self._app(
+            signed_in=False, tutor_ip_requests_per_minute=2, trusted_proxies=("127.0.0.1", "::1")
+        )
         codes = self._codes(
             app,
             "127.0.0.1",
@@ -178,10 +188,12 @@ class TrustedProxyTest(_BridgeTest):
         )
         self.assertEqual(codes, [401, 401, 401, 401, 429])
 
-    def test_spoofed_entries_before_cloudflare_are_ignored(self) -> None:
-        # A client may send its own X-Forwarded-For; Cloudflare appends the
+    def test_spoofed_entries_before_the_proxy_are_ignored(self) -> None:
+        # A client may send its own X-Forwarded-For; the proxy appends the
         # real address, which is the one used.
-        app = self._app(signed_in=False, tutor_ip_requests_per_minute=2)
+        app = self._app(
+            signed_in=False, tutor_ip_requests_per_minute=2, trusted_proxies=("127.0.0.1", "::1")
+        )
         codes = self._codes(
             app,
             "127.0.0.1",

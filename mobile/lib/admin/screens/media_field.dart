@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
 import '../platform/file_chooser.dart';
@@ -71,7 +72,7 @@ class _MediaFieldState extends State<MediaField> {
       setState(() => _name = resource.name);
       widget.onChanged(resource.url);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = plainErrorText(e));
     } finally {
       if (mounted) setState(() => _uploading = false);
     }

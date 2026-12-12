@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import admin_security
+from . import learner_security
 from . import online_provider as online
 from .ollama_service import OllamaSupervisor
 
@@ -49,6 +50,36 @@ ALLOWED_RESOURCE_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+
+
+def _matches_file_type(suffix: str, content: bytes) -> bool:
+    """True when the file starts with the signature its extension promises.
+
+    Uploads are served back with the media type of their extension, so a
+    renamed file (for example HTML saved as .png) is refused here instead of
+    being stored under a type it does not have.
+    """
+    head = content[:16]
+    if suffix == ".pdf":
+        return head.startswith(b"%PDF-")
+    if suffix == ".mp3":
+        # An ID3 tag, or straight into an MPEG audio frame (11 sync bits).
+        return head.startswith(b"ID3") or (
+            len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+        )
+    if suffix == ".wav":
+        return head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    if suffix == ".webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if suffix == ".m4a":
+        return head[4:8] == b"ftyp"
+    if suffix == ".ogg":
+        return head.startswith(b"OggS")
+    if suffix == ".png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if suffix in {".jpg", ".jpeg"}:
+        return head.startswith(b"\xff\xd8\xff")
+    return False
 
 
 @dataclass(frozen=True)
@@ -170,6 +201,34 @@ class Settings:
     tutor_ip_requests_per_minute: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_IP_PER_MINUTE", "60"))
     )
+    # Seconds since the Firebase sign-in within which an admin session may
+    # start (admin_security.py); clamped to 60..3600.
+    admin_reauth_seconds: int = field(
+        default_factory=lambda: int(
+            os.getenv("LEARNLITE_ADMIN_REAUTH_SECONDS", str(admin_security.DEFAULT_REAUTH_SECONDS))
+        )
+    )
+    # Requests per minute from one address to the admin routes (/admin/*).
+    # Generous for people using the console; it slows bulk downloading with
+    # a stolen session. 0 turns it off.
+    admin_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_ADMIN_PER_MINUTE", "300"))
+    )
+    # Requests per minute from one learner account to the signed-in learner
+    # routes (sync, media, reports, certificates; the Tutor has its own,
+    # lower limits). Counted per account, not per address: a whole class can
+    # reach the server from one address (school network, tunnel), and one
+    # busy address must not lock the others out. A content sync downloads
+    # many files, so the default matches the media limit. 0 turns it off.
+    learner_requests_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_LEARNER_PER_MINUTE", "600"))
+    )
+    # Checks per minute from one address on the legacy, signed-out
+    # /auth/username-availability route (only served with
+    # LEARNLITE_LEGACY_ROUTES). Slows listing which usernames exist.
+    username_checks_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("LEARNLITE_USERNAME_CHECKS_PER_MINUTE", "30"))
+    )
     tutor_max_concurrent: int = field(
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_MAX_CONCURRENT", "2"))
     )
@@ -194,13 +253,14 @@ class Settings:
         default_factory=lambda: int(os.getenv("LEARNLITE_TUTOR_HISTORY_CHARS", "6000"))
     )
     # Peers allowed to tell the server the real client address in
-    # X-Forwarded-For: only the local Cloudflare Tunnel connector (cloudflared
-    # on this computer). Phones on the classroom network connect directly and
-    # can never set their own address. Empty: forwarded headers are ignored.
+    # X-Forwarded-For. Empty by default: no reverse proxy runs in front of
+    # the server, so forwarded headers are ignored and nobody, not even a
+    # program on this computer, can fake the address the rate limits and
+    # the audit log see. List a proxy here only if one is added.
     trusted_proxies: tuple[str, ...] = field(
         default_factory=lambda: tuple(
             item.strip()
-            for item in os.getenv("LEARNLITE_TRUSTED_PROXIES", "127.0.0.1,::1").split(",")
+            for item in os.getenv("LEARNLITE_TRUSTED_PROXIES", "").split(",")
             if item.strip()
         )
     )
@@ -209,6 +269,15 @@ class Settings:
     # from the Internet through the tunnel.
     require_revocation_check: bool = field(
         default_factory=lambda: os.getenv("LEARNLITE_REQUIRE_REVOCATION_CHECK", "false").lower()
+        in {"1", "true", "yes"}
+    )
+    # Local testing only: accept sign-ins from the Firebase Auth emulator
+    # named in FIREBASE_AUTH_EMULATOR_HOST. Emulator tokens are NOT signed,
+    # so the server refuses to start with that variable set unless this is
+    # on, and then only for an emulator on this computer
+    # (_check_auth_emulator).
+    allow_auth_emulator: bool = field(
+        default_factory=lambda: os.getenv("LEARNLITE_ALLOW_AUTH_EMULATOR", "false").lower()
         in {"1", "true", "yes"}
     )
     # Optional online Tutor through an OmniRoute gateway on this computer
@@ -307,6 +376,18 @@ class QuizQuestionInput(BaseModel):
     def answer_index_exists(self) -> "QuizQuestionInput":
         if self.correct_answer_index >= len(self.choices):
             raise ValueError("The correct answer index must refer to a choice.")
+        # Incomplete or duplicate choices would make the question unfair to
+        # grade (two identical answers, or a blank one).
+        seen: set[str] = set()
+        for choice in self.choices:
+            text = " ".join(choice.split())
+            if not text or len(text) > 300:
+                raise ValueError("Each answer choice needs 1 to 300 characters.")
+            if text.casefold() in seen:
+                raise ValueError("A question cannot have the same answer choice twice.")
+            seen.add(text.casefold())
+        if self.explanation is not None and not self.explanation:
+            self.explanation = None
         return self
 
 
@@ -323,6 +404,16 @@ class LessonInput(BaseModel):
     keywords: list[str] = Field(default_factory=list, max_length=30)
     quiz: list[QuizQuestionInput] = Field(default_factory=list, max_length=100)
 
+    @model_validator(mode="after")
+    def questions_are_unique(self) -> "LessonInput":
+        seen: set[str] = set()
+        for question in self.quiz:
+            key = " ".join(question.question.split()).casefold()
+            if key in seen:
+                raise ValueError("A lesson cannot have the same quiz question twice.")
+            seen.add(key)
+        return self
+
 
 class ModuleInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -330,6 +421,9 @@ class ModuleInput(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     description: str = Field(min_length=1, max_length=4000)
     lessons: list[LessonInput] = Field(min_length=1, max_length=500)
+    # The module's updated_at when the admin opened it. When sent, a save over
+    # someone else's newer change is refused (409) instead of overwriting it.
+    expected_updated_at: str | None = Field(default=None, max_length=64)
 
 
 class PublicationUpdate(BaseModel):
@@ -531,6 +625,14 @@ def initialize_db(path: Path) -> None:
         connection.executescript(SCHEMA)
 
 
+def initialize_databases(path: Path) -> None:
+    """Every table the server uses, in dependency order. Run at startup;
+    never drops or rewrites existing data."""
+    initialize_db(path)
+    admin_security.initialize(path)
+    learner_security.initialize(path)
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -585,6 +687,60 @@ def firebase_auth(settings: Settings) -> Any:
     return auth
 
 
+AUTH_EMULATOR_REFUSED = (
+    "Sign-in checks are off: FIREBASE_AUTH_EMULATOR_HOST is set on the "
+    "server. Remove it, or set LEARNLITE_ALLOW_AUTH_EMULATOR for local tests."
+)
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+def _auth_emulator_host() -> str:
+    """FIREBASE_AUTH_EMULATOR_HOST, read when used (as Firebase Admin does)."""
+    return os.getenv("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
+
+
+def _check_auth_emulator(settings: Settings) -> None:
+    """Refuses to start when Firebase Admin would accept unsigned tokens.
+
+    With FIREBASE_AUTH_EMULATOR_HOST set, Firebase Admin verifies ID tokens
+    without checking their signature, so anyone could sign in as anyone.
+    That is allowed only for local tests: LEARNLITE_ALLOW_AUTH_EMULATOR on,
+    the emulator on this computer, and not in the Internet setup
+    (LEARNLITE_REQUIRE_REVOCATION_CHECK)."""
+    host = _auth_emulator_host()
+    if not host:
+        if settings.allow_auth_emulator:
+            logger.warning(
+                "LEARNLITE_ALLOW_AUTH_EMULATOR is on but FIREBASE_AUTH_EMULATOR_HOST "
+                "is not set; real Firebase sign-ins are checked as usual."
+            )
+        return
+    problem = None
+    if not settings.allow_auth_emulator:
+        problem = (
+            "FIREBASE_AUTH_EMULATOR_HOST is set, so Firebase Admin would accept "
+            "unsigned sign-in tokens. Remove it (production) or also set "
+            "LEARNLITE_ALLOW_AUTH_EMULATOR=true (local tests only)."
+        )
+    elif host.rpartition(":")[0] not in LOOPBACK_HOSTS:
+        problem = (
+            "FIREBASE_AUTH_EMULATOR_HOST must name an emulator on this computer "
+            "(127.0.0.1:<port> or localhost:<port>)."
+        )
+    elif settings.require_revocation_check:
+        problem = (
+            "The Firebase Auth emulator cannot be used with "
+            "LEARNLITE_REQUIRE_REVOCATION_CHECK (the Internet setup)."
+        )
+    if problem:
+        logger.error(problem)
+        raise RuntimeError(problem)
+    logger.warning(
+        "TEST MODE: sign-ins come from the Firebase Auth emulator at %s and are "
+        "not signed. Never use this server with real learners.", host
+    )
+
+
 def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     """Verifies a Firebase ID token and returns its claims.
 
@@ -594,6 +750,12 @@ def verify_firebase_token(settings: Settings, token: str) -> dict[str, Any]:
     public signing keys instead: signature, audience (the Firebase project),
     issuer, expiry and subject. Raises ValueError for an invalid token.
     """
+    if _auth_emulator_host():
+        # Firebase Admin reads FIREBASE_AUTH_EMULATOR_HOST itself and then
+        # skips the signature check. Never let that happen by accident.
+        if not settings.allow_auth_emulator:
+            raise HTTPException(status_code=503, detail=AUTH_EMULATOR_REFUSED)
+        return firebase_auth(settings).verify_id_token(token, check_revoked=True)
     if settings.firebase_admin_credentials:
         return firebase_auth(settings).verify_id_token(token, check_revoked=True)
 
@@ -648,6 +810,18 @@ def _is_sign_in_service_unreachable(error: Exception) -> bool:
     )
 
 
+def _firebase_account_refusal(error: Exception) -> tuple[bool, bool]:
+    """(account disabled, token revoked) for a Firebase Admin error."""
+    try:
+        from firebase_admin import auth as firebase_admin_auth
+    except ImportError:  # pragma: no cover - firebase-admin is a requirement
+        return False, False
+    return (
+        isinstance(error, firebase_admin_auth.UserDisabledError),
+        isinstance(error, firebase_admin_auth.RevokedIdTokenError),
+    )
+
+
 def get_current_uid(request: Request) -> str:
     settings: Settings = request.app.state.settings
     if not settings.firebase_enabled:
@@ -661,6 +835,15 @@ def get_current_uid(request: Request) -> str:
     except HTTPException:
         raise
     except Exception as error:
+        # A disabled Firebase account (deactivated learner) or a revoked
+        # token: only detected with a service-account file (check_revoked).
+        disabled, revoked = _firebase_account_refusal(error)
+        if disabled:
+            raise learner_security.deactivated_error() from error
+        if revoked:
+            raise HTTPException(
+                status_code=401, detail="Your sign-in has ended. Sign in again."
+            ) from error
         # Google unreachable is a server problem (503), not a bad token. A 401
         # here made the app refresh the token and then show "The Firebase ID
         # token is invalid." on a classroom computer without Internet.
@@ -788,7 +971,11 @@ def _module_data(
         "completed_lessons": len(completed_indices),
         "last_lesson_index": last_lesson_index,
         "lessons": returned_lessons,
-        **({"is_published": bool(module["is_published"])} if admin else {}),
+        **(
+            {"is_published": bool(module["is_published"]), "updated_at": module["updated_at"]}
+            if admin
+            else {}
+        ),
     }
 
 
@@ -2023,6 +2210,44 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, with_headers)
 
 
+class AdminRateLimitMiddleware:
+    """Limits requests per client address to the admin routes (/admin/*).
+
+    Pure ASGI, so a refused request never reaches token checks or the
+    database. The address is the connecting peer (or what a trusted proxy
+    reports, when one is configured).
+    """
+
+    def __init__(self, app: Any, limiter: "SlidingWindowLimiter") -> None:
+        self.app = app
+        self.limiter = limiter
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/admin/"):
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        wait = self.limiter.retry_after(client[0] if client else "unknown")
+        if wait is None:
+            await self.app(scope, receive, send)
+            return
+        body = json.dumps(
+            {"detail": "Too many admin requests from this device. Wait a minute and try again."}
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"retry-after", str(wait).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
 class RequestBodyTooLarge(HTTPException):
     """Raised while a request body is being read and passes the limit.
 
@@ -2121,46 +2346,6 @@ def _validation_detail(error: RequestValidationError) -> str:
     return "The request is invalid."
 
 
-def _check_storage_paths(settings: Settings) -> None:
-    """Refuses to start with storage inside a read-only deployment bundle.
-
-    On Vercel (which sets VERCEL=1) the code bundle, /var/task, is read-only,
-    so the local defaults under backend/data cannot work there. The paths
-    must be given explicitly; no location is chosen on the operator's behalf.
-    """
-    if not os.getenv("VERCEL"):
-        return
-    bundle = ROOT.resolve()
-    problems = []
-    for name, path in (
-        ("LEARNLITE_DB_PATH", settings.database_path),
-        ("LEARNLITE_RESOURCE_DIR", settings.resource_dir),
-    ):
-        resolved = path.resolve()
-        if not resolved.is_relative_to(bundle):
-            logger.info("LearnLite storage: %s = %s", name, resolved)
-            continue
-        # Paths are not secrets; the raw value is shown (shortened) so that
-        # quotes, spaces or a pasted "NAME=value" line are visible in the log.
-        raw = os.getenv(name)
-        if raw is None:
-            problems.append(f"{name} is not set in this deployment's environment")
-        else:
-            problems.append(
-                f"{name} is set to {raw[:120]!r}, which resolves to {resolved}; "
-                "it must be an absolute path outside the bundle, without quotes or spaces"
-            )
-    if problems:
-        message = (
-            "LearnLite storage is inside the read-only deployment bundle "
-            f"({bundle}): {'; '.join(problems)}. Fix it in this deployment's "
-            "environment variables (Preview or Production, and the branch it "
-            "applies to), then redeploy."
-        )
-        logger.error(message)
-        raise RuntimeError(message)
-
-
 def _check_revocation_setup(settings: Settings) -> None:
     """With LEARNLITE_REQUIRE_REVOCATION_CHECK, refuses to start unless a
     service-account file lets Firebase Admin reject revoked sign-ins.
@@ -2188,6 +2373,40 @@ def _check_revocation_setup(settings: Settings) -> None:
     )
 
 
+def _check_cors_origins(settings: Settings) -> None:
+    """Refuses to start with CORS_ORIGINS=* while the admin routes are on.
+
+    Credentials are off, so "*" cannot make a browser send cookies, but it
+    would let every website call the admin API from a page holding an admin
+    token and session. Only exact origins are accepted there.
+    """
+    if settings.admin_routes and "*" in settings.cors_origins:
+        message = (
+            "CORS_ORIGINS contains '*' while the admin routes are on. List the "
+            "exact admin web origins instead (for example https://learnlite-f1dd5.web.app)."
+        )
+        logger.error(message)
+        raise RuntimeError(message)
+
+
+def _check_admin_cors(settings: Settings) -> None:
+    """Warns when the admin routes are on but no browser origin may call them.
+
+    Without CORS_ORIGINS the CORS middleware is not installed, so a browser's
+    preflight (OPTIONS) for an admin page served from another address, such
+    as Firebase Hosting, is answered 405 without CORS headers. The browser
+    then blocks the request and the app sees only "server unreachable".
+    Pages served from this server's own address need no CORS and still work.
+    """
+    if settings.admin_routes and not settings.cors_origins:
+        logger.warning(
+            "Admin routes are on, but CORS_ORIGINS is empty: an admin web page "
+            "served from another address cannot call this server. List that "
+            "page's origin (for example https://learnlite-f1dd5.web.app) in "
+            "CORS_ORIGINS."
+        )
+
+
 def _make_app(settings: Settings) -> FastAPI:
     ollama = OllamaSupervisor(
         settings.ollama_base_url,
@@ -2200,8 +2419,10 @@ def _make_app(settings: Settings) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        _check_storage_paths(settings)
+        _check_auth_emulator(settings)
         _check_revocation_setup(settings)
+        _check_cors_origins(settings)
+        _check_admin_cors(settings)
         online.check_settings(
             enabled=settings.online_ai_enabled,
             base_url=settings.omniroute_base_url,
@@ -2215,8 +2436,7 @@ def _make_app(settings: Settings) -> FastAPI:
                 settings.online_fallback,
             )
         try:
-            initialize_db(settings.database_path)
-            admin_security.initialize(settings.database_path)
+            initialize_databases(settings.database_path)
             settings.resource_dir.mkdir(parents=True, exist_ok=True)
         except (OSError, sqlite3.OperationalError) as error:
             raise RuntimeError(
@@ -2264,6 +2484,13 @@ def _make_app(settings: Settings) -> FastAPI:
             content={"detail": "The Tutor service had an unexpected problem. Try again."},
         )
 
+    # Inside CORS, so a refused admin request still carries the CORS headers
+    # and the browser can show "wait a minute" instead of "unreachable".
+    app.add_middleware(
+        AdminRateLimitMiddleware,
+        limiter=SlidingWindowLimiter(settings.admin_requests_per_minute),
+    )
+
     if settings.cors_origins:
         from fastapi.middleware.cors import CORSMiddleware
 
@@ -2281,23 +2508,22 @@ def _make_app(settings: Settings) -> FastAPI:
                 admin_security.SESSION_HEADER,
                 REQUEST_ID_HEADER,
             ],
+            # Readable by the web app: why a request was refused, and how
+            # long to wait after a rate limit.
+            expose_headers=[admin_security.ERROR_CODE_HEADER, "Retry-After"],
         )
 
     if settings.trusted_proxies:
         from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
         # Added last, so it runs first: the rate limits and the admin audit
-        # log then see the learner's address, not the tunnel connector's.
-        # Only the listed peers (cloudflared on this computer) are believed;
-        # uvicorn takes the right-most X-Forwarded-For entry that is not a
-        # trusted proxy, which Cloudflare sets to the connecting client.
+        # log then see the client's address, not the proxy's. Only the listed
+        # peers are believed; uvicorn takes the right-most X-Forwarded-For
+        # entry that is not a trusted proxy.
         app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=list(settings.trusted_proxies))
 
     def db():
         return database(settings.database_path)
-
-    def user(uid: str = Depends(get_current_uid)) -> str:
-        return uid
 
     learner_limiter = SlidingWindowLimiter(settings.tutor_requests_per_minute)
     address_limiter = SlidingWindowLimiter(settings.tutor_ip_requests_per_minute)
@@ -2329,16 +2555,40 @@ def _make_app(settings: Settings) -> FastAPI:
         bootstrap_uids=settings.firebase_admin_uids,
         audit_key=settings.audit_hmac_key,
         connect=connect_db,
+        reauth_seconds=settings.admin_reauth_seconds,
     )
-    admin_context = security.install(app, get_current_uid)
+    # Learner account status (learner_security.py). Every route that takes a
+    # Firebase sign-in, learner and admin alike, refuses a deactivated
+    # account through active_uid, and fails closed when the status cannot
+    # be read.
+    learners = learner_security.LearnerSecurity(
+        admin=security,
+        firebase_admin_auth=lambda: (
+            firebase_auth(settings) if settings.firebase_admin_credentials else None
+        ),
+    )
+    active_uid = learners.active_uid_dependency(get_current_uid)
+    account_limiter = SlidingWindowLimiter(settings.learner_requests_per_minute)
+
+    def user(uid: str = Depends(active_uid)) -> str:
+        # Per account (Settings.learner_requests_per_minute): slows one
+        # account, or a stolen token, copying content or flooding reports.
+        wait = account_limiter.retry_after(uid)
+        if wait is not None:
+            raise _too_many(wait, "Too many requests from this account. Wait a minute and try again.")
+        return uid
+
+    admin_context = security.install(app, active_uid)
 
     def perm(name: str):
         return security.require(admin_context, name)
 
+    learners.install(app, active_uid=active_uid, perm=perm, rate_limit=address_limit)
+
     @app.get("/", include_in_schema=False)
     def root() -> dict[str, str]:
-        # Opening the server address in a browser (for example Vercel's
-        # "Visit") shows what this is instead of a bare 404. No data here.
+        # Opening the server address in a browser shows what this is
+        # instead of a bare 404. No data here.
         return {"service": "LearnLite API", "status": "running", "health": "/health"}
 
     @app.get("/health")
@@ -2352,8 +2602,14 @@ def _make_app(settings: Settings) -> FastAPI:
             "ollama_model": settings.ollama_model,
         }
 
+    username_limiter = SlidingWindowLimiter(settings.username_checks_per_minute)
+
     @app.get("/auth/username-availability")
-    def username_availability(username: str) -> dict[str, bool]:
+    def username_availability(username: str, request: Request) -> dict[str, bool]:
+        address = request.client.host if request.client else "unknown"
+        wait = username_limiter.retry_after(address)
+        if wait is not None:
+            raise _too_many(wait, "Too many username checks from this device. Wait a minute and try again.")
         normalized = username.strip()
         if not USERNAME_PATTERN.fullmatch(normalized):
             raise HTTPException(status_code=422, detail="Enter a valid username.")
@@ -3552,7 +3808,14 @@ def _make_app(settings: Settings) -> FastAPI:
         body: ModuleInput, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
     ) -> dict[str, Any]:
-        with security.audited(ctx, request, "module.create", "module", detail={"title": body.title}) as audit:
+        with security.audited(
+            ctx, request, "module.create", "module",
+            detail={
+                "title": body.title,
+                "lessons": len(body.lessons),
+                "quiz_questions": sum(len(lesson.quiz) for lesson in body.lessons),
+            },
+        ) as audit:
             for lesson in body.lessons:
                 _ensure_local_resource_url(lesson.audio_url)
                 _ensure_local_resource_url(lesson.image_url)
@@ -3573,13 +3836,25 @@ def _make_app(settings: Settings) -> FastAPI:
         module_id: int, body: ModuleInput, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.edit")),
     ) -> dict[str, Any]:
-        with security.audited(ctx, request, "module.update", "module", module_id, {"title": body.title}):
+        detail = {
+            "title": body.title,
+            "lessons": len(body.lessons),
+            "quiz_questions": sum(len(lesson.quiz) for lesson in body.lessons),
+        }
+        with security.audited(ctx, request, "module.update", "module", module_id, detail) as audit:
             for lesson in body.lessons:
                 _ensure_local_resource_url(lesson.audio_url)
                 _ensure_local_resource_url(lesson.image_url)
             serialized = [lesson.model_dump(exclude_none=True) for lesson in body.lessons]
             with db() as connection:
-                _module_row(connection, module_id)
+                current = _module_row(connection, module_id)
+                before = json.loads(current["lessons_json"])
+                audit["detail"]["quiz_questions_before"] = sum(len(l.get("quiz", [])) for l in before)
+                if body.expected_updated_at is not None and body.expected_updated_at != current["updated_at"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Someone else changed this module. Reload it and try again.",
+                    )
                 connection.execute(
                     "UPDATE modules SET title = ?, description = ?, lessons_json = ?, updated_at = ? WHERE id = ?",
                     (body.title, body.description, json.dumps(serialized, ensure_ascii=False), iso_utc(), module_id),
@@ -3591,17 +3866,19 @@ def _make_app(settings: Settings) -> FastAPI:
     def publish_module(
         module_id: int, body: PublicationUpdate, request: Request,
         ctx: admin_security.AdminContext = Depends(perm("modules.publish")),
-    ) -> dict[str, bool]:
+    ) -> dict[str, Any]:
         with security.audited(
             ctx, request, "module.publication", "module", module_id, {"is_published": body.is_published}
         ):
             with db() as connection:
                 _module_row(connection, module_id)
+                updated_at = iso_utc()
                 connection.execute(
                     "UPDATE modules SET is_published = ?, updated_at = ? WHERE id = ?",
-                    (int(body.is_published), iso_utc(), module_id),
+                    (int(body.is_published), updated_at, module_id),
                 )
-        return {"is_published": body.is_published}
+        # updated_at lets the admin editor keep its edit-conflict check current.
+        return {"is_published": body.is_published, "updated_at": updated_at}
 
     @app.delete("/admin/modules/{module_id}", status_code=204)
     def delete_module(
@@ -3889,6 +4166,11 @@ def _make_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=422, detail="The uploaded file is empty.")
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Resource files must be 25 MB or smaller.")
+        if not _matches_file_type(suffix, content):
+            raise HTTPException(
+                status_code=415,
+                detail=f"This file is not a real {suffix[1:].upper()} file. Upload the original file.",
+            )
         if module_id is not None:
             with db() as connection:
                 module = _module_row(connection, module_id)
@@ -3947,6 +4229,13 @@ BRIDGE_PATHS = frozenset(
         "/",
         "/health",
         "/auth/role",
+        # Learner sign-in and sign-out records (learner_security.py).
+        "/auth/sign-in-events",
+        # In-app announcements for learners (learner_security.py).
+        "/notifications",
+        "/notifications/{notification_id}/read",
+        # Suspected-incident reports from learners (learner_security.py).
+        "/security-reports",
         "/ai/status",
         "/ai/prepare",
         "/ai/chat",

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/app_colors.dart';
@@ -8,6 +10,8 @@ import '../../core/dashboard_message.dart';
 import '../../core/learning_experience/experience_strings.dart';
 import '../../core/learning_experience/learning_experience.dart';
 import '../../core/learning_snapshot.dart';
+import '../../core/server_notifications.dart';
+import '../../core/server_security_reports.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/info_note.dart';
 import '../../widgets/icon_badge.dart';
@@ -163,6 +167,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     message: _message,
                     messageReady: _messageReady,
                   ),
+                  if (widget.gateway case final NotificationsProvider provider)
+                    _Announcements(provider: provider),
                   const SizedBox(height: AppSpace.xl),
                   if (ExperiencePresentation.of(
                     LearningExperienceScope.of(context),
@@ -847,4 +853,136 @@ class _DailyWordUnavailable extends StatelessWidget {
       message: 'A complete Subanen and English word pair is not available.',
     ),
   );
+}
+
+/// Announcements from the classroom's administrators. Shows the copy stored
+/// on the phone at once (so it works offline), then asks the server for new
+/// ones. Takes no space when there is nothing to show.
+class _Announcements extends StatefulWidget {
+  const _Announcements({required this.provider});
+
+  final NotificationsProvider provider;
+
+  @override
+  State<_Announcements> createState() => _AnnouncementsState();
+}
+
+class _AnnouncementsState extends State<_Announcements> {
+  List<LearnerNotification> _items = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final uid = widget.provider.notificationsUid;
+    if (uid == null) return;
+    final service = widget.provider.notifications;
+    final stored = await service.cached(uid);
+    if (mounted && stored.isNotEmpty) setState(() => _items = stored);
+    final fresh = await service.refresh(uid);
+    // Security reports written offline go out with the same server visit.
+    final provider = widget.provider;
+    if (fresh != null && provider is SecurityReportsProvider) {
+      unawaited(
+        (provider as SecurityReportsProvider).securityReports.flush(uid),
+      );
+    }
+    if (mounted && fresh != null) {
+      setState(
+        () => _items = [
+          for (final n in fresh)
+            if (!n.isExpired) n,
+        ],
+      );
+    }
+  }
+
+  Future<void> _open(LearnerNotification item) async {
+    final uid = widget.provider.notificationsUid;
+    if (uid != null && !item.read) {
+      setState(
+        () =>
+            _items = [for (final n in _items) n.id == item.id ? n.asRead() : n],
+      );
+      unawaited(widget.provider.notifications.markRead(uid, item.id));
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(item.title),
+        content: SingleChildScrollView(child: Text(item.body)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const TrText('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_items.isEmpty) return const SizedBox.shrink();
+    final textTheme = Theme.of(context).textTheme;
+    final unread = _items.where((n) => !n.read).length;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpace.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeader(
+            title: 'Announcements',
+            trailing: unread > 0
+                ? StatusPill(
+                    label: context.tr('{count} new', {'count': unread}),
+                    tone: IconBadgeTone.gold,
+                  )
+                : null,
+          ),
+          const SizedBox(height: AppSpace.sm),
+          for (final item in _items.take(3)) ...[
+            LearnLiteCard(
+              key: ValueKey('announcement-${item.id}'),
+              padding: const EdgeInsets.all(AppSpace.lg),
+              onTap: () => _open(item),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    item.read
+                        ? Icons.campaign_outlined
+                        : Icons.campaign_rounded,
+                    color: item.read ? AppColors.inkSoft : AppColors.primary,
+                  ),
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(item.title, style: textTheme.titleSmall),
+                        const SizedBox(height: AppSpace.xs),
+                        Text(
+                          item.body,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: AppColors.inkSoft,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpace.sm),
+          ],
+        ],
+      ),
+    );
+  }
 }

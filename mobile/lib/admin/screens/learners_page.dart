@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
 import '../learnlite/models.dart';
+import 'quick_actions.dart';
 import 'security_page.dart' show formatWhen;
 
 enum _Sort { recent, name, progress, quiz }
@@ -11,9 +12,12 @@ enum _Sort { recent, name, progress, quiz }
 /// when they sync with the classroom server (decision D8). Only signed-in
 /// learners appear; guests never report.
 class LearnersPage extends StatefulWidget {
-  const LearnersPage({super.key, required this.store});
+  const LearnersPage({super.key, required this.store, this.quickActions});
 
   final AdminStore store;
+
+  /// Shortcuts from the shell's floating button.
+  final QuickActionRequests? quickActions;
 
   @override
   State<LearnersPage> createState() => _LearnersPageState();
@@ -22,6 +26,11 @@ class LearnersPage extends StatefulWidget {
 class _LearnersPageState extends State<LearnersPage> {
   String _query = '';
   _Sort _sort = _Sort.recent;
+  final _scroll = ScrollController();
+  final _accountsKey = GlobalKey();
+
+  /// A shortcut taken while the list was still loading; shown once it is.
+  QuickAction? _waiting;
 
   @override
   void initState() {
@@ -32,6 +41,58 @@ class _LearnersPageState extends State<LearnersPage> {
         if (mounted) s.loadLearners();
       });
     }
+    widget.quickActions?.addListener(_onQuickAction);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onQuickAction());
+  }
+
+  @override
+  void dispose() {
+    widget.quickActions?.removeListener(_onQuickAction);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// "Manage learner accounts" scrolls to the accounts; "Class report" to
+  /// the top, where the report is.
+  void _onQuickAction() {
+    final requests = widget.quickActions;
+    if (!mounted || requests == null) return;
+    if (requests.take(QuickAction.manageLearnerAccounts)) {
+      if (!widget.store.can('learners.manage')) return;
+      _waiting = QuickAction.manageLearnerAccounts;
+    } else if (requests.take(QuickAction.classReport)) {
+      _waiting = QuickAction.classReport;
+    } else {
+      return;
+    }
+    _reveal();
+  }
+
+  void _reveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Still loading: build calls this again once the list is shown.
+      if (!mounted || _waiting == null || !_scroll.hasClients) return;
+      final target = _waiting;
+      _waiting = null;
+      final duration = GlassMotion.of(context, 300);
+      if (target == QuickAction.classReport) {
+        duration == Duration.zero
+            ? _scroll.jumpTo(0)
+            : _scroll.animateTo(0, duration: duration, curve: Curves.easeOutCubic);
+        return;
+      }
+      void show() {
+        final panel = _accountsKey.currentContext;
+        if (panel != null) Scrollable.ensureVisible(panel, duration: duration, curve: Curves.easeOutCubic);
+      }
+
+      if (_accountsKey.currentContext != null) return show();
+      // The panel is the last item and not built yet: go to the end first.
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) show();
+      });
+    });
   }
 
   List<LearnerSummary> _visible(List<LearnerSummary> all) {
@@ -91,18 +152,29 @@ class _LearnersPageState extends State<LearnersPage> {
           );
         }
         if (all.isEmpty) {
-          return const GlassPanel(
-            child: GlassMessage(
-              icon: Icons.groups_outlined,
-              title: 'No learners have reported yet',
-              message: 'A learner appears here after signing in on a phone and syncing with this '
-                  'classroom server (Downloads > Sync now, or automatically when the app opens). '
-                  'Guests never report.',
-            ),
+          if (_waiting != null) _reveal();
+          return ListView(
+            controller: _scroll,
+            padding: EdgeInsets.zero,
+            children: [
+              const GlassPanel(
+                child: GlassMessage(
+                  icon: Icons.groups_outlined,
+                  title: 'No learners have reported yet',
+                  message: 'A learner appears here after signing in on a phone and syncing with this '
+                      'classroom server (Downloads > Sync now, or automatically when the app opens). '
+                      'Guests never report.',
+                ),
+              ),
+              const SizedBox(height: 14),
+              _AccountsPanel(key: _accountsKey, store: widget.store, narrow: narrow),
+            ],
           );
         }
         final items = _visible(all);
+        if (_waiting != null) _reveal();
         return ListView(
+          controller: _scroll,
           padding: EdgeInsets.zero,
           children: [
             if (report != null) ...[
@@ -160,12 +232,18 @@ class _LearnersPageState extends State<LearnersPage> {
                       child: Text('No learners match.', textAlign: TextAlign.center),
                     ),
                   for (final l in items) ...[
-                    _LearnerRow(learner: l, onOpen: () => _openLearner(l)),
+                    _LearnerRow(
+                      learner: l,
+                      deactivated: widget.store.learnerAccounts[l.uid]?.isDeactivated ?? false,
+                      onOpen: () => _openLearner(l),
+                    ),
                     const SizedBox(height: 8),
                   ],
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            _AccountsPanel(key: _accountsKey, store: widget.store, narrow: narrow),
           ],
         );
       },
@@ -331,9 +409,10 @@ class _MissedWords extends StatelessWidget {
 }
 
 class _LearnerRow extends StatelessWidget {
-  const _LearnerRow({required this.learner, required this.onOpen});
+  const _LearnerRow({required this.learner, required this.deactivated, required this.onOpen});
 
   final LearnerSummary learner;
+  final bool deactivated;
   final VoidCallback onOpen;
 
   @override
@@ -377,6 +456,10 @@ class _LearnerRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (deactivated) ...[
+                const GlassBadge(label: 'Deactivated', color: GlassTokens.danger),
+                const SizedBox(width: 6),
+              ],
               GlassBadge(label: '${l.xp} XP', color: GlassTokens.accent),
               const SizedBox(width: 4),
               const Icon(Icons.chevron_right_rounded, color: GlassTokens.textMuted),
@@ -460,6 +543,8 @@ class _LearnerDetailView extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 16),
+            _AccountStatus(store: store, uid: learner.uid),
+            const SizedBox(height: 16),
             Align(
               alignment: Alignment.centerRight,
               child: GlassButton(label: 'Close', onPressed: () => Navigator.of(context).pop()),
@@ -467,6 +552,346 @@ class _LearnerDetailView extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// The learner's account status on this server, and (with learners.manage)
+/// the deactivate / reactivate action. Deactivating blocks the account on
+/// this server at once and, when the server has a Firebase service account,
+/// disables the Firebase sign-in too.
+class _AccountStatus extends StatelessWidget {
+  const _AccountStatus({required this.store, required this.uid});
+
+  final AdminStore store;
+  final String uid;
+
+  Future<void> _change(BuildContext context, LearnerAccount account) async {
+    final deactivate = !account.isDeactivated;
+    final reason = await showGlassDialog<String>(
+      context: context,
+      title: deactivate ? 'Deactivate learner' : 'Reactivate learner',
+      maxWidth: 480,
+      dismissible: false,
+      content: _ReasonForm(
+        message: deactivate
+            ? 'The learner is signed out of this classroom server at once and cannot sign in '
+                'again until reactivated. Lessons already on the phone stay there. '
+                'The reason is kept in the audit log.'
+            : 'The learner can sign in and sync again. The reason is kept in the audit log.',
+        confirmLabel: deactivate ? 'Deactivate' : 'Reactivate',
+        danger: deactivate,
+      ),
+    );
+    if (reason == null || !context.mounted) return;
+    try {
+      final firebase = await store.setLearnerStatus(account, deactivate: deactivate, reason: reason);
+      if (!context.mounted) return;
+      final note = switch ((deactivate, firebase)) {
+        (true, 'failed') => ' on this server. The Firebase sign-in could not be disabled; '
+            'deactivate again to retry.',
+        (true, 'unavailable') => ' on this server. Firebase sign-in stays on (no service account '
+            'on this server).',
+        _ => '',
+      };
+      showGlassToast(context, '${deactivate ? 'Learner deactivated' : 'Learner reactivated'}$note');
+    } catch (e) {
+      if (context.mounted) showGlassError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final account = store.learnerAccounts[uid];
+        final canManage = store.can('learners.manage');
+        final String status;
+        if (account == null) {
+          status = 'No sign-in recorded on this server yet.';
+        } else if (account.isDeactivated) {
+          status = [
+            'Deactivated ${formatWhen(account.statusChangedAt)}',
+            if (account.statusReason != null) '“${account.statusReason}”',
+          ].join(' · ');
+        } else {
+          status = 'Active · last sign-in ${formatWhen(account.lastSignInAt)}';
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const GlassSectionTitle('Account'),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  account?.isDeactivated ?? false ? Icons.lock_outline_rounded : Icons.verified_user_outlined,
+                  size: 18,
+                  color: account?.isDeactivated ?? false ? GlassTokens.danger : GlassTokens.textMuted,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(status, style: const TextStyle(color: GlassTokens.textMuted))),
+                if (account != null && canManage) ...[
+                  const SizedBox(width: 8),
+                  GlassButton(
+                    label: account.isDeactivated ? 'Reactivate' : 'Deactivate',
+                    icon: account.isDeactivated ? Icons.lock_open_rounded : Icons.block_rounded,
+                    variant: account.isDeactivated ? GlassButtonVariant.ghost : GlassButtonVariant.danger,
+                    onPressed: () => _change(context, account),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Asks for the reason the server requires (at least 5 characters). Pops
+/// with the trimmed reason, or null on cancel.
+class _ReasonForm extends StatefulWidget {
+  const _ReasonForm({required this.message, required this.confirmLabel, required this.danger});
+
+  final String message;
+  final String confirmLabel;
+  final bool danger;
+
+  @override
+  State<_ReasonForm> createState() => _ReasonFormState();
+}
+
+class _ReasonFormState extends State<_ReasonForm> {
+  final _reason = TextEditingController();
+  final _form = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_form.currentState?.validate() ?? false) {
+      Navigator.of(context).pop(_reason.text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' '));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Form(
+      key: _form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.message, style: const TextStyle(color: GlassTokens.textMuted, height: 1.4)),
+          const SizedBox(height: 14),
+          GlassTextField(
+            controller: _reason,
+            label: 'Reason',
+            autofocus: true,
+            maxLines: 2,
+            validator: (v) {
+              final text = (v ?? '').trim();
+              if (text.length < 5) return 'Give a reason of at least 5 characters.';
+              if (text.length > 500) return 'Keep the reason under 500 characters.';
+              return null;
+            },
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              GlassButton(
+                label: 'Cancel',
+                variant: GlassButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              GlassButton(
+                label: widget.confirmLabel,
+                variant: widget.danger ? GlassButtonVariant.danger : GlassButtonVariant.primary,
+                onPressed: _submit,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _AccountFilter { all, active, deactivated }
+
+/// Every learner account this server has seen sign in, including learners
+/// who never sent a progress report. Status changes go through the same
+/// [_AccountStatus] dialog as the learner detail view.
+class _AccountsPanel extends StatefulWidget {
+  const _AccountsPanel({super.key, required this.store, required this.narrow});
+
+  final AdminStore store;
+  final bool narrow;
+
+  @override
+  State<_AccountsPanel> createState() => _AccountsPanelState();
+}
+
+class _AccountsPanelState extends State<_AccountsPanel> {
+  String _query = '';
+  _AccountFilter _filter = _AccountFilter.all;
+
+  List<LearnerAccount> _visible(Iterable<LearnerAccount> all) {
+    final q = _query.trim().toLowerCase();
+    return [
+      for (final a in all)
+        if ((_filter == _AccountFilter.all ||
+                (_filter == _AccountFilter.deactivated) == a.isDeactivated) &&
+            (q.isEmpty || a.uid.toLowerCase().contains(q) || (a.email ?? '').toLowerCase().contains(q)))
+          a,
+    ]..sort((a, b) => (b.lastSignInAt ?? DateTime(0)).compareTo(a.lastSignInAt ?? DateTime(0)));
+  }
+
+  Future<void> _open(LearnerAccount account) => showGlassDialog<void>(
+        context: context,
+        title: account.email ?? 'Learner account',
+        maxWidth: 520,
+        content: _AccountStatus(store: widget.store, uid: account.uid),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final store = widget.store;
+        final all = store.learnerAccounts.values;
+        final items = _visible(all);
+        return GlassPanel(
+          padding: EdgeInsets.all(widget.narrow ? 12 : 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GlassSectionTitle(
+                'Learner accounts',
+                subtitle: 'Everyone who signed in to this server, with or without a progress report',
+                trailing: GlassIconButton(
+                  icon: Icons.refresh_rounded,
+                  tooltip: 'Reload accounts',
+                  onPressed: store.loadLearnerAccounts,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: widget.narrow ? double.infinity : 280,
+                    child: GlassTextField(
+                      hint: 'Search by email or UID',
+                      icon: Icons.search_rounded,
+                      clearable: true,
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
+                  ),
+                  GlassSelectMenu<_AccountFilter>(
+                    value: _filter,
+                    icon: Icons.filter_list_rounded,
+                    tooltip: 'Filter accounts by status',
+                    options: const [
+                      (_AccountFilter.all, 'All accounts'),
+                      (_AccountFilter.active, 'Active'),
+                      (_AccountFilter.deactivated, 'Deactivated'),
+                    ],
+                    onChanged: (v) => setState(() => _filter = v),
+                  ),
+                  Text('${items.length} of ${all.length}',
+                      style: const TextStyle(color: GlassTokens.textMuted, fontSize: 13)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (store.learnerAccountsError != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(store.learnerAccountsError!, style: const TextStyle(color: GlassTokens.danger)),
+                ),
+              if (items.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    all.isEmpty ? 'No learner has signed in to this server yet.' : 'No accounts match.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              for (final a in items) ...[
+                _AccountRow(account: a, onOpen: () => _open(a)),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AccountRow extends StatelessWidget {
+  const _AccountRow({required this.account, required this.onOpen});
+
+  final LearnerAccount account;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = account;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+        onTap: onOpen,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: GlassTokens.overlay.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
+            border: Border.all(color: GlassTokens.overlay.withValues(alpha: 0.08)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                a.isDeactivated ? Icons.lock_outline_rounded : Icons.person_outline_rounded,
+                color: a.isDeactivated ? GlassTokens.danger : GlassTokens.textMuted,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(a.email ?? a.uid, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(
+                      a.isDeactivated
+                          ? 'Deactivated ${formatWhen(a.statusChangedAt)}'
+                          : 'Last sign-in ${formatWhen(a.lastSignInAt)}',
+                      style: const TextStyle(color: GlassTokens.textMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              GlassBadge(
+                label: a.isDeactivated ? 'Deactivated' : 'Active',
+                color: a.isDeactivated ? GlassTokens.danger : GlassTokens.success,
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right_rounded, color: GlassTokens.textMuted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,6 +1,5 @@
-# LearnLite classroom server (FastAPI). This file only tells hosting
-# platforms such as Vercel where the app is and what it needs; the classroom
-# computer still installs from requirements.txt (start_admin_server.ps1).
+# LearnLite classroom server (FastAPI) package metadata. The classroom
+# computer installs from requirements.txt (start_admin_server.ps1).
 # Keep the dependency list identical to requirements.txt.
 
 [project]
@@ -19,6 +18,3 @@ dependencies = [
 # Only the server package is code; data/ (local runtime files) and tests/ are not.
 [tool.setuptools]
 packages = ["learnlite_api"]
-
-[tool.vercel]
-entrypoint = "learnlite_api.main:app"

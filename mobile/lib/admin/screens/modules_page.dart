@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/admin_store.dart';
 import '../glassy/glassy.dart';
+import '../learnlite/learnlite_api.dart' show ApiException;
 import '../learnlite/models.dart';
 import 'lesson_preview.dart';
 import 'media_field.dart';
@@ -442,8 +443,27 @@ class _ModuleEditorState extends State<_ModuleEditor> {
     super.dispose();
   }
 
+  /// First quiz problem in any lesson, as a plain sentence, or null.
+  String? _quizProblem() {
+    for (var i = 0; i < _lessons.length; i++) {
+      final questions = _lessons[i].draft.quiz;
+      final seen = <String>{};
+      for (var j = 0; j < questions.length; j++) {
+        final problem = questions[j].problem ??
+            (seen.add(questions[j].duplicateKey) ? null : 'This lesson already has that question.');
+        if (problem != null) return 'Lesson ${i + 1}, question ${j + 1}: $problem';
+      }
+    }
+    return null;
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    final quizProblem = _quizProblem();
+    if (quizProblem != null) {
+      setState(() => _error = quizProblem);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -454,10 +474,12 @@ class _ModuleEditorState extends State<_ModuleEditor> {
         title: _title.text,
         description: _description.text,
         lessons: [for (final l in _lessons) l.build()],
+        expectedUpdatedAt: widget.module?.updatedAt,
       );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      final message = e is ApiException ? e.message : 'The module could not be saved. Try again.';
+      if (mounted) setState(() => _error = message);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -489,7 +511,7 @@ class _ModuleEditorState extends State<_ModuleEditor> {
           const SizedBox(height: 20),
           GlassSectionTitle(
             'Lessons',
-            subtitle: 'Quiz questions and media already on a lesson are kept when you save.',
+            subtitle: 'Each lesson can have its own quiz. Changes are kept only when you save the module.',
             trailing: GlassButton(
               label: 'Add lesson',
               icon: Icons.add_rounded,
@@ -564,6 +586,12 @@ class _ModuleEditorState extends State<_ModuleEditor> {
                       ),
                       const SizedBox(height: 8),
                     ],
+                    _QuizSection(
+                      key: ValueKey(('quiz', _lessons[i])),
+                      lessonNumber: i + 1,
+                      questions: _lessons[i].draft.quiz,
+                      onChanged: (questions) => setState(() => _lessons[i].draft.quiz = questions),
+                    ),
                   ],
                 ),
               ),
@@ -587,6 +615,287 @@ class _ModuleEditorState extends State<_ModuleEditor> {
                 label: _saving ? 'Saving…' : 'Save module',
                 icon: Icons.check_rounded,
                 onPressed: _saving ? null : _save,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Quiz questions of one lesson, edited in place on the lesson's draft.
+class _QuizSection extends StatelessWidget {
+  const _QuizSection({
+    super.key,
+    required this.lessonNumber,
+    required this.questions,
+    required this.onChanged,
+  });
+
+  static const maxQuestions = 100;
+
+  final int lessonNumber;
+  final List<QuizQuestionDraft> questions;
+  final ValueChanged<List<QuizQuestionDraft>> onChanged;
+
+  Future<void> _edit(BuildContext context, [int? index]) async {
+    final others = {
+      for (var j = 0; j < questions.length; j++)
+        if (j != index) questions[j].duplicateKey,
+    };
+    final result = await showGlassDialog<QuizQuestionDraft>(
+      context: context,
+      title: index == null ? 'New quiz question' : 'Edit quiz question',
+      maxWidth: 560,
+      dismissible: false,
+      content: _QuestionForm(
+        initial: index == null ? null : questions[index],
+        otherQuestions: others,
+      ),
+    );
+    if (result == null) return;
+    final next = [...questions];
+    if (index == null) {
+      next.add(result);
+    } else {
+      next[index] = result;
+    }
+    onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Quiz questions (${questions.length})',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            GlassButton(
+              label: 'Add question',
+              icon: Icons.add_rounded,
+              variant: GlassButtonVariant.ghost,
+              onPressed: questions.length >= maxQuestions ? null : () => _edit(context),
+            ),
+          ],
+        ),
+        if (questions.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'No quiz questions yet.',
+              style: TextStyle(color: GlassTokens.textMuted, fontSize: 13),
+            ),
+          ),
+        for (var j = 0; j < questions.length; j++)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${j + 1}. ${questions[j].question}', style: const TextStyle(fontSize: 14)),
+                      const SizedBox(height: 2),
+                      Text(
+                        questions[j].problem ??
+                            'Answer: ${questions[j].choices[questions[j].correctAnswerIndex]}'
+                                ' · ${questions[j].choices.length} choices',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: questions[j].problem == null ? GlassTokens.textMuted : GlassTokens.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                GlassIconButton(
+                  icon: Icons.edit_outlined,
+                  tooltip: 'Edit question ${j + 1} of lesson $lessonNumber',
+                  onPressed: () => _edit(context, j),
+                ),
+                GlassIconButton(
+                  icon: Icons.delete_outline,
+                  tooltip: 'Delete question ${j + 1} of lesson $lessonNumber',
+                  color: GlassTokens.danger,
+                  onPressed: () => onChanged([...questions]..removeAt(j)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Form for one quiz question: 2 to 6 choices, one marked correct.
+class _QuestionForm extends StatefulWidget {
+  const _QuestionForm({this.initial, required this.otherQuestions});
+
+  final QuizQuestionDraft? initial;
+
+  /// Duplicate keys of the lesson's other questions.
+  final Set<String> otherQuestions;
+
+  @override
+  State<_QuestionForm> createState() => _QuestionFormState();
+}
+
+class _QuestionFormState extends State<_QuestionForm> {
+  final _formKey = GlobalKey<FormState>();
+  late final _question = TextEditingController(text: widget.initial?.question);
+  late final _explanation = TextEditingController(text: widget.initial?.explanation);
+  late final List<TextEditingController> _choices = [
+    for (final c in widget.initial?.choices ?? const ['', '']) TextEditingController(text: c),
+  ];
+  late int _correct = widget.initial?.correctAnswerIndex ?? -1;
+  String? _error;
+
+  @override
+  void dispose() {
+    _question.dispose();
+    _explanation.dispose();
+    for (final c in _choices) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  QuizQuestionDraft get _draft => QuizQuestionDraft(
+        question: _question.text,
+        choices: [for (final c in _choices) c.text],
+        correctAnswerIndex: _correct,
+        explanation: _explanation.text,
+      );
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final draft = _draft;
+    final problem = draft.problem ??
+        (widget.otherQuestions.contains(draft.duplicateKey) ? 'This lesson already has that question.' : null);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    Navigator.of(context).pop(draft);
+  }
+
+  void _removeChoice(int i) => setState(() {
+        _choices.removeAt(i).dispose();
+        if (_correct == i) {
+          _correct = -1;
+        } else if (_correct > i) {
+          _correct -= 1;
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GlassTextField(
+            controller: _question,
+            label: 'Question',
+            maxLines: 3,
+            validator: (v) {
+              final text = v?.trim() ?? '';
+              if (text.isEmpty) return 'Write the question.';
+              if (text.length > 1000) return 'Use at most 1000 characters.';
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Answer choices: mark the correct one.',
+            style: TextStyle(color: GlassTokens.textMuted, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < _choices.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  GlassIconButton(
+                    icon: _correct == i ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                    tooltip: _correct == i ? 'Choice ${i + 1} is correct' : 'Mark choice ${i + 1} correct',
+                    color: _correct == i ? GlassTokens.success : GlassTokens.textMuted,
+                    onPressed: () => setState(() {
+                      _correct = i;
+                      _error = null;
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: GlassTextField(
+                      controller: _choices[i],
+                      label: 'Choice ${i + 1}',
+                      validator: (v) {
+                        final text = v?.trim() ?? '';
+                        if (text.isEmpty) return 'Write this choice or remove it.';
+                        if (text.length > 300) return 'Use at most 300 characters.';
+                        return null;
+                      },
+                    ),
+                  ),
+                  if (_choices.length > QuizQuestionDraft.minChoices)
+                    GlassIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Remove choice ${i + 1}',
+                      color: GlassTokens.danger,
+                      onPressed: () => _removeChoice(i),
+                    ),
+                ],
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: GlassButton(
+              label: 'Add choice',
+              icon: Icons.add_rounded,
+              variant: GlassButtonVariant.ghost,
+              onPressed: _choices.length >= QuizQuestionDraft.maxChoices
+                  ? null
+                  : () => setState(() => _choices.add(TextEditingController())),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GlassTextField(
+            controller: _explanation,
+            label: 'Explanation (optional)',
+            maxLines: 3,
+            validator: (v) => (v?.trim().length ?? 0) > 2000 ? 'Use at most 2000 characters.' : null,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: const TextStyle(color: GlassTokens.danger)),
+          ],
+          const SizedBox(height: 20),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              GlassButton(
+                label: 'Cancel',
+                variant: GlassButtonVariant.ghost,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              GlassButton(
+                label: 'Keep question',
+                icon: Icons.check_rounded,
+                onPressed: _submit,
               ),
             ],
           ),

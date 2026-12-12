@@ -1,12 +1,18 @@
-// LearnLite admin UI kit. The names keep the "Glass" prefix so the pages
-// did not have to change, but the look is the learner app's: a cream work
-// area, white panels with hairline borders, solid red primary buttons and
-// palette-only status colours. The sidebar is black with the woven border,
-// like the app bar of the learner app.
+// LearnLite admin UI kit: frosted glass in the Subanen palette.
+//
+// The work area is cream with three soft washes of LearnLite red and gold
+// behind the content; panels are translucent white with a backdrop blur and
+// a light edge, so the washes show through as a warm tint. The sidebar is
+// dark glass (the black of the learner app's top bar, slightly see-through)
+// with the woven border. Colours come only from AppColors.
 //
 // Rules: every control is reachable by keyboard and shows a focus ring;
-// motion is skipped when the system asks for reduced motion; no blur,
-// glow or gradient, so pages stay cheap to draw.
+// motion is skipped when the system asks for reduced motion; with the
+// system's high-contrast setting every glass surface turns opaque. Blur is
+// shared through one BackdropGroup (GlassBackground), never nested and
+// never per list row, so pages stay cheap to draw.
+
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -14,13 +20,14 @@ import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/learnlite_brand_mark.dart';
+import '../learnlite/learnlite_api.dart' show plainErrorText;
 
 /// Design tokens, all taken from `AppColors` (no admin-only hues).
 class GlassTokens {
   GlassTokens._();
 
-  /// Kept for API compatibility; panels no longer blur.
-  static const double blur = 0;
+  /// Backdrop blur of glass panels (sigma, logical pixels).
+  static const double blur = 18;
   static const double radius = AppRadius.md;
   static const double radiusSm = AppRadius.sm;
   static const double borderWidth = 1;
@@ -51,19 +58,26 @@ class GlassTokens {
   static const Color text = AppColors.ink;
   static const Color textMuted = AppColors.inkSoft;
 
-  /// Opaque surface for menus and dropdowns.
-  static const Color surface = AppColors.white;
+  /// Near-opaque surface for menus and dropdowns, which draw over content
+  /// and cannot blur it.
+  static const Color surface = Color(0xF7FFFFFF);
 
-  /// Page background: the learner app's cream.
+  /// Page background: the learner app's cream, under the colour washes.
   static const Color ink = AppColors.cream;
 
-  /// Panel surface.
-  static const Color panel = AppColors.white;
+  /// Glass panel: translucent white over the blurred background.
+  static const Color panel = Color(0x9EFFFFFF);
 
-  /// Raised surface: dialogs, toasts, hovered rows.
-  static const Color panelRaised = AppColors.white;
+  /// Raised glass: dialogs and toasts, which sit over busy content.
+  static const Color panelRaised = Color(0xDBFFFFFF);
 
-  /// Quiet dividers and panel outlines.
+  /// Fill of controls on glass (fields, menus buttons, chips).
+  static const Color control = Color(0xB8FFFFFF);
+
+  /// The light edge of glass panels.
+  static const Color glassEdge = Color(0xC7FFFFFF);
+
+  /// Quiet dividers and control outlines.
   static const Color hairline = AppColors.border;
 
   /// Gold hairline for accents (active filters, section rules).
@@ -76,7 +90,9 @@ class GlassTokens {
   static const Color onDark = AppColors.cream;
   static const Color onDarkMuted = Color(0xB8FAF3E8);
   static const Color goldOnDark = AppColors.gold;
-  static const Color sidebar = AppColors.darkBackground;
+
+  /// Dark glass: the sidebar and the sign-in brand panel.
+  static const Color sidebar = Color(0xE6111111);
 
   /// Small uppercase labels above titles and numbers ("overlines").
   static const TextStyle overline = TextStyle(
@@ -146,15 +162,90 @@ ThemeData glassyTheme() {
   );
 }
 
-/// The work area: plain cream.
+/// True when glass should be drawn opaque: the system asks for high
+/// contrast, so text never sits on a see-through surface.
+bool glassOpaque(BuildContext context) => MediaQuery.maybeHighContrastOf(context) ?? false;
+
+/// The work area: cream with soft washes of red and gold for the glass to
+/// frost. The washes are static and painted once. Also the [BackdropGroup]
+/// that lets every glass panel on the page share one backdrop.
 class GlassBackground extends StatelessWidget {
   const GlassBackground({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      ColoredBox(color: GlassTokens.ink, child: child);
+  Widget build(BuildContext context) {
+    return BackdropGroup(
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          const Positioned.fill(
+            child: RepaintBoundary(child: CustomPaint(painter: _WashPainter())),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _WashPainter extends CustomPainter {
+  const _WashPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = GlassTokens.ink);
+    final side = size.longestSide;
+    void wash(Offset center, double radius, Color color) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      canvas.drawRect(
+        rect,
+        Paint()..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(rect),
+      );
+    }
+
+    wash(Offset(size.width * 0.92, size.height * 0.06), side * 0.55, AppColors.gold.withValues(alpha: 0.42));
+    wash(Offset(size.width * 0.18, size.height * 0.98), side * 0.6, AppColors.primary.withValues(alpha: 0.20));
+    wash(Offset(size.width * 0.55, size.height * 0.45), side * 0.35, AppColors.goldSoft.withValues(alpha: 0.7));
+  }
+
+  @override
+  bool shouldRepaint(_WashPainter oldDelegate) => false;
+}
+
+/// Frosts whatever is behind [child] inside [radius]. Draws nothing extra
+/// when glass is opaque.
+///
+/// [grouped] surfaces share one backdrop read through the page's
+/// [BackdropGroup] and do not see each other, which is right for panels
+/// laid side by side. Surfaces drawn over other glass (dialogs, toasts,
+/// menus) must not be grouped, or the panels under them would vanish.
+class GlassFrost extends StatelessWidget {
+  const GlassFrost({
+    super.key,
+    required this.child,
+    this.radius = GlassTokens.radius,
+    this.sigma = GlassTokens.blur,
+    this.grouped = true,
+  });
+
+  final Widget child;
+  final double radius;
+  final double sigma;
+  final bool grouped;
+
+  @override
+  Widget build(BuildContext context) {
+    if (sigma <= 0 || glassOpaque(context)) return child;
+    final filter = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: !grouped || BackdropGroup.of(context) == null
+          ? BackdropFilter(filter: filter, child: child)
+          : BackdropFilter.grouped(filter: filter, child: child),
+    );
+  }
 }
 
 /// The woven border of the learner app. [height] is kept for API
@@ -179,9 +270,10 @@ class BrandMark extends StatelessWidget {
   Widget build(BuildContext context) => LearnLiteBrandMark(size: size);
 }
 
-/// A white panel with a hairline border. [blur] is ignored (kept for API
-/// compatibility); [opacity] above 0.10 marks a raised panel (dialogs,
-/// toasts), which gets a soft shadow.
+/// A frosted glass panel: translucent white over a backdrop blur, with a
+/// light edge. [opacity] above 0.10 marks a raised panel (dialogs, toasts),
+/// which is less see-through and gets a soft shadow. [blur] 0 skips the
+/// blur (for panels inside another glass panel).
 class GlassPanel extends StatelessWidget {
   const GlassPanel({
     super.key,
@@ -205,18 +297,31 @@ class GlassPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final raised = opacity > 0.10;
-    return Container(
-      width: width,
-      height: height,
-      padding: padding,
-      clipBehavior: Clip.antiAlias,
+    final opaque = glassOpaque(context);
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: raised ? GlassTokens.panelRaised : GlassTokens.panel,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: GlassTokens.hairline, width: GlassTokens.borderWidth),
-        boxShadow: raised ? AppShadows.raised : null,
+        boxShadow: raised ? AppShadows.raised : AppShadows.card,
       ),
-      child: child,
+      child: GlassFrost(
+        radius: radius,
+        sigma: blur,
+        grouped: !raised,
+        child: Container(
+          width: width,
+          height: height,
+          padding: padding,
+          decoration: BoxDecoration(
+            color: opaque ? AppColors.white : (raised ? GlassTokens.panelRaised : GlassTokens.panel),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: opaque ? GlassTokens.hairline : GlassTokens.glassEdge,
+              width: GlassTokens.borderWidth,
+            ),
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }
@@ -264,7 +369,7 @@ class _GlassButtonState extends State<GlassButton> {
           Colors.transparent,
         ),
       GlassButtonVariant.ghost => (
-          lit ? AppColors.creamSecondary : AppColors.white,
+          lit ? AppColors.white : GlassTokens.control,
           GlassTokens.text,
           GlassTokens.hairline,
         ),
@@ -474,8 +579,8 @@ class _GlassTextFieldState extends State<GlassTextField> {
                   )
                 : null,
         filled: true,
-        fillColor: AppColors.white,
-        hoverColor: AppColors.ink.withValues(alpha: 0.02),
+        fillColor: GlassTokens.control,
+        hoverColor: AppColors.white.withValues(alpha: 0.5),
         enabledBorder: border(GlassTokens.hairline),
         disabledBorder: border(AppColors.borderSoft),
         focusedBorder: border(AppColors.primary, 1.6),
@@ -616,7 +721,8 @@ class GlassSelectMenu<T> extends StatelessWidget {
                       : null,
                 ),
                 const SizedBox(width: 6),
-                Text(label),
+                // Long labels (an email address) end with … instead of overflowing.
+                Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
               ],
             ),
           ),
@@ -625,7 +731,7 @@ class GlassSelectMenu<T> extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(GlassTokens.radiusSm),
-          color: AppColors.white,
+          color: GlassTokens.control,
           border: Border.all(color: GlassTokens.hairline),
         ),
         child: Row(
@@ -633,7 +739,9 @@ class GlassSelectMenu<T> extends StatelessWidget {
           children: [
             Icon(icon, size: 16, color: GlassTokens.textMuted),
             const SizedBox(width: 8),
-            Text(current, style: const TextStyle(fontSize: 13)),
+            Flexible(
+              child: Text(current, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis),
+            ),
             const SizedBox(width: 4),
             const Icon(Icons.expand_more_rounded, size: 18, color: GlassTokens.textMuted),
           ],
@@ -643,7 +751,7 @@ class GlassSelectMenu<T> extends StatelessWidget {
   }
 }
 
-/// Modal dialog on a white panel.
+/// Modal dialog on a raised glass panel.
 Future<T?> showGlassDialog<T>({
   required BuildContext context,
   required String title,
@@ -656,7 +764,7 @@ Future<T?> showGlassDialog<T>({
     context: context,
     barrierDismissible: dismissible,
     barrierLabel: title,
-    barrierColor: AppColors.darkBackground.withValues(alpha: 0.5),
+    barrierColor: AppColors.darkBackground.withValues(alpha: 0.35),
     transitionDuration: GlassMotion.of(context, 180),
     pageBuilder: (ctx, _, _) => Center(
       child: ConstrainedBox(
@@ -757,7 +865,7 @@ void showGlassToast(
 
 /// Shows [message] as an error toast.
 void showGlassError(BuildContext context, Object error) =>
-    showGlassToast(context, '$error', color: GlassTokens.danger);
+    showGlassToast(context, plainErrorText(error), color: GlassTokens.danger);
 
 /// Centered icon + text block for empty, error and setup states.
 class GlassMessage extends StatelessWidget {
@@ -883,7 +991,7 @@ class GlassChip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppRadius.pill),
-              color: selected ? AppColors.darkBackground : AppColors.white,
+              color: selected ? AppColors.darkBackground : GlassTokens.control,
               border: Border.all(
                 color: selected ? AppColors.darkBackground : GlassTokens.hairline,
               ),

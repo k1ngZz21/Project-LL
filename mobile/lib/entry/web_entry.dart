@@ -14,7 +14,7 @@ import 'student_entry.dart';
 /// (sqflite_common_ffi_web: sqlite3.wasm + sqflite_sw.js, stored in the
 /// browser), so each browser keeps its own local progress.
 Future<Widget> buildEntryApp() async {
-  if (isAdminPagePath(Uri.base.path)) {
+  if (opensAdminInterface(Uri.base.path)) {
     return StartupApp<AdminStore>(
       title: 'LearnLite Admin',
       progress: StartupProgress.admin(),

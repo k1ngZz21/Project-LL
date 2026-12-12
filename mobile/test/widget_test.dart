@@ -1025,6 +1025,72 @@ void main() {
     expect(find.byKey(notice), findsNothing);
   });
 
+  testWidgets('settings explains an unconfirmed admin role and can check again', (
+    WidgetTester tester,
+  ) async {
+    addTearDown(AdminAccess.clear);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const notice = ValueKey('settings-admin-access-problem');
+    const retryKey = ValueKey('settings-admin-access-retry');
+    Future<void> pumpSettings() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              gateway: _FakeAuthGateway(),
+              profile: const LearnerProfile(
+                username: 'test_user',
+                fullName: 'Test Learner',
+              ),
+              accountEmail: 'learner@example.test',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpSettings();
+    expect(find.byKey(notice), findsNothing);
+
+    var retries = 0;
+    AdminAccess.adminAccessProblem.value = const AdminAccessProblem(
+      'The classroom server could not be reached.',
+      isNetwork: true,
+    );
+    AdminAccess.retryAdminAccess = () async => retries++;
+    await pumpSettings();
+    await tester.scrollUntilVisible(
+      find.byKey(retryKey),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('could not be reached'), findsOneWidget);
+    expect(find.textContaining('Lessons still work offline'), findsOneWidget);
+    // An unconfirmed role offers no admin entry.
+    expect(find.byKey(const ValueKey('settings-open-admin')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(retryKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(retryKey));
+    await tester.pumpAndSettle();
+    expect(retries, 1);
+
+    // A refused admin session is named as such.
+    AdminAccess.adminAccessProblem.value = const AdminAccessProblem(
+      'This administrator account is suspended. Ask a Super Admin to restore it.',
+      openingDashboard: true,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('The admin dashboard could not be opened: This administrator account is suspended'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('settings changes password after validating all fields', (
     WidgetTester tester,
   ) async {

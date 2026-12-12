@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../admin/data/admin_store.dart';
@@ -5,6 +7,8 @@ import '../../admin/learnlite/config.dart';
 import '../../core/auth/account_role.dart';
 import '../../core/auth/firebase_auth_core.dart';
 import '../../core/learning_experience/learning_experience.dart';
+import '../../core/privacy_notice.dart';
+import '../privacy/privacy_notice_screen.dart';
 import '../../app/app_navigation.dart';
 import 'auth_gateway.dart';
 import 'avatar_creation_screen.dart';
@@ -193,23 +197,27 @@ class _AuthGateState extends State<AuthGate> {
                 roleUnavailableReason: _roleUnavailableReason,
                 adminStoreFactory: _adminStore,
                 startup: _startup,
-                learnerView: profile.avatarCompleted
-                    ? AppShell(
-                        profile: profile,
-                        authGateway: widget.gateway,
-                        onProfileUpdated: (updated) => setState(() {
-                          _savedProfile = updated;
-                        }),
-                        onSignOut: _signOut,
-                      )
-                    : AvatarCreationScreen(
-                        profile: profile,
-                        authGateway: widget.gateway,
-                        onSaved: (updated) => setState(() {
-                          _savedProfile = updated;
-                        }),
-                        onSignOut: _signOut,
-                      ),
+                onSignOut: _signOut,
+                learnerView: _withNotice(
+                  session.uid,
+                  profile.avatarCompleted
+                      ? AppShell(
+                          profile: profile,
+                          authGateway: widget.gateway,
+                          onProfileUpdated: (updated) => setState(() {
+                            _savedProfile = updated;
+                          }),
+                          onSignOut: _signOut,
+                        )
+                      : AvatarCreationScreen(
+                          profile: profile,
+                          authGateway: widget.gateway,
+                          onSaved: (updated) => setState(() {
+                            _savedProfile = updated;
+                          }),
+                          onSignOut: _signOut,
+                        ),
+                ),
               );
             },
           );
@@ -286,6 +294,18 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _signOut() async {
+    // Records the sign-out on the classroom server while the token is still
+    // valid. Best effort and bounded, so signing out never waits on it.
+    final roleClient = _roleClient;
+    if (roleClient != null && roleClient.isConfigured) {
+      try {
+        await roleClient
+            .recordSignInEvent('sign_out')
+            .timeout(const Duration(seconds: 3));
+      } on TimeoutException {
+        // Signing out goes ahead without the record.
+      }
+    }
     try {
       await widget.gateway.signOut();
       if (mounted) {
@@ -297,6 +317,21 @@ class _AuthGateState extends State<AuthGate> {
             .showSnackBar(SnackBar(content: TrText(error.message)));
       }
     }
+  }
+
+  /// Learners read and accept the privacy and security notice before the
+  /// learner view opens (requirement 19). Administrators are routed to the
+  /// admin dashboard and see it in the admin console instead.
+  Widget _withNotice(String uid, Widget learnerView) {
+    final gateway = widget.gateway;
+    if (gateway is! PrivacyNoticeProvider) return learnerView;
+    return PrivacyNoticeGate(
+      key: ValueKey('notice:$uid'),
+      uid: uid,
+      store: (gateway as PrivacyNoticeProvider).privacyNotice,
+      onSignOut: _signOut,
+      child: learnerView,
+    );
   }
 }
 

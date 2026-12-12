@@ -1,6 +1,14 @@
 # LearnLite privacy notice — DRAFT
 
-> **Status: draft for human review. Not approved and not shown in the app.**
+> **Status: draft for human review. Not approved.** Since 2026-12-10 a
+> plain-facts version (no legal wording) is shown in the app and accepted by
+> each learner before the learner view opens (`mobile/lib/core/privacy_notice.dart`,
+> IT311 PIT stage 8). It also covers sign-in records, refused requests,
+> security reports, announcements and the classroom LAN HTTP connection.
+> When the owner or DPO approves final wording, change the text there and
+> raise `privacyNoticeVersion` so every learner accepts it again.
+> The Cloudflare Tunnel mentioned below was removed; the AI Tutor paragraph
+> must be corrected before this draft is used.
 > This copy describes what the code on branch `feat/hybrid-tutor` does
 > (updated 2026-12-05). Two things differ from branch
 > `release/privacy-offline`: there is no guest mode, and each account's

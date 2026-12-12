@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
 import 'package:learnlite/admin/data/session_vault.dart';
+import 'package:learnlite/admin/glassy/glassy.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/learnlite/learnlite_api.dart';
 import 'package:learnlite/admin/learnlite/models.dart';
@@ -30,6 +31,7 @@ const _allPermissions = [
   'dictionary.view', 'dictionary.edit', 'dictionary.verify', 'dictionary.hide', 'resources.upload',
   'admins.view', 'admins.manage', 'roles.manage', 'sessions.view_all', 'sessions.revoke',
   'audit.view', 'security.view', 'security.configure', 'learners.view',
+  'learners.manage', 'incidents.view', 'incidents.manage', 'notifications.send',
 ];
 
 const _contentManager = [
@@ -82,6 +84,17 @@ class FakeIdentity implements FirebaseIdentity {
       throw AuthFailure(FirebaseAuthErrors.signInMessage('network-request-failed'), isOffline: true);
     }
     return 'id-token';
+  }
+
+  int reauths = 0;
+
+  @override
+  Future<void> reauthenticate(String password) async {
+    if (password != 'secret123') {
+      throw AuthFailure(FirebaseAuthErrors.signInMessage('invalid-credential'));
+    }
+    reauths++;
+    server.signInIsOld = false;
   }
 
   @override
@@ -147,6 +160,11 @@ class FakeServer {
   /// sign-in revoked).
   bool refreshTokenRevoked = false;
 
+  /// Set when the Firebase sign-in is older than the server's window: POST
+  /// /admin/sessions answers 401 with X-LearnLite-Error: reauth_required
+  /// until the password is confirmed (FakeIdentity.reauthenticate).
+  bool signInIsOld = false;
+
   /// When set, POST /admin/sessions waits for it (to observe the UI meanwhile).
   Completer<void>? holdSessionStart;
   final requests = <http.Request>[];
@@ -161,6 +179,42 @@ class FakeServer {
       'modules_finished': 1, 'modules_total': 2,
     },
   ];
+
+  /// Learner accounts (learner_security.py), by UID.
+  /// When true, saving module 1 answers 409 like a newer change on the server.
+  bool moduleChangedElsewhere = false;
+
+  /// Announcements the fake server stored; sending fails with a network
+  /// error while [notificationsOffline] is true.
+  final notifications = <Map<String, dynamic>>[];
+  bool notificationsOffline = false;
+
+  /// Security reports from learners (stage 6).
+  final securityReports = <Map<String, dynamic>>[
+    {
+      'id': 1,
+      'client_report_id': 'report-0001',
+      'category': 'lost_device',
+      'description': 'I left my phone on the bus.',
+      'status': 'open',
+      'created_at': '2026-12-01T08:00:00+00:00',
+      'updated_at': '2026-12-01T08:00:00+00:00',
+      'handled_by': null,
+      'resolution_note': null,
+      'version': 1,
+      'reporter_uid': 'ana-uid',
+      'reporter_email': 'ana@learnlite.test',
+    },
+  ];
+
+  Map<String, Map<String, dynamic>> learnerAccounts = {
+    'ana-uid': {
+      'uid': 'ana-uid', 'email': 'ana@learnlite.test', 'status': 'active', 'status_reason': null,
+      'status_changed_by': null, 'status_changed_at': null,
+      'first_seen_at': '2026-11-20T08:00:00+00:00', 'last_sign_in_at': '2026-11-28T08:00:00+00:00',
+      'version': 1,
+    },
+  };
 
   /// The one dictionary entry the fake server has (pending review).
   Map<String, dynamic> word9 = {
@@ -182,6 +236,7 @@ class FakeServer {
       'title': 'Basic Greetings',
       'description': 'Say hello in Subanen',
       'is_published': true,
+      'updated_at': '2026-11-27T08:00:00+00:00',
       'lessons': [
         {
           'index': 0,
@@ -227,6 +282,15 @@ class FakeServer {
     };
     if (req.method == 'POST' && path == '/admin/sessions') {
       await holdSessionStart?.future;
+      if (signInIsOld) {
+        return http.Response(
+          jsonEncode({
+            'detail': 'For your security, confirm your password to open the admin dashboard.',
+          }),
+          401,
+          headers: {'content-type': 'application/json', 'x-learnlite-error': 'reauth_required'},
+        );
+      }
       return adminStatus == 200
           ? _json({
               'session': _sessionSecret,
@@ -347,6 +411,9 @@ class FakeServer {
           'created_at': '2026-11-28T08:00:00+00:00',
         }, 201);
       case ('PUT', '/admin/modules/1'):
+        if (moduleChangedElsewhere) {
+          return _json({'detail': 'Someone else changed this module. Reload it and try again.'}, 409);
+        }
         return _json({...modules.first, ...(jsonDecode(req.body) as Map<String, dynamic>)});
       case ('PATCH', '/admin/dictionary/9'):
         final body = jsonDecode(req.body) as Map<String, dynamic>;
@@ -357,6 +424,96 @@ class FakeServer {
         return _json(word9);
       case ('GET', '/admin/learners'):
         return _json(learners);
+      case ('GET', '/admin/notifications'):
+        return _json(notifications.reversed.toList());
+      case ('POST', '/admin/notifications'):
+        if (notificationsOffline) throw http.ClientException('Connection refused', req.url);
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        if (body['target_uid'] != null && !permissions.contains('learners.view')) {
+          return _json({'detail': 'Your role can send announcements to all learners only.'}, 403);
+        }
+        final existing = notifications.where((n) => n['client_request_id'] == body['client_request_id']);
+        if (existing.isNotEmpty) return _json({...existing.first, 'duplicate': true});
+        final sent = {
+          'id': notifications.length + 1,
+          'client_request_id': body['client_request_id'],
+          'title': body['title'],
+          'body': body['body'],
+          'target_uid': body['target_uid'],
+          'created_by': 'uid-123',
+          'created_at': '2026-12-01T08:00:00+00:00',
+          'expires_at': '2099-01-01T08:00:00+00:00',
+          'withdrawn_at': null,
+          'withdrawn_by': null,
+          'delivered': 0,
+          'read': 0,
+        };
+        notifications.add(sent);
+        return _json({...sent, 'duplicate': false}, 201);
+      case ('GET', '/admin/security-reports'):
+        if (!permissions.contains('incidents.view')) {
+          return _json({'detail': 'Your role does not allow this action.'}, 403);
+        }
+        return _json(securityReports);
+      case ('POST', '/admin/security-reports/1'):
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final report = securityReports[0];
+        if (body['expected_version'] != report['version']) {
+          return _json({'detail': 'Someone else changed this report. Reload and try again.'}, 409);
+        }
+        securityReports[0] = {
+          ...report,
+          'status': body['status'],
+          'resolution_note': body['resolution_note'] ?? report['resolution_note'],
+          'handled_by': 'uid-123',
+          'version': (report['version'] as int) + 1,
+        };
+        return _json(securityReports[0]);
+      case ('GET', '/admin/security/learner-activity'):
+        return _json({
+          'window_hours': 24,
+          'last_24h': {'sign_ins': 3, 'sign_outs': 1, 'refused': 2},
+          'open_reports': 1,
+          'flags': [
+            {
+              'kind': 'deactivated_still_trying',
+              'subject': 'ben-uid',
+              'count': 2,
+              'message': 'A deactivated account is still trying to use LearnLite.',
+              'severity': 'high',
+            },
+          ],
+          'sign_ins': [
+            {'uid': 'ana-uid', 'email': 'ana@learnlite.test', 'kind': 'sign_in',
+             'recorded_at': '2026-12-01T08:00:00+00:00', 'ip': '10.0.0.5', 'user_agent': 'Dart'},
+          ],
+          'refused': [
+            {'kind': 'deactivated_account', 'uid': 'ben-uid', 'ip': '10.0.0.6',
+             'path': '/notifications', 'recorded_at': '2026-12-01T09:00:00+00:00'},
+          ],
+        });
+      case ('POST', '/admin/notifications/1/withdraw'):
+        notifications[0] = {...notifications[0], 'withdrawn_at': '2026-12-01T09:00:00+00:00', 'withdrawn_by': 'uid-123'};
+        return _json({...notifications[0], 'changed': true});
+      case ('GET', '/admin/learner-accounts'):
+        return _json(learnerAccounts.values.toList());
+      case ('POST', '/admin/learner-accounts/ana-uid/deactivate'):
+      case ('POST', '/admin/learner-accounts/ana-uid/reactivate'):
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final account = learnerAccounts['ana-uid']!;
+        if (body['expected_version'] != account['version']) {
+          return _json({'detail': 'Someone else changed this learner. Reload and try again.'}, 409);
+        }
+        final status = path.endsWith('/deactivate') ? 'deactivated' : 'active';
+        learnerAccounts['ana-uid'] = {
+          ...account,
+          'status': status,
+          'status_reason': body['reason'],
+          'status_changed_at': '2026-12-01T08:00:00+00:00',
+          'version': (account['version'] as int) + 1,
+        };
+        return _json({'uid': 'ana-uid', 'status': status, 'version': (account['version'] as int) + 1,
+            'changed': true, 'firebase': 'done'});
       case ('GET', '/admin/learners/ana-uid'):
         return _json({
           ...learners.first,
@@ -1417,6 +1574,57 @@ void main() {
       expect(find.text('water: sawa (3×)'), findsOneWidget);
     });
 
+    testWidgets('deactivates and reactivates a learner with a reason', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer();
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Learners').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Deactivated'), findsNothing);
+
+      await tester.tap(find.text('Ana Reyes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GlassButton, 'Deactivate'));
+      await tester.pumpAndSettle();
+      // A reason is required.
+      await tester.tap(find.widgetWithText(GlassButton, 'Deactivate').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Give a reason of at least 5 characters.'), findsOneWidget);
+      expect(server.to('POST', '/admin/learner-accounts/ana-uid/deactivate'), isEmpty);
+
+      await tester.enterText(find.byType(TextFormField).last, '  shared   password ');
+      await tester.tap(find.widgetWithText(GlassButton, 'Deactivate').last);
+      await tester.pumpAndSettle();
+      final sent = jsonDecode(server.to('POST', '/admin/learner-accounts/ana-uid/deactivate').single.body);
+      expect(sent, {'reason': 'shared password', 'expected_version': 1});
+      expect(find.textContaining('“shared password”'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(GlassButton, 'Reactivate'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, 'password changed');
+      await tester.tap(find.widgetWithText(GlassButton, 'Reactivate').last);
+      await tester.pumpAndSettle();
+      final again = jsonDecode(server.to('POST', '/admin/learner-accounts/ana-uid/reactivate').single.body);
+      expect(again['expected_version'], 2);
+      expect(find.widgetWithText(GlassButton, 'Deactivate'), findsOneWidget);
+    });
+
+    testWidgets('a deactivated learner is marked in the list; read-only roles get no action', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
+      server.learnerAccounts['ana-uid']!['status'] = 'deactivated';
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Learners').first);
+      await tester.pumpAndSettle();
+      // Once on the progress row, once in the account list.
+      expect(find.text('Deactivated'), findsNWidgets(2));
+      await tester.tap(find.text('Ana Reyes'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(GlassButton, 'Reactivate'), findsNothing);
+    });
+
     testWidgets('explains an empty list', (tester) async {
       _bigScreen(tester);
       final server = FakeServer()..learners = [];
@@ -1453,5 +1661,355 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Go to Learners'), findsNothing);
     expect(find.text('Kumusta'), findsOneWidget); // the Dictionary page
+  });
+
+  // ---- Quiz editor and learner accounts (PIT stage 4) ----
+
+  group('lesson quiz editor', () {
+    Future<FakeServer> openEditor(WidgetTester tester, {FakeServer? server}) async {
+      _bigScreen(tester);
+      final s = server ?? FakeServer();
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Modules').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit').first);
+      await tester.pumpAndSettle();
+      return s;
+    }
+
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Finder field(String label) => find.widgetWithText(TextField, label).last;
+
+    Future<Map> savedLesson(WidgetTester tester, FakeServer server) async {
+      await tap(tester, find.text('Save module'));
+      final body = jsonDecode(server.to('PUT', '/admin/modules/1').single.body) as Map;
+      return (body['lessons'] as List).first as Map;
+    }
+
+    testWidgets('adds a question after plain checks and deletes another', (tester) async {
+      final server = await openEditor(tester);
+      expect(find.text('1. Q?'), findsOneWidget);
+      expect(find.text('Answer: b · 2 choices'), findsOneWidget);
+
+      await tap(tester, find.text('Add question'));
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('Write the question.'), findsOneWidget);
+
+      await tester.enterText(field('Question'), '  q? ');
+      await tester.enterText(field('Choice 1'), 'yes');
+      await tester.enterText(field('Choice 2'), 'YES ');
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('A question cannot have the same answer choice twice.'), findsOneWidget);
+
+      await tester.enterText(field('Choice 2'), 'no');
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('Choose the correct answer.'), findsOneWidget);
+
+      await tap(tester, find.byTooltip('Mark choice 2 correct'));
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('This lesson already has that question.'), findsOneWidget);
+
+      await tester.enterText(field('Question'), 'Kumusta means?');
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('2. Kumusta means?'), findsOneWidget);
+
+      await tap(tester, find.byTooltip('Delete question 1 of lesson 1'));
+      expect(find.text('1. Kumusta means?'), findsOneWidget);
+
+      final lesson = await savedLesson(tester, server);
+      expect(lesson['quiz'], [
+        {'question': 'Kumusta means?', 'choices': ['yes', 'no'], 'correct_answer_index': 1, 'explanation': null},
+      ]);
+      final body = jsonDecode(server.to('PUT', '/admin/modules/1').single.body) as Map;
+      expect(body['expected_updated_at'], '2026-11-27T08:00:00+00:00');
+    });
+
+    testWidgets('edits a question: more choices, new answer, explanation', (tester) async {
+      final server = await openEditor(tester);
+      await tap(tester, find.byTooltip('Edit question 1 of lesson 1'));
+      await tap(tester, find.text('Add choice'));
+      await tester.enterText(field('Choice 3'), 'c');
+      await tap(tester, find.byTooltip('Mark choice 3 correct'));
+      await tester.enterText(field('Explanation (optional)'), ' because ');
+      await tap(tester, find.text('Keep question'));
+
+      final lesson = await savedLesson(tester, server);
+      expect(lesson['quiz'], [
+        {'question': 'Q?', 'choices': ['a', 'b', 'c'], 'correct_answer_index': 2, 'explanation': 'because'},
+      ]);
+    });
+
+    testWidgets('removing the correct choice asks for a new answer; cancel keeps the old question', (tester) async {
+      final server = await openEditor(tester);
+      await tap(tester, find.byTooltip('Edit question 1 of lesson 1'));
+      await tap(tester, find.text('Add choice'));
+      await tester.enterText(field('Choice 3'), 'c');
+      await tap(tester, find.byTooltip('Remove choice 2'));
+      await tap(tester, find.text('Keep question'));
+      expect(find.text('Choose the correct answer.'), findsOneWidget);
+      await tap(tester, find.widgetWithText(GlassButton, 'Cancel').last);
+
+      final lesson = await savedLesson(tester, server);
+      expect((lesson['quiz'] as List).single['choices'], ['a', 'b']);
+    });
+
+    testWidgets('a newer change on the server is reported in plain words', (tester) async {
+      final server = FakeServer()..moduleChangedElsewhere = true;
+      await openEditor(tester, server: server);
+      await tap(tester, find.text('Save module'));
+      expect(find.text('Someone else changed this module. Reload it and try again.'), findsOneWidget);
+      expect(find.text('Save module'), findsOneWidget, reason: 'the editor stays open with the draft');
+    });
+  });
+
+  group('learner accounts list', () {
+    FakeServer serverWithBen() {
+      final server = FakeServer()..learners = [];
+      server.learnerAccounts['ben-uid'] = {
+        'uid': 'ben-uid', 'email': 'ben@learnlite.test', 'status': 'deactivated',
+        'status_reason': 'lost phone', 'status_changed_by': 'uid-123',
+        'status_changed_at': '2026-11-29T08:00:00+00:00',
+        'first_seen_at': '2026-11-21T08:00:00+00:00', 'last_sign_in_at': '2026-11-22T08:00:00+00:00',
+        'version': 2,
+      };
+      return server;
+    }
+
+    Future<void> openLearners(WidgetTester tester, FakeServer server) async {
+      _bigScreen(tester);
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Learners').first);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows accounts without progress reports and filters by status and search', (tester) async {
+      await openLearners(tester, serverWithBen());
+      expect(find.text('No learners have reported yet'), findsOneWidget);
+      expect(find.text('ana@learnlite.test'), findsOneWidget);
+      expect(find.text('ben@learnlite.test'), findsOneWidget);
+      expect(find.text('2 of 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Filter accounts by status'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deactivated').last);
+      await tester.pumpAndSettle();
+      expect(find.text('ana@learnlite.test'), findsNothing);
+      expect(find.text('ben@learnlite.test'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Filter accounts by status'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All accounts').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Search by email or UID'), 'ANA');
+      await tester.pumpAndSettle();
+      expect(find.text('ana@learnlite.test'), findsOneWidget);
+      expect(find.text('ben@learnlite.test'), findsNothing);
+    });
+
+    testWidgets('deactivates an account that never reported progress', (tester) async {
+      final server = serverWithBen();
+      await openLearners(tester, server);
+      await tester.tap(find.text('ana@learnlite.test'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GlassButton, 'Deactivate'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, 'shared password');
+      await tester.tap(find.widgetWithText(GlassButton, 'Deactivate').last);
+      await tester.pumpAndSettle();
+      final sent = jsonDecode(server.to('POST', '/admin/learner-accounts/ana-uid/deactivate').single.body);
+      expect(sent, {'reason': 'shared password', 'expected_version': 1});
+      expect(find.widgetWithText(GlassButton, 'Reactivate'), findsOneWidget);
+    });
+
+    testWidgets('a read-only role sees the list but no status action', (tester) async {
+      final server = serverWithBen();
+      final readOnly = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view'])
+        ..learners = []
+        ..learnerAccounts = server.learnerAccounts;
+      await openLearners(tester, readOnly);
+      await tester.tap(find.text('ben@learnlite.test'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('“lost phone”'), findsOneWidget);
+      expect(find.widgetWithText(GlassButton, 'Reactivate'), findsNothing);
+    });
+  });
+
+  // ---- Announcements (PIT stage 5) ----
+
+  group('announcements', () {
+    Future<FakeServer> openPage(WidgetTester tester, {FakeServer? server}) async {
+      _bigScreen(tester);
+      final s = server ?? FakeServer();
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Announcements').first);
+      await tester.pumpAndSettle();
+      return s;
+    }
+
+    Future<void> write(WidgetTester tester, String title, String body) async {
+      await tester.enterText(find.widgetWithText(TextField, 'Title'), title);
+      await tester.enterText(find.widgetWithText(TextField, 'Message'), body);
+      await tester.pump();
+    }
+
+    Future<void> send(WidgetTester tester) async {
+      await tester.tap(find.text('Send announcement'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('sends to all learners after plain checks', (tester) async {
+      final server = await openPage(tester);
+      expect(find.text('No announcements sent yet.'), findsOneWidget);
+      await send(tester);
+      expect(find.text('Write a title.'), findsOneWidget);
+      expect(find.text('Write the message.'), findsOneWidget);
+      expect(server.to('POST', '/admin/notifications'), isEmpty);
+
+      await write(tester, '  Class moved ', 'Tomorrow at 9:00 in room 4.');
+      await send(tester);
+      final body = jsonDecode(server.to('POST', '/admin/notifications').single.body) as Map;
+      expect(body['title'], 'Class moved');
+      expect(body['body'], 'Tomorrow at 9:00 in room 4.');
+      expect(body.containsKey('target_uid'), isFalse);
+      expect(body['expires_in_days'], 14);
+      expect(body['client_request_id'], matches(RegExp(r'^[0-9a-f]{32}$')));
+      expect(find.text('Class moved'), findsOneWidget);
+      expect(find.textContaining('All learners'), findsWidgets);
+      expect(find.text('Shown'), findsOneWidget);
+    });
+
+    testWidgets('a retry after a lost answer reuses the request ID', (tester) async {
+      final server = FakeServer()..notificationsOffline = true;
+      await openPage(tester, server: server);
+      await write(tester, 'Class moved', 'Tomorrow at 9:00.');
+      await send(tester);
+      expect(find.textContaining('ClientException'), findsNothing);
+      server.notificationsOffline = false;
+      await send(tester);
+      final ids = [
+        for (final r in server.to('POST', '/admin/notifications')) (jsonDecode(r.body) as Map)['client_request_id'],
+      ];
+      expect(ids, hasLength(2));
+      expect(ids.toSet(), hasLength(1));
+      expect(server.notifications, hasLength(1));
+    });
+
+    testWidgets('sends to one learner chosen from the accounts', (tester) async {
+      final server = await openPage(tester);
+      await write(tester, 'Your quiz', 'Please retake lesson 2.');
+      await tester.tap(find.byTooltip('Who sees it'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ana@learnlite.test').last);
+      await tester.pumpAndSettle();
+      await send(tester);
+      final body = jsonDecode(server.to('POST', '/admin/notifications').single.body) as Map;
+      expect(body['target_uid'], 'ana-uid');
+      expect(find.textContaining('ana@learnlite.test · sent'), findsOneWidget);
+    });
+
+    testWidgets('withdraws an announcement after confirming', (tester) async {
+      final server = await openPage(tester);
+      await write(tester, 'Class moved', 'Tomorrow at 9:00.');
+      await send(tester);
+      await tester.tap(find.byTooltip('Withdraw “Class moved”'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GlassButton, 'Withdraw').last);
+      await tester.pumpAndSettle();
+      expect(server.to('POST', '/admin/notifications/1/withdraw'), hasLength(1));
+      expect(find.text('Withdrawn'), findsOneWidget);
+      expect(find.byTooltip('Withdraw “Class moved”'), findsNothing);
+    });
+
+    testWidgets('a content manager sends to all learners only', (tester) async {
+      final server = FakeServer(
+        roles: const ['CONTENT_MANAGER'],
+        permissions: const [..._contentManager, 'notifications.send'],
+      );
+      await openPage(tester, server: server);
+      expect(find.text('Your role sends to all learners only.'), findsOneWidget);
+      expect(server.to('GET', '/admin/learner-accounts'), isEmpty);
+    });
+
+    testWidgets('roles without notifications.send do not see the page', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      expect(find.text('Announcements'), findsNothing);
+      expect(server.to('GET', '/admin/notifications'), isEmpty);
+    });
+  });
+
+  group('incidents', () {
+    Future<FakeServer> openPage(WidgetTester tester, {FakeServer? server}) async {
+      _bigScreen(tester);
+      final s = server ?? FakeServer();
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _signIn(tester);
+      await tester.tap(find.text('Incidents').first);
+      await tester.pumpAndSettle();
+      return s;
+    }
+
+    testWidgets('shows flags, activity and reports, and closes a report with a note', (tester) async {
+      final server = await openPage(tester);
+      expect(find.textContaining('A deactivated account is still trying', findRichText: true), findsOneWidget);
+      expect(find.text('3 sign-ins'), findsOneWidget);
+      expect(find.text('Lost or stolen phone'), findsOneWidget);
+      expect(find.text('I left my phone on the bus.'), findsOneWidget);
+      expect(find.textContaining('from ana@learnlite.test'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Review this report'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Status'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Closed').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GlassButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Write what was done before closing the report.'), findsOneWidget);
+      expect(server.to('POST', '/admin/security-reports/1'), isEmpty);
+
+      await tester.enterText(find.widgetWithText(TextField, 'Note (what was checked or done)'), 'Account password reset.');
+      await tester.tap(find.widgetWithText(GlassButton, 'Save'));
+      await tester.pumpAndSettle();
+      final body = jsonDecode(server.to('POST', '/admin/security-reports/1').single.body) as Map;
+      expect(body, {'status': 'closed', 'resolution_note': 'Account password reset.', 'expected_version': 1});
+      // Closed reports leave the default "Not closed" list.
+      expect(find.text('I left my phone on the bus.'), findsNothing);
+      await tester.tap(find.text('Closed').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Note: Account password reset.'), findsOneWidget);
+    });
+
+    testWidgets('a moderator reviews reports but does not see learner activity', (tester) async {
+      final server = FakeServer(
+        roles: const ['MODERATOR'],
+        permissions: const ['dashboard.view', 'dictionary.view', 'incidents.view', 'incidents.manage'],
+      );
+      await openPage(tester, server: server);
+      expect(find.text('Learner activity'), findsNothing);
+      expect(server.to('GET', '/admin/security/learner-activity'), isEmpty);
+      expect(find.text('I left my phone on the bus.'), findsOneWidget);
+      expect(find.byTooltip('Review this report'), findsOneWidget);
+    });
+
+    testWidgets('roles without incidents.view do not see the page', (tester) async {
+      _bigScreen(tester);
+      final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
+      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _signIn(tester);
+      expect(find.text('Incidents'), findsNothing);
+      expect(server.to('GET', '/admin/security-reports'), isEmpty);
+    });
   });
 }
