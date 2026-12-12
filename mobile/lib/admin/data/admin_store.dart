@@ -10,7 +10,6 @@ import '../learnlite/config.dart';
 import '../learnlite/learnlite_api.dart';
 import '../learnlite/models.dart';
 import '../platform/file_chooser.dart';
-import 'session_vault.dart';
 
 /// Data that loads from the server: value, error and loading flag.
 class Loadable<T> {
@@ -22,24 +21,21 @@ class Loadable<T> {
   Loadable<T> start() => Loadable(data: data, loading: true);
 }
 
-/// Where the admin app is in signing in. Only [authenticated] opens the
-/// admin interface; every other state shows the login screen (or, while
-/// [initializing], a neutral restore screen), so the dashboard can never
+/// Where the admin dashboard is in opening, after the shared sign-in. Only
+/// [authenticated] shows the admin interface; in every other state the
+/// learner view stays open (see RoleRouter), so the dashboard can never
 /// appear before the backend has accepted the administrator.
 enum AdminAuthState {
-  /// Looking for a stored session to resume (app start).
+  /// Nothing started yet.
   initializing,
 
-  /// No session. The login screen is shown.
+  /// No admin session (never opened, left, or signed out).
   unauthenticated,
-
-  /// Checking the email and password with Firebase.
-  authenticating,
 
   /// Checking that the Firebase account's email is verified.
   verifyingAccess,
 
-  /// Backend checks the administrator and starts (or resumes) the session.
+  /// Backend checks the administrator and starts the session.
   establishingSession,
 
   /// The backend accepted the administrator: the admin interface is shown.
@@ -55,9 +51,8 @@ enum AdminAuthState {
   error,
 }
 
-/// The password was right but the email is not verified yet. The Firebase
-/// account stays signed in only so the login screen can resend the
-/// verification email; no admin session exists.
+/// The signed-in account's email is not verified yet, so no admin session
+/// is started. The shared sign-in's verification screen handles it.
 class EmailNotVerifiedException extends AuthFailure {
   const EmailNotVerifiedException()
     : super(
@@ -72,11 +67,9 @@ class AdminStore extends ChangeNotifier {
   AdminStore({
     LearnLiteConfig? config,
     http.Client? httpClient,
-    SessionVault? vault,
     FirebaseIdentity? identity,
     this._identityError,
   }) : config = config ?? LearnLiteConfig.fromEnvironment(),
-       _vault = vault ?? defaultSessionVault(),
        _firebase = identity {
     api = LearnLiteApi(
       baseUrl: this.config.normalizedBaseUrl,
@@ -90,7 +83,6 @@ class AdminStore extends ChangeNotifier {
   final FirebaseIdentity? _firebase;
   final String? _identityError;
   late final LearnLiteApi api;
-  final SessionVault _vault;
 
   /// Why sign-in cannot work in this build, or null when it can.
   String? get configurationError =>
@@ -106,7 +98,6 @@ class AdminStore extends ChangeNotifier {
   /// True for the states in which a sign-in is in progress.
   bool get busy => const {
     AdminAuthState.initializing,
-    AdminAuthState.authenticating,
     AdminAuthState.verifyingAccess,
     AdminAuthState.establishingSession,
   }.contains(_authState);
@@ -116,16 +107,6 @@ class AdminStore extends ChangeNotifier {
     _authState = s;
     notifyListeners();
   }
-
-  /// Whether to keep the session on this device for the next app start.
-  bool rememberDevice = true;
-
-  /// True when the current session was resumed from the device on start.
-  bool restoredSession = false;
-
-  /// A stored session could not be checked (server unreachable) and is kept
-  /// so [restore] can be tried again. Nothing is granted meanwhile.
-  bool canRetryRestore = false;
 
   /// The signed-in Firebase account (uid and email).
   AuthSession? _session;
@@ -191,73 +172,12 @@ class AdminStore extends ChangeNotifier {
   // ---- Session ----
 
   /// Why the last session ended without the admin signing out (for example
-  /// an expired token). Shown on the login screen, cleared on sign-in.
+  /// an expired token). Shown when the dashboard closes; cleared when it
+  /// opens again.
   String? signOutReason;
 
-  /// Flow: Firebase email/password -> verified email -> backend
-  /// POST /admin/sessions, which refuses accounts that are not active
-  /// administrators and returns their roles. Kept only when every step passes.
-  /// Throws the reason on failure (shown by the login screen).
-  Future<void> signIn(String email, String password) async {
-    final problem = configurationError;
-    if (problem != null) throw AuthFailure(problem);
-    final firebase = _firebase!;
-    if (busy && _authState != AdminAuthState.initializing) {
-      return; // no double submit
-    }
-    _clearLocal();
-    signOutReason = null;
-    canRetryRestore = false;
-    _setState(AdminAuthState.authenticating);
-    await _forget(); // a new sign-in replaces any stored session
-    try {
-      final user = await firebase.signIn(email.trim(), password);
-      _setState(AdminAuthState.verifyingAccess);
-      if (!user.emailVerified) throw const EmailNotVerifiedException();
-      _setState(AdminAuthState.establishingSession);
-      _session = AuthSession(user.uid, email: user.email, emailVerified: true);
-      final started = await api.startSession();
-      if (started.secret.isEmpty || started.identity.uid != user.uid) {
-        throw const ApiException(
-          'The LearnLite server returned an invalid admin session.',
-        );
-      }
-      _adminSession = started;
-      _identity = started.identity;
-    } catch (e) {
-      _clearLocal();
-      // Only an unverified account stays signed in to Firebase, so the
-      // verification email can be resent. Every account the server did not
-      // accept is signed out of Firebase in this browser too.
-      if (e is! EmailNotVerifiedException) unawaited(_firebaseSignOut());
-      _setState(_failureState(e));
-      if (isLearnerRefusal(e)) {
-        throw const ApiException(learnerAccountMessage, statusCode: 403);
-      }
-      rethrow;
-    }
-    _lastActivity = DateTime.now();
-    restoredSession = false;
-    await _persist();
-    _setState(AdminAuthState.authenticated);
-  }
-
-  /// Shown when a learner account (no administrator role on the server) signs
-  /// in to the admin web app. Learner dashboards are in the Android app,
-  /// because they need the device's offline database.
-  static const learnerAccountMessage =
-      'This is a learner account, so it has no admin access. Learners use the '
-      'LearnLite app on Android with the same email and password.';
-
-  /// True when the server refused an admin session because the account has
-  /// no administrator role (not suspended, not a server problem).
-  static bool isLearnerRefusal(Object e) =>
-      e is ApiException &&
-      e.statusCode == 403 &&
-      e.message.contains('not a LearnLite administrator');
-
-  /// Shared sign-in (student build): the account already signed in with
-  /// Firebase on the one LearnLite login screen, and the server's role check
+  /// The account already signed in with Firebase on the one LearnLite
+  /// sign-in screen, and the server's role check
   /// said it is an administrator. Starts an admin session for that account
   /// without asking for the password again. The server decides once more
   /// (POST /admin/sessions refuses anyone who is not an active administrator).
@@ -272,8 +192,6 @@ class AdminStore extends ChangeNotifier {
     if (busy && _authState != AdminAuthState.initializing) return;
     _clearLocal();
     signOutReason = null;
-    canRetryRestore = false;
-    rememberDevice = false;
     _setState(AdminAuthState.verifyingAccess);
     try {
       final user = await firebase.restoredUser();
@@ -297,8 +215,6 @@ class AdminStore extends ChangeNotifier {
       rethrow;
     }
     _lastActivity = DateTime.now();
-    restoredSession = false;
-    await _forget();
     _setState(AdminAuthState.authenticated);
   }
 
@@ -337,122 +253,8 @@ class AdminStore extends ChangeNotifier {
       }());
     }
     _clearLocal();
-    unawaited(_forget());
     signOutReason = null;
     _setState(AdminAuthState.unauthenticated);
-  }
-
-  /// Resumes a stored session on app start, but only once Firebase still
-  /// holds the same account, issues a fresh ID token, and the backend
-  /// accepts the stored session secret (GET /admin/session). The backend has
-  /// no renewal route, so the stored session keeps its original time limit;
-  /// an expired, idle, revoked or otherwise refused session sends the admin
-  /// to the login screen.
-  Future<void> restore() async {
-    if (_authState != AdminAuthState.initializing &&
-        _authState != AdminAuthState.error) {
-      return;
-    }
-    canRetryRestore = false;
-    _setState(AdminAuthState.initializing);
-    StoredAdminSession? stored;
-    try {
-      stored = await _vault.read();
-    } catch (_) {
-      stored = null; // storage unavailable: nothing to resume
-    }
-    final firebase = _firebase;
-    if (stored == null || firebase == null || configurationError != null) {
-      _setState(AdminAuthState.unauthenticated);
-      return;
-    }
-    final now = DateTime.now();
-    if (!now.isBefore(stored.expiresAt)) {
-      return _restoreFailed(
-        AdminAuthState.sessionExpired,
-        'Your last session reached the time limit set on the server. Sign in again.',
-      );
-    }
-    if (now.difference(stored.lastActivity) >= stored.idleTimeout) {
-      return _restoreFailed(
-        AdminAuthState.sessionExpired,
-        'Your last session ended after ${stored.idleTimeout.inMinutes} minutes without activity. '
-        'Sign in again.',
-      );
-    }
-
-    _setState(AdminAuthState.establishingSession);
-    try {
-      final user = await firebase.restoredUser();
-      if (user == null || user.uid != stored.uid) {
-        throw const AuthFailure(
-          'Your saved sign-in is not valid. Sign in again.',
-        );
-      }
-      // Asks Firebase now: fails for a disabled or revoked account.
-      await firebase.idToken(forceRefresh: true);
-      _session = AuthSession(
-        user.uid,
-        email: user.email,
-        emailVerified: user.emailVerified,
-      );
-      _adminSession = StartedSession(
-        secret: stored.sessionSecret,
-        id: stored.sessionId,
-        startedAt: stored.startedAt,
-        expiresAt: stored.expiresAt,
-        idleTimeout: stored.idleTimeout,
-        identity: const AdminIdentity(
-          uid: '',
-          email: null,
-          roles: [],
-          permissions: {},
-          bootstrap: false,
-        ),
-      );
-      final who = await api.whoAmI();
-      if (who.uid != stored.uid) {
-        throw const ApiException(
-          'Your saved session is not valid.',
-          statusCode: 401,
-        );
-      }
-      _identity = who;
-    } catch (e) {
-      final network = _isNetworkFailure(e);
-      _clearLocal();
-      if (network) {
-        // Keep the stored session: the admin can retry once the server is back.
-        signOutReason = plainErrorText(e);
-        canRetryRestore = true;
-        _setState(AdminAuthState.error);
-        return;
-      }
-      final denied =
-          (e is ApiException && e.statusCode == 403) ||
-          (e is AuthFailure && e.message.contains('disabled'));
-      unawaited(_firebaseSignOut());
-      return _restoreFailed(
-        denied ? AdminAuthState.accessDenied : AdminAuthState.sessionExpired,
-        denied
-            ? plainErrorText(e)
-            : e is ApiException && e.statusCode == 401
-            ? 'Your last session is no longer valid. It may have expired or been revoked. Sign in again.'
-            : plainErrorText(e),
-      );
-    }
-    _lastActivity = DateTime.now();
-    restoredSession = true;
-    signOutReason = null;
-    await _persist();
-    _setState(AdminAuthState.authenticated);
-  }
-
-  Future<void> _restoreFailed(AdminAuthState state, String reason) async {
-    _clearLocal();
-    await _forget();
-    signOutReason = reason;
-    _setState(state);
   }
 
   static bool _isNetworkFailure(Object e) =>
@@ -484,38 +286,6 @@ class AdminStore extends ChangeNotifier {
     } catch (_) {
       // Best effort: the admin session is already gone locally.
     }
-  }
-
-  /// Saves what is needed to resume the session after a restart.
-  Future<void> _persist() async {
-    final s = _session, a = _adminSession;
-    if (s == null || a == null) return;
-    if (!rememberDevice) return _forget();
-    _lastPersist = DateTime.now();
-    try {
-      await _vault.write(
-        StoredAdminSession(
-          uid: s.uid,
-          email: s.email ?? '',
-          sessionSecret: a.secret,
-          sessionId: a.id,
-          startedAt: a.startedAt,
-          expiresAt: a.expiresAt,
-          idleTimeout: a.idleTimeout,
-          lastActivity: _lastActivity,
-        ),
-      );
-    } catch (_) {
-      // Storage unavailable: the session still works, just not after a restart.
-    }
-  }
-
-  DateTime _lastPersist = DateTime.fromMillisecondsSinceEpoch(0);
-
-  Future<void> _forget() async {
-    try {
-      await _vault.clear();
-    } catch (_) {}
   }
 
   /// Time left before the server's maximum session length is reached.
@@ -571,23 +341,9 @@ class AdminStore extends ChangeNotifier {
         'administrator or from another device. Sign in again.';
   }
 
-  Future<void> sendPasswordReset(String email) {
-    final problem = configurationError;
-    if (problem != null) throw AuthFailure(problem);
-    return _firebase!.sendPasswordReset(email.trim());
-  }
-
-  /// Resends the verification email to the account that just signed in
-  /// with an unverified address.
-  Future<void> resendVerification() {
-    final problem = configurationError;
-    if (problem != null) throw AuthFailure(problem);
-    return _firebase!.sendEmailVerification();
-  }
-
   /// Without [reason] this is the admin signing out: the server session is
   /// ended too. With a reason the session already ended (or must end), and
-  /// the reason is shown on the login screen. Either way the browser's
+  /// the reason is shown when the dashboard closes. Either way the browser's
   /// Firebase sign-in ends as well.
   void signOut({String? reason}) {
     final firebase = _firebase;
@@ -612,9 +368,6 @@ class AdminStore extends ChangeNotifier {
       unawaited(_firebaseSignOut());
     }
     _clearLocal();
-    // A session that ended (or that the admin closed) is never resumed.
-    unawaited(_forget());
-    restoredSession = false;
     signOutReason = reason;
     _authState = reason == null
         ? AdminAuthState.unauthenticated
@@ -686,10 +439,6 @@ class AdminStore extends ChangeNotifier {
       // Offline: keep the session and let the caller show the error.
       if (!e.isOffline) signOut(reason: e.message);
       rethrow;
-    }
-    if (signedIn && now.difference(_lastPersist) > const Duration(minutes: 1)) {
-      // Activity time, so a restart can tell an idle-expired session apart.
-      unawaited(_persist());
     }
     return token;
   }

@@ -19,7 +19,6 @@ import 'package:learnlite/core/learning_experience/learning_experience.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
-import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/account_role.dart';
@@ -674,7 +673,6 @@ void main() {
               ),
             ),
             adminStoreFactory: () => AdminStore(
-              vault: MemorySessionVault(),
               config: const LearnLiteConfig(
                 apiBaseUrl: 'http://learnlite.test:8000',
               ),

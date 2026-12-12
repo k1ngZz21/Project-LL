@@ -70,7 +70,6 @@ const cebuanoTranslations = <String, String>{
   'Preparing lessons': 'Giandam ang mga leksyon',
   'Starting secure sign-in': 'Gisugdan ang luwas nga pag-sign in',
   'Restoring your sign-in': 'Gibalik ang imong pag-sign in',
-  'Checking your saved session': 'Gisusi ang imong na-save nga session',
   'Loading your profile': 'Gikarga ang imong profile',
   'Checking your account': 'Gisusi ang imong account',
   'Checking your account…': 'Gisusi ang imong account…',

@@ -304,14 +304,16 @@ two Admin accounts):
 
    ```powershell
    cd mobile
-   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter run -d chrome --web-port 5000 --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    # or a release build, served locally:
-   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_INTERFACE=admin --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
+   flutter build web --release --no-web-resources-cdn --dart-define=LEARNLITE_API_BASE_URL=http://127.0.0.1:8000
    py -3 -m http.server 5000 --bind 127.0.0.1 --directory build\web
    ```
 
-   `LEARNLITE_INTERFACE=admin` opens the admin at `http://localhost:5000/`
-   (without it the web app shows the admin only at `/admin`). The admin runs
+   Every address (`/` and `/admin`) opens the same LearnLite sign-in. The
+   server then decides where the account goes: an administrator to the admin
+   dashboard, a learner to the learner dashboard. There is no separate admin
+   sign-in and no role choice on the sign-in screen. The admin runs
    entirely on this computer: no Cloudflare Tunnel or hosted site is involved.
    Port 5000 matters: `-Web` allows only `http://localhost:5000` and
    `http://127.0.0.1:5000`. If the server starts by itself (scheduled task

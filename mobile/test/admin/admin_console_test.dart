@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
-import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/glassy/glassy.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/learnlite/learnlite_api.dart';
@@ -551,37 +549,55 @@ class FakeServer {
   });
 }
 
-Future<void> _signIn(WidgetTester tester, {String password = 'secret123'}) async {
-  await tester.enterText(find.byType(TextFormField).at(0), 'admin@learnlite.test');
-  await tester.enterText(find.byType(TextFormField).at(1), password);
-  await tester.tap(find.text('Sign in'));
+/// The store [_launch] showed last.
+late AdminStore _launched;
+
+/// What follows the one shared LearnLite sign-in: Firebase already holds the
+/// account ([FakeIdentity.user]) and RoleRouter asks the store to open the
+/// admin dashboard. Returns the error when the dashboard does not open (the
+/// learner view would stay open), or null.
+Future<Object?> _signIn(WidgetTester tester) async {
+  Object? failure;
+  try {
+    await _launched.continueWithSignedInAccount();
+  } catch (error) {
+    failure = error;
+  }
   await tester.pumpAndSettle();
+  return failure;
 }
 
-/// Starts the app and waits for the start-up session check to finish.
+/// Shows [store] the way RoleRouter does: the admin interface only while
+/// the store is authenticated, otherwise a placeholder for the learner view
+/// with the reason the dashboard closed, if any.
 Future<void> _launch(WidgetTester tester, AdminStore store) async {
-  await tester.pumpWidget(AdminApp(store: store));
+  _launched = store;
+  await tester.pumpWidget(_Host(store));
   await tester.pumpAndSettle();
 }
 
-/// A stored session as the app saves it after signing in.
-MemorySessionVault _storedVault({
-  String secret = _sessionSecret,
-  Duration expiresIn = const Duration(hours: 11),
-  Duration idleFor = const Duration(minutes: 5),
-}) {
-  final now = DateTime.now();
-  return MemorySessionVault(StoredAdminSession(
-    uid: 'uid-123',
-    email: 'admin@learnlite.test',
-    sessionSecret: secret,
-    sessionId: 'sess-1',
-    startedAt: now.subtract(const Duration(hours: 1)),
-    expiresAt: now.add(expiresIn),
-    idleTimeout: const Duration(minutes: 60),
-    lastActivity: now.subtract(idleFor),
-  ).encode());
+class _Host extends StatelessWidget {
+  const _Host(this.store);
+  final AdminStore store;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        theme: glassyTheme(),
+        builder: (context, child) => GlassBackground(child: child!),
+        home: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) => store.authState == AdminAuthState.authenticated && store.signedIn
+              ? AdminShell(key: const ValueKey('shell'), store: store)
+              : Scaffold(
+                  key: const ValueKey('dashboard-closed'),
+                  body: Center(child: Text(store.signOutReason ?? 'Admin dashboard closed')),
+                ),
+        ),
+      );
 }
+
+/// The admin dashboard is closed (the learner view would be shown).
+final _closed = find.byKey(const ValueKey('dashboard-closed'));
 
 /// Texts that only the admin interface shows.
 final _dashboard = find.text('Verified words');
@@ -593,11 +609,11 @@ void _bigScreen(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('signs in with Firebase and shows LearnLite data', (tester) async {
+  testWidgets('opens after the shared sign-in and shows LearnLite data', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    expect(find.text('LearnLite Admin'), findsOneWidget);
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
+    expect(_closed, findsOneWidget);
 
     await _signIn(tester);
 
@@ -629,7 +645,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('Verified words'), findsOneWidget);
     for (final page in ['Modules', 'Dictionary', 'Learners', 'Security', 'Settings']) {
@@ -645,7 +661,7 @@ void main() {
   testWidgets('dictionary and module editors open without errors', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
 
     await tester.tap(find.text('Dictionary').first);
@@ -669,7 +685,7 @@ void main() {
   testWidgets('notifies that the signed-in account is an administrator', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('Signed in as administrator: admin@learnlite.test'), findsOneWidget);
 
@@ -684,7 +700,7 @@ void main() {
   testWidgets('starts a server session and sends it with every admin request', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(server.to('POST', '/admin/sessions'), hasLength(1));
     final adminCalls = server.requests.where(
@@ -699,31 +715,31 @@ void main() {
   testWidgets('signing out also ends the session on the server', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.byTooltip('Sign out'));
     await tester.pumpAndSettle();
     final end = server.to('DELETE', '/admin/sessions/current').single;
     expect(end.headers[LearnLiteApi.sessionHeader], _sessionSecret);
-    expect(find.text('LearnLite Admin'), findsOneWidget);
+    expect(_closed, findsOneWidget);
   });
 
   testWidgets('a session revoked elsewhere signs out with an explanation', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     server.sessionRevoked = true;
     await tester.tap(find.byTooltip('Refresh'));
     await tester.pumpAndSettle();
-    expect(find.text('LearnLite Admin'), findsOneWidget);
+    expect(_closed, findsOneWidget);
     expect(find.textContaining('may have been revoked by an administrator'), findsOneWidget);
   });
 
   testWidgets('a suspended account is signed out with the reason', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     server.suspended = true;
     await tester.tap(find.byTooltip('Refresh'));
@@ -734,7 +750,7 @@ void main() {
   testWidgets('warns before the session time limit', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(expiresIn: const Duration(minutes: 5));
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.textContaining('reaches its time limit in'), findsOneWidget);
     expect(find.text('Sign in again'), findsOneWidget);
@@ -743,7 +759,7 @@ void main() {
   testWidgets('signs out when the session time limit passes', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(expiresIn: const Duration(milliseconds: 300));
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     // Real time must pass (DateTime.now), then the shell's clock ticks.
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
@@ -755,7 +771,7 @@ void main() {
   testWidgets('settings shows the session and what the role allows', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(roles: const ['CONTENT_MANAGER'], permissions: _contentManager);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.text('Settings').first);
     await tester.pumpAndSettle();
@@ -769,7 +785,7 @@ void main() {
   testWidgets('a content manager sees only what the role allows', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(roles: const ['CONTENT_MANAGER'], permissions: _contentManager);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('You are signed in as Content Manager'), findsOneWidget);
     // No security overview for this role: neither loaded nor shown.
@@ -798,7 +814,7 @@ void main() {
       roles: const ['ANALYST'],
       permissions: const ['dashboard.view', 'modules.view', 'dictionary.view', 'audit.view'],
     );
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.textContaining('Your access is read-only'), findsOneWidget);
     await tester.tap(find.text('Modules').first);
@@ -811,7 +827,7 @@ void main() {
   testWidgets('security alerts are announced after sign-in', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(deniedSignIns: 2);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('2 refused admin sign-ins in the last 24 hours'), findsOneWidget); // dashboard card
     // The alert notice follows the welcome notice.
@@ -823,7 +839,7 @@ void main() {
   testWidgets('security center lists sessions, administrators and the audit log', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.text('Security').first);
     await tester.pumpAndSettle();
@@ -859,7 +875,7 @@ void main() {
   testWidgets('ending the current session from the security center signs out', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.text('Security').first);
     await tester.pumpAndSettle();
@@ -876,7 +892,7 @@ void main() {
   testWidgets('a refused account gets no administrator notice', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.textContaining('Signed in as administrator'), findsNothing);
   });
@@ -899,7 +915,7 @@ void main() {
     testWidgets('$role signs in to the admin dashboard', (tester) async {
       _bigScreen(tester);
       final server = FakeServer(roles: [role], permissions: perms);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       expect(find.byType(AdminShell), findsOneWidget);
       expect(_dashboard, findsOneWidget);
@@ -912,7 +928,7 @@ void main() {
       (tester) async {
     _bigScreen(tester);
     final server = FakeServer(roles: const ['MODERATOR'], permissions: const []);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.byType(AdminShell), findsOneWidget);
     // Lands on the first page the role allows; no extra permission granted.
@@ -924,7 +940,7 @@ void main() {
   testWidgets('the administrator never reaches student navigation', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     for (final admin in ['Dashboard', 'Modules', 'Dictionary', 'Security', 'Settings']) {
       expect(find.text(admin), findsWidgets, reason: admin);
@@ -942,190 +958,109 @@ void main() {
   testWidgets('the dashboard does not appear before the backend authorizes', (tester) async {
     _bigScreen(tester);
     final server = FakeServer()..holdSessionStart = Completer<void>();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await tester.enterText(find.byType(TextFormField).at(0), 'admin@learnlite.test');
-    await tester.enterText(find.byType(TextFormField).at(1), 'secret123');
-    await tester.tap(find.text('Sign in'));
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
+    await _launch(tester, store);
+    final opening = store.continueWithSignedInAccount();
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(AdminShell), findsNothing);
       expect(_dashboard, findsNothing);
       expect(find.textContaining('Signed in as administrator'), findsNothing);
     }
-    expect(find.text('Checking administrator access…'), findsOneWidget);
+    expect(store.authState, AdminAuthState.establishingSession);
     server.holdSessionStart!.complete();
+    await opening;
     await tester.pumpAndSettle();
     expect(_dashboard, findsOneWidget);
-  });
-
-  // ---- Restoring the session after a restart ----
-
-  testWidgets('a valid stored session reopens the dashboard without signing in', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(roles: const ['ADMIN'], permissions: adminPermissions);
-    final vault = _storedVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsOneWidget);
-    expect(find.text('You are signed in as Admin'), findsOneWidget); // role from the server
-    expect(find.text('Session resumed. Signed in as administrator: admin@learnlite.test'), findsOneWidget);
-    // Resumed, not re-created: checked with GET /admin/session using the stored secret.
-    expect(server.to('POST', '/admin/sessions'), isEmpty);
-    expect(server.to('GET', '/admin/session').first.headers[LearnLiteApi.sessionHeader], _sessionSecret);
-    expect(server.identity.signIns, 0);
-  });
-
-  testWidgets('signing in, then restarting the app, restores the dashboard', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = MemorySessionVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester);
-    expect(_dashboard, findsOneWidget);
-    expect(vault.raw, isNotNull);
-    expect(vault.raw, isNot(contains('id-token'))); // the ID token itself is never stored
-    expect(vault.raw, isNot(contains('SUPER_ADMIN'))); // nor roles: they come from the server
-
-    // Restart: a new app process with the same device storage.
-    await tester.pumpWidget(const SizedBox());
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsOneWidget);
-    expect(server.to('POST', '/admin/sessions'), hasLength(1));
-  });
-
-  testWidgets('"keep me signed in" off: nothing is kept for the next start', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = MemorySessionVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    await tester.tap(find.byType(Checkbox));
-    await _signIn(tester);
-    expect(_dashboard, findsOneWidget);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('an invalid stored session is refused and forgotten', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = _storedVault(secret: 'forged-secret');
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.byType(AdminShell), findsNothing);
-    expect(find.textContaining('no longer valid'), findsOneWidget);
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('a revoked stored session returns to login', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer()..sessionRevoked = true;
-    final vault = _storedVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('may have expired or been revoked'), findsOneWidget);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('a stored session past its time limit is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = _storedVault(expiresIn: const Duration(minutes: -1));
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('reached the time limit'), findsOneWidget);
-    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('a stored session idle past the server limit is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = _storedVault(idleFor: const Duration(minutes: 61));
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('60 minutes without activity'), findsOneWidget);
-  });
-
-  testWidgets('a revoked Firebase sign-in is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer()..refreshTokenRevoked = true;
-    final vault = _storedVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.text('Your session expired. Sign in again.'), findsOneWidget);
-    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('a suspended account is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer()..suspended = true;
-    await _launch(tester, AdminStore(vault: _storedVault(), config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('This administrator account is suspended'), findsOneWidget);
-  });
-
-  testWidgets('server unavailable on start: no access, and the session can be retried', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer()..backendOffline = true;
-    final vault = _storedVault();
-    final store = AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity);
-    await _launch(tester, store);
-    expect(store.authState, AdminAuthState.error);
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('Cannot reach the LearnLite server'), findsOneWidget);
-    expect(vault.raw, isNotNull); // kept for the retry
-
-    server.backendOffline = false;
-    await tester.tap(find.text('Try to resume the saved session'));
-    await tester.pumpAndSettle();
-    expect(_dashboard, findsOneWidget);
-  });
-
-  testWidgets('logout forgets the session: the next start shows the login screen', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    final vault = _storedVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsOneWidget);
-    await tester.tap(find.byTooltip('Sign out'));
-    await tester.pumpAndSettle();
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(vault.raw, isNull);
-    expect(server.to('DELETE', '/admin/sessions/current'), hasLength(1));
-
-    await tester.pumpWidget(const SizedBox());
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.text('Sign in'), findsOneWidget);
-  });
-
-  testWidgets('wrong password shows a clear error', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester, password: 'nope');
-    expect(find.text('Email or password is incorrect.'), findsOneWidget);
-  });
-
-  testWidgets('non-admin account is refused', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester);
-    expect(find.textContaining('This is a learner account'), findsOneWidget);
-    expect(find.text('Verified words'), findsNothing);
   });
 
   testWidgets('fails closed when the admin check cannot reach the server', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(adminOffline: true);
-    final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
     await _launch(tester, store);
     await _signIn(tester);
     // Firebase accepted the password, but authorization was not confirmed.
     expect(store.signedIn, isFalse);
     expect(find.text('Verified words'), findsNothing);
-    expect(find.text('LearnLite Admin'), findsOneWidget);
+    expect(_closed, findsOneWidget);
+  });
+
+  testWidgets('an account the server refuses gets no dashboard and keeps its Firebase sign-in', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer(adminStatus: 403, adminDetail: 'This account is not a LearnLite administrator.');
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
+    await _launch(tester, store);
+    final failure = await _signIn(tester);
+    expect(failure, isA<ApiException>().having((e) => e.statusCode, 'statusCode', 403));
+    expect(store.signedIn, isFalse);
+    expect(store.authState, AdminAuthState.accessDenied);
+    expect(_dashboard, findsNothing);
+    // The learner view stays signed in; only the admin session was refused.
+    expect(server.identity.user, isNotNull);
+    expect(server.identity.signOuts, 0);
+  });
+
+  testWidgets('a suspended administrator gets no dashboard', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer(adminStatus: 403, adminDetail: 'This administrator account is suspended.');
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
+    await _launch(tester, store);
+    final failure = await _signIn(tester);
+    expect((failure as ApiException).message, contains('suspended'));
+    expect(store.signedIn, isFalse);
+    expect(_dashboard, findsNothing);
+  });
+
+  testWidgets('without a Firebase sign-in, or with a revoked one, the dashboard does not open', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer();
+    server.identity.user = null;
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
+    await _launch(tester, store);
+    expect(await _signIn(tester), isA<AuthFailure>());
+    expect(store.signedIn, isFalse);
+    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
+
+    final revoked = FakeServer()..refreshTokenRevoked = true;
+    final second = AdminStore(config: _config, httpClient: revoked.client, identity: revoked.identity);
+    await _launch(tester, second);
+    expect(await _signIn(tester), isNotNull);
+    expect(second.signedIn, isFalse);
+    expect(_dashboard, findsNothing);
+    expect(revoked.to('POST', '/admin/sessions'), isEmpty);
+  });
+
+  testWidgets('an unverified email gets no admin session', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer();
+    server.identity.user = const IdentityUser(uid: 'uid-123', email: 'admin@learnlite.test', emailVerified: false);
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
+    await _launch(tester, store);
+    expect(await _signIn(tester), isA<EmailNotVerifiedException>());
+    expect(store.signedIn, isFalse);
+    expect(_dashboard, findsNothing);
+    // The server is never asked for a session.
+    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
+  });
+
+  testWidgets('explains when the server runs without admin routes', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer(adminStatus: 404);
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
+    final failure = await _signIn(tester);
+    expect((failure as ApiException).message, contains('LEARNLITE_ADMIN_ROUTES=true'));
+  });
+
+  testWidgets('Firebase that failed to start opens nothing and says why', (tester) async {
+    _bigScreen(tester);
+    await _launch(
+      tester,
+      AdminStore(config: _config, identityError: 'Firebase initialization failed (no-app).'),
+    );
+    final failure = await _signIn(tester);
+    expect((failure as AuthFailure).message, contains('Firebase initialization failed'));
+    expect(_dashboard, findsNothing);
   });
 
   test('uses the LearnLite Firebase project by default', () {
@@ -1139,76 +1074,10 @@ void main() {
     );
   });
 
-  testWidgets('explains when the server runs without admin routes', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(adminStatus: 404);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester);
-    expect(find.textContaining('LEARNLITE_ADMIN_ROUTES=true'), findsOneWidget);
-  });
-
-  testWidgets('Firebase that failed to start disables sign-in', (tester) async {
-    _bigScreen(tester);
-    await _launch(
-      tester,
-      AdminStore(
-        vault: MemorySessionVault(),
-        config: _config,
-        identityError: 'Firebase initialization failed (no-app).',
-      ),
-    );
-    expect(find.textContaining('Firebase initialization failed'), findsOneWidget);
-  });
-
-  testWidgets('unverified email is refused and can resend verification', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(emailVerified: false);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester);
-    expect(find.textContaining('Verify your email'), findsOneWidget);
-    expect(find.text('Verified words'), findsNothing);
-    // The backend is never asked: the session was not kept.
-    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
-
-    await tester.tap(find.text('Resend verification email'));
-    await tester.pumpAndSettle();
-    expect(server.oobRequests.single['requestType'], 'VERIFY_EMAIL');
-    expect(find.textContaining('Verification email sent'), findsOneWidget);
-  });
-
-  testWidgets('forgot password sends a Firebase reset email', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await tester.tap(find.text('Forgot password?'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Enter your account email'), findsOneWidget);
-    expect(server.oobRequests, isEmpty);
-
-    await tester.enterText(find.byType(TextFormField).at(0), 'admin@learnlite.test');
-    await tester.tap(find.text('Forgot password?'));
-    await tester.pumpAndSettle();
-    expect(server.oobRequests.single, {'requestType': 'PASSWORD_RESET', 'email': 'admin@learnlite.test'});
-    expect(find.textContaining('password reset link'), findsOneWidget);
-  });
-
-  testWidgets('password can be shown and hidden', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    EditableText password() => tester.widget<EditableText>(
-          find.descendant(of: find.byType(TextFormField).at(1), matching: find.byType(EditableText)),
-        );
-    expect(password().obscureText, isTrue);
-    await tester.tap(find.byTooltip('Show password'));
-    await tester.pump();
-    expect(password().obscureText, isFalse);
-  });
-
   testWidgets('a rejected token ends the session with a reason', (tester) async {
     _bigScreen(tester);
     final server = FakeServer(summaryStatus: 401);
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     expect(find.text('Verified words'), findsNothing);
     expect(find.textContaining('Your session was ended on the server'), findsOneWidget);
@@ -1217,20 +1086,20 @@ void main() {
   testWidgets('sign out from the sidebar returns to login', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
     await _launch(tester, store);
     await _signIn(tester);
     expect(store.signedIn, isTrue);
     await tester.tap(find.byTooltip('Sign out'));
     await tester.pumpAndSettle();
     expect(store.signedIn, isFalse);
-    expect(find.text('LearnLite Admin'), findsOneWidget);
+    expect(_closed, findsOneWidget);
   });
 
   testWidgets('modules can be sorted by title', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.text('Modules').first);
     await tester.pumpAndSettle();
@@ -1278,7 +1147,7 @@ void main() {
   testWidgets('signing out also ends the Firebase sign-in in this browser', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.byTooltip('Sign out'));
     await tester.pumpAndSettle();
@@ -1287,65 +1156,10 @@ void main() {
     expect(server.to('DELETE', '/admin/sessions/current').single.headers['authorization'], 'Bearer id-token');
   });
 
-  testWidgets('an account the server refuses is signed out of Firebase', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
-    await _signIn(tester);
-    expect(find.textContaining('This is a learner account'), findsOneWidget);
-    expect(server.identity.user, isNull);
-  });
-
-  testWidgets('an unverified account stays signed in to Firebase only to resend the email', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer(emailVerified: false);
-    final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
-    await _launch(tester, store);
-    await _signIn(tester);
-    expect(store.signedIn, isFalse);
-    expect(server.identity.user, isNotNull);
-    expect(server.identity.signOuts, 0);
-  });
-
-  testWidgets('a stored session of another Firebase account is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    server.identity.user = const IdentityUser(uid: 'someone-else', email: 'x@learnlite.test', emailVerified: true);
-    final vault = _storedVault();
-    await _launch(tester, AdminStore(vault: vault, config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.textContaining('saved sign-in is not valid'), findsOneWidget);
-    expect(server.requests.where((r) => r.url.path.startsWith('/admin')), isEmpty);
-    expect(vault.raw, isNull);
-  });
-
-  testWidgets('a stored session with no Firebase sign-in left is not resumed', (tester) async {
-    _bigScreen(tester);
-    final server = FakeServer();
-    server.identity.user = null;
-    await _launch(tester, AdminStore(vault: _storedVault(), config: _config, httpClient: server.client, identity: server.identity));
-    expect(_dashboard, findsNothing);
-    expect(find.text('Sign in'), findsOneWidget);
-  });
-
-  test('a record from the separate admin app (with a refresh token) is ignored', () {
-    final now = DateTime.now().toUtc();
-    final v1 = jsonEncode({
-      'v': 1, 'uid': 'uid-123', 'email': 'admin@learnlite.test', 'refresh_token': 'r',
-      'session_secret': 's', 'session_id': 'sess-1', 'started_at': now.toIso8601String(),
-      'expires_at': now.add(const Duration(hours: 1)).toIso8601String(), 'idle_minutes': 60,
-      'last_activity': now.toIso8601String(),
-    });
-    expect(StoredAdminSession.decode(v1), isNull);
-    final v2 = _storedVault().raw!;
-    expect(v2, isNot(contains('refresh')));
-    expect(StoredAdminSession.decode(v2)?.uid, 'uid-123');
-  });
-
   testWidgets('Firebase unreachable while signed in keeps the session', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity);
     await _launch(tester, store);
     await _signIn(tester);
     server.firebaseOffline = true;
@@ -1366,7 +1180,7 @@ void main() {
     tearDown(() => chooseFile = (_) async => null);
 
     Future<void> openLessonEditor(WidgetTester tester, FakeServer server) async {
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Modules').first);
       await tester.pumpAndSettle();
@@ -1434,7 +1248,7 @@ void main() {
       _bigScreen(tester);
       final server = FakeServer();
       chooseFile = (_) async => ChosenFile(name: 'salamat.m4a', bytes: Uint8List.fromList([9, 9]));
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Dictionary').first);
       await tester.pumpAndSettle();
@@ -1473,7 +1287,7 @@ void main() {
       final server = permissions == null
           ? FakeServer()
           : FakeServer(roles: const ['MODERATOR'], permissions: permissions);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Dictionary').first);
       await tester.pumpAndSettle();
@@ -1536,7 +1350,7 @@ void main() {
       roles: const ['ANALYST'],
       permissions: const ['dashboard.view', 'modules.view', 'dictionary.view', 'audit.view'],
     );
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.tap(find.text('Modules').first);
     await tester.pumpAndSettle();
@@ -1558,7 +1372,7 @@ void main() {
     testWidgets('shows the class report and each learner, with details', (tester) async {
       _bigScreen(tester);
       final server = FakeServer();
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Learners').first);
       await tester.pumpAndSettle();
@@ -1577,7 +1391,7 @@ void main() {
     testWidgets('deactivates and reactivates a learner with a reason', (tester) async {
       _bigScreen(tester);
       final server = FakeServer();
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Learners').first);
       await tester.pumpAndSettle();
@@ -1614,7 +1428,7 @@ void main() {
       _bigScreen(tester);
       final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
       server.learnerAccounts['ana-uid']!['status'] = 'deactivated';
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Learners').first);
       await tester.pumpAndSettle();
@@ -1628,7 +1442,7 @@ void main() {
     testWidgets('explains an empty list', (tester) async {
       _bigScreen(tester);
       final server = FakeServer()..learners = [];
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Learners').first);
       await tester.pumpAndSettle();
@@ -1638,7 +1452,7 @@ void main() {
     testWidgets('roles without learners.view do not see or load the page', (tester) async {
       _bigScreen(tester);
       final server = FakeServer(roles: const ['CONTENT_MANAGER'], permissions: _contentManager);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       expect(find.text('Learners'), findsNothing);
       expect(server.to('GET', '/admin/learners'), isEmpty);
@@ -1648,7 +1462,7 @@ void main() {
   testWidgets('Ctrl+K opens the command palette and jumps to a page', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
-    await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
     await _signIn(tester);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
@@ -1669,7 +1483,7 @@ void main() {
     Future<FakeServer> openEditor(WidgetTester tester, {FakeServer? server}) async {
       _bigScreen(tester);
       final s = server ?? FakeServer();
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: s.client, identity: s.identity));
       await _signIn(tester);
       await tester.tap(find.text('Modules').first);
       await tester.pumpAndSettle();
@@ -1784,7 +1598,7 @@ void main() {
 
     Future<void> openLearners(WidgetTester tester, FakeServer server) async {
       _bigScreen(tester);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       await tester.tap(find.text('Learners').first);
       await tester.pumpAndSettle();
@@ -1848,7 +1662,7 @@ void main() {
     Future<FakeServer> openPage(WidgetTester tester, {FakeServer? server}) async {
       _bigScreen(tester);
       final s = server ?? FakeServer();
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: s.client, identity: s.identity));
       await _signIn(tester);
       await tester.tap(find.text('Announcements').first);
       await tester.pumpAndSettle();
@@ -1958,7 +1772,7 @@ void main() {
     testWidgets('roles without notifications.send do not see the page', (tester) async {
       _bigScreen(tester);
       final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       expect(find.text('Announcements'), findsNothing);
       expect(server.to('GET', '/admin/notifications'), isEmpty);
@@ -1969,7 +1783,7 @@ void main() {
     Future<FakeServer> openPage(WidgetTester tester, {FakeServer? server}) async {
       _bigScreen(tester);
       final s = server ?? FakeServer();
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: s.client, identity: s.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: s.client, identity: s.identity));
       await _signIn(tester);
       await tester.tap(find.text('Incidents').first);
       await tester.pumpAndSettle();
@@ -2022,7 +1836,7 @@ void main() {
     testWidgets('roles without incidents.view do not see the page', (tester) async {
       _bigScreen(tester);
       final server = FakeServer(roles: const ['ANALYST'], permissions: const ['dashboard.view', 'learners.view']);
-      await _launch(tester, AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity));
+      await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity));
       await _signIn(tester);
       expect(find.text('Incidents'), findsNothing);
       expect(server.to('GET', '/admin/security-reports'), isEmpty);

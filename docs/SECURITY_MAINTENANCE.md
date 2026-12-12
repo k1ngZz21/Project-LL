@@ -50,9 +50,12 @@ is the owner's choice.
     older sign-in kept on a device is asked for the password again, so a
     stolen ID token cannot become a 12-hour admin session. Refusals are in
     the audit log as `session.denied` / `stale_sign_in`.
-  - The web admin keeps its session record in the tab's sessionStorage, not
-    localStorage: it survives a reload, not closing the tab. Older copies in
-    localStorage are deleted on first use.
+  - The admin session secret is kept only in memory while the dashboard is
+    open; nothing is stored in the browser or on the phone. A reload or a new
+    app start goes through the shared sign-in and the server's role check
+    again, and asks for the password again when it was typed more than 5
+    minutes earlier. A record left in browser storage by a release before
+    2026-12-12 is no longer read; its server session ends at its time limit.
   - `/admin/*` is rate-limited per address (`LEARNLITE_ADMIN_PER_MINUTE`,
     default 300, 0 = off).
   - Signed-in learner routes (sync, media, reports, certificates) are

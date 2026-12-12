@@ -220,6 +220,55 @@ class SharedLoginTest(unittest.TestCase):
         self.assertEqual(self.client.get("/content/sync").status_code, 401)
         self.assertEqual(self.client.get("/health").status_code, 200)
 
+    def test_registration_cannot_ask_for_a_role(self) -> None:
+        # Off by default: no public sign-up route on this server at all.
+        for client in (self.client, self._start()):
+            self.assertEqual(client.post("/auth/register", json={}).status_code, 404)
+        # Even with the legacy routes on, role fields in the request are
+        # ignored: the new account is a learner, and it cannot start an
+        # admin session.
+        client = self._start(legacy_routes=True, admin_routes=True)
+        auth = mock.Mock()
+        auth.create_user.return_value = mock.Mock(uid="learner-uid")
+        auth.create_custom_token.return_value = b"custom-token"
+        with mock.patch.object(main, "firebase_auth", return_value=auth):
+            response = client.post(
+                "/auth/register",
+                json={
+                    "full_name": "New Learner",
+                    "username": "new_learner",
+                    "email": "new@learnlite.test",
+                    "password": "Long-password-1",
+                    "learning_preference": "Both",
+                    "role": "SUPER_ADMIN",
+                    "roles": ["SUPER_ADMIN"],
+                    "is_admin": True,
+                    "custom_claims": {"admin": True},
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        # Only the plain account was created: no claims, no role.
+        auth.create_user.assert_called_once()
+        self.assertNotIn("custom_claims", auth.create_user.call_args.kwargs)
+        auth.set_custom_user_claims.assert_not_called()
+        role = client.get("/auth/role", headers=_bearer("learner")).json()
+        self.assertFalse(role["is_admin"])
+        self.assertEqual(role["roles"], [])
+        self.assertEqual(role["permissions"], [])
+        self.assertEqual(client.post("/admin/sessions", headers=_bearer("learner")).status_code, 403)
+
+    def test_role_detection_ignores_role_hints_from_the_request(self) -> None:
+        # The answer comes from the token's uid and the server registry only.
+        for extra in (
+            {"params": {"role": "SUPER_ADMIN", "is_admin": "true"}},
+            {"headers": {"X-LearnLite-Role": "SUPER_ADMIN", "X-Admin": "true"}},
+        ):
+            headers = {**_bearer("learner"), **extra.get("headers", {})}
+            response = self.client.get("/auth/role", headers=headers, params=extra.get("params"))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertFalse(response.json()["is_admin"], extra)
+            self.assertEqual(response.json()["roles"], [], extra)
+
     def test_bridge_only_mode_has_role_detection_but_no_admin_routes(self) -> None:
         client = self._start()
         self.assertEqual(client.get("/admin/summary").status_code, 404)

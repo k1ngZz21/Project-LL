@@ -36,8 +36,28 @@ class RoleRouter extends StatefulWidget {
     this.startup,
     this.roleUnavailableReason,
     this.onSignOut,
+    this.recheckAfter = const Duration(seconds: 60),
+    this.clock = DateTime.now,
     super.key,
   });
+
+  /// When the app comes back to the foreground and at least this long has
+  /// passed since the last role check, the server is asked again: a role
+  /// removed, a suspension or a deactivation in the meantime takes effect
+  /// without a restart. See [_RoleRouterState._recheck].
+  final Duration recheckAfter;
+
+  /// The current time; tests replace it.
+  final DateTime Function() clock;
+
+  /// Shown when the server reports the administrator account as suspended.
+  static const suspendedMessage =
+      'This administrator account is suspended. Ask a Super Admin to '
+      'restore it.';
+
+  /// Shown when an administrator's role was removed while the app was open.
+  static const roleRemovedMessage =
+      'This account no longer has administrator access on the server.';
 
   /// Signs out; offered on the notice for a deactivated account.
   final Future<void> Function()? onSignOut;
@@ -67,11 +87,18 @@ class _RoleRouterState extends State<RoleRouter> {
   late _Mode _mode;
   AdminStore? _store;
   AccountRole? _role;
+  late final AppLifecycleListener _lifecycle;
+
+  /// When the role was last asked from the server; null before the first
+  /// check or without a server.
+  DateTime? _checkedAt;
+  bool _rechecking = false;
 
   @override
   void initState() {
     super.initState();
     AdminAccess.clear();
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
     final client = widget.roleClient;
     if (client == null || !client.isConfigured) {
       final reason =
@@ -94,6 +121,7 @@ class _RoleRouterState extends State<RoleRouter> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     AdminAccess.clear();
     _store?.removeListener(_onStore);
     _store?.dispose();
@@ -101,6 +129,7 @@ class _RoleRouterState extends State<RoleRouter> {
   }
 
   Future<void> _check(AccountRoleClient client) async {
+    _checkedAt = widget.clock();
     AdminAccess.adminAccessProblem.value = null;
     AdminAccess.retryAdminAccess = null;
     AdminAccessProblem? problem;
@@ -125,10 +154,7 @@ class _RoleRouterState extends State<RoleRouter> {
         return;
       }
       if (role.isSuspended) {
-        problem = const AdminAccessProblem(
-          'This administrator account is suspended. Ask a Super Admin to '
-          'restore it.',
-        );
+        problem = const AdminAccessProblem(RoleRouter.suspendedMessage);
       }
     } on AccountRoleFailure catch (failure) {
       if (failure.isDeactivated) {
@@ -157,6 +183,119 @@ class _RoleRouterState extends State<RoleRouter> {
     if (problem != null) {
       _report(problem, retry: () => _retry(client));
     }
+  }
+
+  /// Back in the foreground: asks the server for the role again when the
+  /// last check is older than [RoleRouter.recheckAfter]. Not while a check
+  /// or the dashboard's opening is already running, and not after a
+  /// deactivation (only Sign out is left then).
+  void _onResume() {
+    final client = widget.roleClient;
+    if (client == null || !client.isConfigured || _rechecking) return;
+    if (_mode != _Mode.learner && _mode != _Mode.admin) return;
+    final last = _checkedAt;
+    if (last != null && widget.clock().difference(last) < widget.recheckAfter) {
+      return;
+    }
+    unawaited(_recheck(client));
+  }
+
+  /// The role check on resume. The screen stays as it is while it runs.
+  ///
+  /// - Deactivated: the dashboard is left and only the notice remains.
+  /// - Role removed or account suspended while on the admin dashboard: the
+  ///   dashboard is left (its server session ended) and the reason is shown.
+  /// - Still an administrator on the dashboard: the admin session is checked
+  ///   too (`whoAmI`); a session the server refuses ends with its reason.
+  /// - A learner who became an administrator: the dashboard opens through
+  ///   the normal session start (the server decides once more).
+  /// - Server unreachable or any other failure: nothing new is granted and
+  ///   nothing is taken away. The server checks every admin request anyway.
+  Future<void> _recheck(AccountRoleClient client) async {
+    _rechecking = true;
+    _checkedAt = widget.clock();
+    try {
+      final AccountRole role;
+      try {
+        role = await client.fetch();
+      } on AccountRoleFailure catch (failure) {
+        if (!mounted) return;
+        if (failure.isDeactivated) {
+          final wasAdmin = _mode == _Mode.admin;
+          setState(() => _mode = _Mode.deactivated);
+          if (wasAdmin) _store?.leaveDashboard();
+          ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+          AdminAccess.openDashboard = null;
+          AdminAccess.role.value = null;
+        } else {
+          appLog('LearnLite: role re-check failed: ${failure.message}');
+        }
+        return;
+      } catch (error) {
+        appLog('LearnLite: role re-check failed: ${error.runtimeType}');
+        return;
+      }
+      if (!mounted) return;
+      if (role.uid.isNotEmpty && role.uid != widget.uid) {
+        if (_mode == _Mode.admin) {
+          _endAdmin(
+            const AdminAccessProblem(
+              'The role answer was for another account.',
+              openingDashboard: true,
+            ),
+            client,
+          );
+        }
+        return;
+      }
+      final wasAdmin = _role?.isAdmin == true;
+      _role = role;
+      AdminAccess.role.value = role;
+      if (!role.isAdmin) {
+        AdminAccess.openDashboard = null;
+        final problem = role.isSuspended
+            ? const AdminAccessProblem(
+                RoleRouter.suspendedMessage,
+                openingDashboard: true,
+              )
+            : wasAdmin
+            ? const AdminAccessProblem(
+                RoleRouter.roleRemovedMessage,
+                openingDashboard: true,
+              )
+            : null;
+        if (_mode == _Mode.admin) {
+          _endAdmin(
+            problem ?? const AdminAccessProblem(RoleRouter.roleRemovedMessage),
+            client,
+          );
+        } else if (problem != null) {
+          _report(problem, retry: () => _retry(client));
+        }
+        return;
+      }
+      if (_mode == _Mode.admin) {
+        await _store?.refreshIdentity();
+      } else if (!wasAdmin) {
+        await _openAdmin();
+      }
+    } finally {
+      _rechecking = false;
+    }
+  }
+
+  /// Leaves the admin dashboard because the server no longer allows it, and
+  /// shows why. The admin session on the server is ended too.
+  void _endAdmin(AdminAccessProblem problem, AccountRoleClient client) {
+    // The mode changes first, so the store's sign-out notice (_onStore) does
+    // not report a second, reasonless message.
+    setState(() => _mode = _Mode.learner);
+    _store?.leaveDashboard();
+    AdminAccess.openDashboard = null;
+    // Notices from the dashboard (such as "Signed in as administrator") are
+    // no longer true and would hold this one back in the queue.
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+    _report(problem, retry: () => _retry(client));
   }
 
   /// "Check again" from Settings: the role check runs once more.
@@ -220,7 +359,8 @@ class _RoleRouterState extends State<RoleRouter> {
     _report(
       AdminAccessProblem(
         message,
-        isNetwork: (error is ApiException && error.statusCode == null) ||
+        isNetwork:
+            (error is ApiException && error.statusCode == null) ||
             (error is AuthFailure && error.isOffline),
         openingDashboard: true,
       ),
@@ -238,6 +378,7 @@ class _RoleRouterState extends State<RoleRouter> {
       // ended, revoked or refused session does, and is shown.
       final reason = store.signOutReason;
       if (reason != null && reason.isNotEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
         _report(
           AdminAccessProblem(reason, openingDashboard: true),
           retry: _openAdmin,
@@ -250,7 +391,10 @@ class _RoleRouterState extends State<RoleRouter> {
   /// missing connection, shows it at once. Connection failures are not
   /// announced on every start: a learner offline is the normal case, and
   /// Settings still explains it.
-  void _report(AdminAccessProblem problem, {required Future<void> Function() retry}) {
+  void _report(
+    AdminAccessProblem problem, {
+    required Future<void> Function() retry,
+  }) {
     appLog('LearnLite: admin access not confirmed: ${problem.message}');
     AdminAccess.adminAccessProblem.value = problem;
     AdminAccess.retryAdminAccess = retry;

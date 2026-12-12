@@ -1,5 +1,13 @@
 # Admin migration log (2026-11-28)
 
+> **Update 2026-12-12:** the web admin interface and its own sign-in were
+> removed. Every address, `/admin` included, now opens the one shared
+> LearnLite sign-in; `features/auth/role_router.dart` opens the admin
+> dashboard (`admin/screens/admin_shell.dart`) only after the server's role
+> check and admin session. `admin/admin_app.dart`,
+> `admin/screens/login_screen.dart` and `admin/data/session_vault.dart` no
+> longer exist; the tables below describe the state on 2026-11-28.
+
 The separate admin app `C:\admin LL\admin` (Flutter package `admin`, not under
 git) was merged into the main LearnLite app `mobile/` (package `learnlite`).
 The result is one Flutter app with two interfaces on one Firebase
