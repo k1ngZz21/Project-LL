@@ -119,15 +119,51 @@ Yes, `backend/learnlite_api` is a FastAPI application (`main.py`,
 `admin_security.py`, run with uvicorn). It is the existing classroom server
 (roadmap decision D1), not a new framework.
 
-## 2a. Cloudflare (removed 2026-12-09)
+## 2a. Cloudflare Workers
 
-The Cloudflare Workers deployment (`wrangler.jsonc`, `cloudflare/worker.js`,
-`_headers`, `mobile/tool/cloudflare_build.sh`) and the Cloudflare Tunnel
-template (`cloudflare/tunnel/config.example.yml`) were removed from the
-repository. The admin runs only on the classroom computer (README,
-"Running the admin interface"). Removing the files does not delete anything
-in the Cloudflare account (Workers project, tunnel `learnlite-classroom`) or
-`%USERPROFILE%\.cloudflared` on this computer.
+The web app (learner and administrator sign-in at `/`, the same app at
+`/admin`) is also deployed by Cloudflare Workers Builds, which is connected to
+this repository in the Cloudflare dashboard (project `project-ll`). A push to
+`main` deploys to production (`npx wrangler deploy`); a push to another
+branch creates a Preview only (`npx wrangler preview`, which needs the
+`previews` block in `wrangler.jsonc`, even when it is empty).
+
+How it works:
+
+- `wrangler.jsonc` describes an assets-only Worker: it serves
+  `mobile/build/web` and sends unknown paths such as `/admin` to
+  `index.html`. There is no Worker script and no API proxy.
+- Its `build.command` runs `mobile/tool/cloudflare_build.sh` before every
+  `wrangler deploy` or `wrangler versions upload`. The script clones Flutter
+  3.47.1 (the build image has none), runs
+  `flutter build web --release --no-web-resources-cdn`, then
+  `mobile/tool/cloudflare_headers.mjs`.
+- `cloudflare_headers.mjs` writes `mobile/build/web/_headers` from the
+  `hosting.headers` list in `firebase.json`, so Cloudflare sends the same
+  Content-Security-Policy and security headers as Firebase Hosting. Change
+  the headers in `firebase.json` only.
+
+Build variables (dashboard: Workers > `project-ll` > Settings > Build >
+Variables and secrets):
+
+| Variable | Effect |
+|---|---|
+| `LEARNLITE_API_BASE_URL` | Optional. `https://<host>` or `https://<host>:<port>` of the classroom server. It is compiled into the app and added to the CSP `connect-src`. Unset: the app works offline, and the Tutor, content sync and administrator dashboard say the server is not configured. When set, the server's `CORS_ORIGINS` must list the Cloudflare site's https address. |
+| `FLUTTER_VERSION` | Optional. Defaults to 3.47.1. |
+
+Check a build locally before pushing (Git Bash, Flutter on PATH):
+
+```
+bash mobile/tool/cloudflare_build.sh
+npx wrangler@4 deploy --dry-run
+npx wrangler@4 dev --port 8788
+```
+
+Firebase sign-in from the Cloudflare address may also need that address in
+Firebase Authentication's authorized domains and in any HTTP-referrer limit
+on the web API key.
+
+The Cloudflare Tunnel template stays removed (see SECURITY_MAINTENANCE.md).
 
 ## 3. Offline learning mode
 
