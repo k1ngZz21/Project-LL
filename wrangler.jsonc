@@ -1,0 +1,27 @@
+{
+  // Cloudflare Workers deployment of the LearnLite web app (learner and
+  // administrator sign-in at /, the same app at /admin). Cloudflare Workers
+  // Builds runs `npx wrangler deploy` (production branch) or
+  // `npx wrangler versions upload` (other branches) from the repository root.
+  // Both run build.command first, which builds mobile/ into mobile/build/web
+  // and writes its _headers file (see docs/DEPLOYMENT.md, section 2a).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "project-ll",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "bash mobile/tool/cloudflare_build.sh"
+  },
+  "assets": {
+    "directory": "mobile/build/web",
+    // Unknown paths such as /admin get index.html; the app picks the screen
+    // by path. There is no Worker script: every request is a static file.
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Pushes to branches other than main run `npx wrangler preview`, which
+  // refuses to run without this block. It can stay empty: the assets and
+  // build settings above apply to Previews too, and there are no bindings.
+  "previews": {}
+}
