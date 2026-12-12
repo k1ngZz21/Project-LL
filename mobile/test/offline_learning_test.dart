@@ -21,6 +21,25 @@ void main() {
     }
   }
 
+  /// Lets real I/O run until [finder] matches, so a slow machine (the
+  /// catalog holds over 15,000 entries) does not fail the test.
+  Future<void> pumpUntilFound(
+    WidgetTester tester,
+    Finder finder, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (finder.evaluate().isEmpty) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Timed out waiting for $finder');
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump();
+    }
+  }
+
   testWidgets('AI Tutor explains it is unavailable with no server configured', (
     tester,
   ) async {
@@ -67,18 +86,26 @@ void main() {
         home: Scaffold(body: LocalVocabularyScreen(gateway: gateway)),
       ),
     );
-    await settleIo(tester);
+    await pumpUntilFound(tester, find.byTooltip('Save word'));
 
     await tester.tap(find.byTooltip('Save word').first);
     await tester.pump();
     // Shown at once, before the database write completes.
     expect(find.byTooltip('Remove saved word'), findsOneWidget);
-    await settleIo(tester);
 
-    final saved = await tester.runAsync(() async {
+    // Wait for the write to land, however long it takes on this machine.
+    Future<List<LocalVocabularyEntry>> savedEntries() async {
       final catalog = await database.vocabularyCatalog(uid: 'offline-guest');
       return catalog.search('').where((e) => e.isBookmarked).toList();
-    });
+    }
+
+    var saved = <LocalVocabularyEntry>[];
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (saved.isEmpty && DateTime.now().isBefore(deadline)) {
+      await settleIo(tester);
+      saved = (await tester.runAsync(savedEntries)) ?? [];
+    }
+    await settleIo(tester);
     expect(saved, hasLength(1));
     expect(find.byTooltip('Remove saved word'), findsOneWidget);
     await tester.runAsync(database.close);
