@@ -159,7 +159,12 @@ class LearnerBackupSync {
       return changed;
     } on Object catch (error) {
       if (!_restored.contains(uid)) _restoreFailedAt[uid] = _clock();
-      appLog('LearnLite: online backup not $what (${error.runtimeType})');
+      appLog(
+        error is LearnerBackupTooLargeException
+            // Says what was refused and that nothing was lost.
+            ? 'LearnLite: online backup not $what ($error)'
+            : 'LearnLite: online backup not $what (${error.runtimeType})',
+      );
       return false;
     }
   }

@@ -19,6 +19,10 @@ class _FakeCloudStore implements LearnerCloudStore {
   /// The write reaches the store but the phone sees an error (a timeout
   /// after the batch committed).
   bool failAfterWrite = false;
+
+  /// Thrown by every write before anything is stored (as
+  /// [FirestoreLearnerCloudStore.write] does for an oversized backup).
+  Object? writeError;
   int reads = 0;
 
   @override
@@ -34,6 +38,7 @@ class _FakeCloudStore implements LearnerCloudStore {
   @override
   Future<void> write(String uid, Map<String, Object?> backup) async {
     if (failWrites) throw const SocketException('offline');
+    if (writeError case final error?) throw error;
     backups[uid] = jsonEncode(backup);
     if (failAfterWrite) throw const SocketException('timed out');
   }
@@ -365,6 +370,34 @@ void main() {
     expect(backup.hasPendingChanges(uid), isFalse);
     final saved = jsonDecode(store.backups[uid]!) as Map;
     expect(saved['lesson_completions'] as List, hasLength(1));
+  });
+
+  test('a backup too large to upload keeps the online one and stays pending',
+      () async {
+    final database = await phone('a');
+    final backup = sync(database);
+    await backup.restoreOnce();
+    final module = await _moduleId(database);
+    await database.completeLesson(uid, module, 0);
+    backup.schedulePush();
+    await backup.flush();
+    final previous = store.backups[uid];
+    expect(previous, isNotNull);
+
+    store.writeError =
+        const LearnerBackupTooLargeException(parts: 41, characters: 10000001);
+    await database.completeLesson(uid, module, 1);
+    backup.schedulePush();
+    await backup.flush();
+    expect(store.backups[uid], previous);
+    expect(backup.hasPendingChanges(uid), isTrue);
+    expect(await _completed(database, uid), {0, 1});
+
+    // Uploaded once it fits again.
+    store.writeError = null;
+    await backup.flush();
+    expect(backup.hasPendingChanges(uid), isFalse);
+    expect(store.backups[uid], isNot(previous));
   });
 
   test('a failed restore is retried by the next refresh', () async {

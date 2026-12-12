@@ -9,7 +9,11 @@ verified email, can read, write and delete that backup and its
 `parts/{n}` (`n` = `0`–`39`), in the exact shape the app writes
 (`mobile/lib/core/learner_cloud_store.dart`); that other learners, signed-out
 requests and unverified accounts are refused; that invalid part IDs, fields,
-types and sizes are refused; and that every other collection is refused.
+types and sizes (also for non-ASCII text) are refused; that a part is accepted
+only in a batch whose head has the same revision and counts the part, and a
+counted part cannot be deleted; that the largest batches stay within the
+emulator's access-call limits; that collection-group queries cannot read
+parts; and that every other collection is refused.
 
 ## Requirements (development only)
 
@@ -26,7 +30,7 @@ From the repository root:
 firebase emulators:exec --only firestore --project demo-learnlite "python -B -m unittest discover -s firestore_tests -v"
 ```
 
-Expected: `Ran 12 tests ... OK`. The emulator port is set in `firebase.json`
+Expected: `Ran 22 tests ... OK`. The emulator port is set in `firebase.json`
 (`127.0.0.1:8080`).
 
 Run these tests after every change to `firestore.rules`, before deploying:
