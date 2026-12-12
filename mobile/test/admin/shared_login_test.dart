@@ -5,19 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:learnlite/admin/admin_app.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
-import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
-import 'package:learnlite/admin/learnlite/learnlite_api.dart';
 import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/account_role.dart';
 import 'package:learnlite/core/auth/firebase_auth_core.dart';
 import 'package:learnlite/core/startup/startup_progress.dart';
 import 'package:learnlite/features/auth/role_router.dart';
-import 'package:learnlite/widgets/startup_screen.dart';
 
 import 'admin_console_test.dart' show FakeServer;
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _config = LearnLiteConfig(apiBaseUrl: 'http://learnlite.test:8000');
 
@@ -56,16 +53,20 @@ Future<void> _pumpRouter(
   required FakeServer server,
   StartupProgress? startup,
   String? roleUnavailableReason,
+  Duration recheckAfter = const Duration(seconds: 60),
+  String uid = 'uid-123',
+  Key? key,
 }) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
     home: RoleRouter(
-      uid: 'uid-123',
+      key: key,
+      uid: uid,
+      recheckAfter: recheckAfter,
       roleClient: client,
       adminStoreFactory: () => AdminStore(
-        vault: MemorySessionVault(),
         config: _config,
         httpClient: server.client,
         identity: server.identity,
@@ -83,8 +84,244 @@ Future<void> _unmount(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
+/// The app goes to the background and comes back.
+Future<void> _resume(WidgetTester tester) async {
+  for (final state in const [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+  await tester.pumpAndSettle();
+  // The re-check answers asynchronously; its notice needs one more frame.
+  await tester.pump(const Duration(milliseconds: 100));
+  await tester.pumpAndSettle();
+}
+
+/// A role client whose answer can change between checks; counts the checks.
+class _ChangingRole {
+  _ChangingRole(this.answer);
+  http.Response Function() answer;
+  int checks = 0;
+
+  late final client = AccountRoleClient(
+    apiBaseUrl: 'http://learnlite.test:8000',
+    idToken: () async => 'id-token',
+    client: MockClient((req) async {
+      if (req.url.path == '/auth/sign-in-events') return _json({'recorded': true});
+      if (req.url.path != '/auth/role') return _json({'detail': 'Not Found'}, 404);
+      checks++;
+      try {
+        return answer();
+      } catch (error) {
+        debugPrint('answer threw $error');
+        rethrow;
+      }
+    }),
+  );
+}
+
+const _adminPermissions = ['dashboard.view', 'modules.view'];
+
+http.Response _deactivatedAnswer() => http.Response(
+      jsonEncode({'detail': accountDeactivatedMessage}),
+      403,
+      headers: {'content-type': 'application/json', accountStatusHeader: 'deactivated'},
+    );
+
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(AdminAccess.clear);
+
+  group('role check again when the app resumes', () {
+    testWidgets('within 60 seconds of the last check nothing is asked', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role(['ADMIN'], _adminPermissions)));
+      await _pumpRouter(tester, client: role.client, server: server);
+      expect(role.checks, 1);
+      role.answer = () => _json(_role([], []));
+      await _resume(tester);
+      expect(role.checks, 1);
+      expect(find.byType(AdminShell), findsOneWidget);
+      await _unmount(tester);
+    });
+
+    testWidgets('an administrator whose role was removed leaves the dashboard and is told why', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role(['ADMIN'], _adminPermissions)));
+      await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+      expect(find.byType(AdminShell), findsOneWidget);
+
+      role.answer = () => _json(_role([], []));
+      await _resume(tester);
+      expect(role.checks, 2);
+      expect(find.byType(AdminShell), findsNothing);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(find.textContaining(RoleRouter.roleRemovedMessage), findsOneWidget);
+      // The admin session on the server was ended, the Firebase sign-in kept.
+      expect(server.to('DELETE', '/admin/sessions/current'), hasLength(1));
+      expect(server.identity.signOuts, 0);
+      expect(AdminAccess.openDashboard, isNull);
+      expect(AdminAccess.role.value?.isAdmin, isFalse);
+      await _unmount(tester);
+    });
+
+    testWidgets('a suspended administrator leaves the dashboard with the reason', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role(['ADMIN'], _adminPermissions)));
+      await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+
+      role.answer = () => _json(_role([], [], status: 'suspended'));
+      await _resume(tester);
+      expect(find.byType(AdminShell), findsNothing);
+      expect(find.textContaining(RoleRouter.suspendedMessage), findsOneWidget);
+      expect(AdminAccess.adminAccessProblem.value?.message, RoleRouter.suspendedMessage);
+      expect(AdminAccess.openDashboard, isNull);
+      await _unmount(tester);
+    });
+
+    testWidgets('a deactivated account gets only the notice, from the dashboard or the learner view', (tester) async {
+      for (final admin in [true, false]) {
+        final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+        final role = _ChangingRole(
+          () => _json(admin ? _role(['ADMIN'], _adminPermissions) : _role([], [])),
+        );
+        await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+        expect(find.byType(AdminShell), admin ? findsOneWidget : findsNothing);
+
+        role.answer = _deactivatedAnswer;
+        await _resume(tester);
+        expect(find.byKey(const ValueKey('account-deactivated')), findsOneWidget, reason: 'admin: $admin');
+        expect(find.byType(AdminShell), findsNothing);
+        expect(find.text('Learner dashboard'), findsNothing);
+        expect(AdminAccess.role.value, isNull);
+        expect(AdminAccess.openDashboard, isNull);
+        if (admin) expect(server.to('DELETE', '/admin/sessions/current'), hasLength(1));
+        await _unmount(tester);
+      }
+    });
+
+    testWidgets('an unreachable server grants nothing and takes nothing away', (tester) async {
+      for (final admin in [true, false]) {
+        final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+        final role = _ChangingRole(
+          () => _json(admin ? _role(['ADMIN'], _adminPermissions) : _role([], [])),
+        );
+        await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+        final sessions = server.to('POST', '/admin/sessions').length;
+
+        role.answer = () => throw http.ClientException('XMLHttpRequest error.');
+        await _resume(tester);
+        expect(role.checks, 2);
+        if (admin) {
+          expect(find.byType(AdminShell), findsOneWidget);
+          expect(server.to('DELETE', '/admin/sessions/current'), isEmpty);
+        } else {
+          expect(find.text('Learner dashboard'), findsOneWidget);
+          expect(find.byType(AdminShell), findsNothing);
+        }
+        expect(server.to('POST', '/admin/sessions'), hasLength(sessions));
+        await _unmount(tester);
+      }
+    });
+
+    testWidgets('a learner who became an administrator gets the dashboard through the session start', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role([], [])));
+      await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(server.to('POST', '/admin/sessions'), isEmpty);
+
+      role.answer = () => _json(_role(['ADMIN'], _adminPermissions));
+      await _resume(tester);
+      // The server started the session; the client granted nothing itself.
+      expect(server.to('POST', '/admin/sessions'), hasLength(1));
+      expect(find.byType(AdminShell), findsOneWidget);
+      await _unmount(tester);
+    });
+
+    testWidgets('an administrator who chose the learner view is not sent back to the dashboard', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role(['ADMIN'], _adminPermissions)));
+      await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+      await tester.tap(find.text('Learner view'));
+      await tester.pumpAndSettle();
+
+      await _resume(tester);
+      expect(role.checks, 2);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(server.to('POST', '/admin/sessions'), hasLength(1));
+      expect(AdminAccess.openDashboard, isNotNull);
+      await _unmount(tester);
+    });
+
+    testWidgets('still an administrator: a session the server ended is left with its reason', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      final role = _ChangingRole(() => _json(_role(['ADMIN'], _adminPermissions)));
+      await _pumpRouter(tester, client: role.client, server: server, recheckAfter: Duration.zero);
+      final whoAmI = server.to('GET', '/admin/session').length;
+
+      server.sessionRevoked = true;
+      await _resume(tester);
+      expect(server.to('GET', '/admin/session').length, greaterThan(whoAmI));
+      expect(find.byType(AdminShell), findsNothing);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(find.textContaining('may have been revoked'), findsOneWidget);
+      await _unmount(tester);
+    });
+  });
+
+  group('roles the app cannot be talked into', () {
+    testWidgets('an unknown role or a missing or non-boolean is_admin is a learner', (tester) async {
+      for (final body in <Map<String, Object>>[
+        {'uid': 'uid-123', 'status': 'active', 'roles': ['OWNER'], 'permissions': ['dashboard.view']},
+        {'uid': 'uid-123', 'is_admin': 'true', 'status': 'active', 'roles': ['ADMIN'], 'permissions': []},
+        {'uid': 'uid-123', 'is_admin': 1, 'status': 'active', 'roles': ['ADMIN'], 'permissions': []},
+        {'uid': 'uid-123', 'role': 'admin', 'isAdmin': true},
+      ]) {
+        final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+        await _pumpRouter(tester, client: _roleClient(() => _json(body)), server: server);
+        expect(find.text('Learner dashboard'), findsOneWidget, reason: '$body');
+        expect(find.byType(AdminShell), findsNothing, reason: '$body');
+        expect(server.to('POST', '/admin/sessions'), isEmpty, reason: '$body');
+        expect(AdminAccess.openDashboard, isNull, reason: '$body');
+        await _unmount(tester);
+      }
+    });
+
+    testWidgets('switching accounts drops the previous administrator', (tester) async {
+      final server = FakeServer(roles: const ['ADMIN'], permissions: _adminPermissions);
+      await _pumpRouter(
+        tester,
+        key: const ValueKey('role:uid-123'),
+        client: _roleClient(() => _json(_role(['ADMIN'], _adminPermissions))),
+        server: server,
+      );
+      expect(find.byType(AdminShell), findsOneWidget);
+      expect(AdminAccess.openDashboard, isNotNull);
+
+      // AuthGate keys the router by uid, so another account gets a new one.
+      await _pumpRouter(
+        tester,
+        key: const ValueKey('role:uid-456'),
+        uid: 'uid-456',
+        client: _roleClient(() => _json({..._role([], []), 'uid': 'uid-456'})),
+        server: server,
+      );
+      expect(find.byType(AdminShell), findsNothing);
+      expect(find.text('Learner dashboard'), findsOneWidget);
+      expect(AdminAccess.role.value?.uid, 'uid-456');
+      expect(AdminAccess.role.value?.isAdmin, isFalse);
+      expect(AdminAccess.openDashboard, isNull);
+      await _unmount(tester);
+    });
+  });
 
   group('role routing after the shared sign-in', () {
     testWidgets('a learner goes to the learner dashboard', (tester) async {
@@ -337,7 +574,7 @@ void main() {
           uid: 'uid-123',
           roleClient: client,
           adminStoreFactory: () => AdminStore(
-            vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity),
+            config: _config, httpClient: server.client, identity: server.identity),
           learnerView: _learnerView,
           startup: startup,
         ),
@@ -570,43 +807,6 @@ void main() {
       expect(resolve('', web: false), '');
       // The student Tutor and sync stay unconfigured on the web without a define.
       expect(LearnLiteConfig.resolveApiBaseUrl('', isWeb: true, pageUri: page, webDefault: ''), '');
-    });
-  });
-
-  group('web admin startup', () {
-    testWidgets('the saved-session check completes startup and the login screen opens', (tester) async {
-      final startup = StartupProgress.admin()..complete(StartupProgress.firebase);
-      final server = FakeServer();
-      final store = AdminStore(vault: MemorySessionVault(), config: _config, httpClient: server.client, identity: server.identity);
-      tester.view.physicalSize = const Size(1400, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(AdminApp(store: store, startup: startup));
-      await tester.pumpAndSettle();
-      expect(startup.finished, isTrue);
-      expect(startup.percent, 100);
-      expect(find.byType(StartupScreen), findsNothing);
-      expect(store.authState, AdminAuthState.unauthenticated);
-      startup.dispose();
-    });
-  });
-
-  group('web admin sign-in with a learner account', () {    test('explains that learners use the Android app and grants nothing', () async {
-      final server = FakeServer(adminStatus: 403, adminDetail: 'Administrator access is required.');
-      final store = AdminStore(
-        vault: MemorySessionVault(),
-        config: _config,
-        httpClient: server.client,
-        identity: server.identity,
-      );
-      await expectLater(
-        store.signIn('learner@learnlite.test', 'secret123'),
-        throwsA(isA<ApiException>().having((e) => e.message, 'message', AdminStore.learnerAccountMessage)),
-      );
-      expect(store.signedIn, isFalse);
-      expect(store.authState, AdminAuthState.accessDenied);
-      await Future<void>.delayed(Duration.zero);
-      expect(server.identity.signOuts, 1);
     });
   });
 }

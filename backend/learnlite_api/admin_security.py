@@ -455,6 +455,13 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class SessionStart(_Strict):
+    # The session this page started before a reload. Ended when the new one
+    # starts, but only if it belongs to the same account: the id alone is
+    # not a credential.
+    replaces: str | None = Field(default=None, pattern="^[0-9a-f]{24}$")
+
+
 class AdminCreate(_Strict):
     uid: str = Field(min_length=1, max_length=128)
     email: str | None = Field(default=None, max_length=254)
@@ -857,7 +864,11 @@ class AdminSecurity:
             }
 
         @app.post("/admin/sessions", status_code=201)
-        def start_session(request: Request, uid: str = Depends(current_uid)) -> dict[str, Any]:
+        def start_session(
+            request: Request,
+            body: SessionStart | None = None,
+            uid: str = Depends(current_uid),
+        ) -> dict[str, Any]:
             claims = getattr(request.state, "firebase_claims", None) or {}
             email = claims.get("email")
             now = _now()
@@ -911,6 +922,20 @@ class AdminSecurity:
                         connection, request, actor_uid=uid, actor_roles=roles,
                         action="session.start", target_type="session", target_id=public_id,
                     )
+                    replaced = body.replaces if body else None
+                    if replaced and replaced != public_id:
+                        ended = connection.execute(
+                            "UPDATE admin_sessions SET revoked_at = ?, revoked_by = ?, "
+                            "revoke_reason = 'replaced' "
+                            "WHERE public_id = ? AND uid = ? AND revoked_at IS NULL",
+                            (_iso(now), uid, replaced, uid),
+                        ).rowcount
+                        if ended:
+                            self.audit(
+                                connection, request, actor_uid=uid, actor_roles=roles,
+                                action="session.replace", target_type="session",
+                                target_id=replaced, detail={"by": public_id},
+                            )
                     permissions = self.permissions_for(connection, roles)
             if not roles:
                 raise HTTPException(

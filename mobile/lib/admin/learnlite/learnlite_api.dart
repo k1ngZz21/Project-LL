@@ -71,10 +71,18 @@ class LearnLiteApi {
   /// account that is not an active administrator, and (401,
   /// [ApiException.isReauthRequired]) when the password was not typed in
   /// the last few minutes.
-  Future<StartedSession> startSession() async => StartedSession.fromJson(
-    await _send('POST', '/admin/sessions', session: false)
-        as Map<String, dynamic>,
-  );
+  /// Starts an admin session. [replaces] is the id of the session this page
+  /// or app started before; the server ends it if it is the same account's.
+  Future<StartedSession> startSession({String? replaces}) async =>
+      StartedSession.fromJson(
+        await _send(
+              'POST',
+              '/admin/sessions',
+              session: false,
+              body: replaces == null ? null : {'replaces': replaces},
+            )
+            as Map<String, dynamic>,
+      );
 
   /// Roles and permissions as the server sees them now.
   Future<AdminIdentity> whoAmI() async => AdminIdentity.fromJson(

@@ -142,7 +142,7 @@ Modules, Dictionary, Learners, Security, Settings**, plus a command palette
 
 | Page / feature | What it does | Status | Evidence |
 |---|---|---|---|
-| Admin login + session | Firebase sign-in, then the server starts an admin session (`POST /admin/sessions`). | Working (code-level) | `admin/screens/login_screen.dart`, `admin/data/session_vault.dart`; `test/admin/admin_console_test.dart`, `backend/tests/test_admin_access.py`. "Not signed in through a browser in this audit" (PHASE_PROGRESS.md Release audit). |
+| Admin sign-in + session | The one shared LearnLite sign-in; the server's role check (`GET /auth/role`) sends administrators on, then the server starts an admin session (`POST /admin/sessions`). Checked again when the app resumes after 60 s. No separate admin sign-in since 2026-12-12. | Working (code-level) | `features/auth/role_router.dart`, `admin/data/admin_store.dart`; `test/admin/shared_login_test.dart`, `test/admin/admin_console_test.dart`, `backend/tests/test_admin_access.py`, `backend/tests/test_shared_login.py`. |
 | Dashboard | Counts and learner activity. | Working (code-level) | `admin/screens/dashboard_page.dart`; `test/admin/admin_console_test.dart` |
 | Modules | Create, edit, publish/unpublish, delete modules and lessons; lesson preview; attach audio/picture. | Working (code-level) | `modules_page.dart`, `lesson_preview.dart`, `media_field.dart`; admin tests |
 | Dictionary + review queue | Add/edit/hide entries; "Review N pending" queue to mark words verified. | Working (code-level) | `dictionary_page.dart`, `review_queue.dart`; admin tests |
@@ -208,7 +208,7 @@ in the code but are removed unless `LEARNLITE_LEGACY_ROUTES=true`.
 | Saved offline packs and the word-list PDF | Phone SQLite table `content_packs` (PDF bytes base64 in `media_json`) | `features/auth/auth_gateway.dart:897-948` |
 | Older cached data | `SharedPreferences` (migrated into SQLite at startup) | `core/offline_content_store.dart` |
 | Learner data in a browser (web learner app) | Browser storage via SQLite-in-WebAssembly; clearing site data deletes it | `entry/web_entry.dart` |
-| Admin session secret (web) | Browser `localStorage` via `SharedPreferences` | `mobile/lib/admin/data/session_vault.dart:84-101` |
+| Admin session secret | Memory only, while the admin dashboard is open (not stored since 2026-12-12). Only the previous session's id is kept (tab sessionStorage / app preferences), so the next start ends it. | `mobile/lib/admin/data/admin_store.dart`, `mobile/lib/admin/data/session_id_memo.dart` |
 | Server data (published content, admin accounts, sessions, audit log, learner reports, learner backups) | Server SQLite file, default `backend/data/learnlite.sqlite3`; path from `LEARNLITE_DB_PATH` | `backend/learnlite_api/main.py:57` |
 | **Uploaded audio/images/PDFs on the server** | Files on disk, default `backend/data/resources/`; path from `LEARNLITE_RESOURCE_DIR` | `main.py:62`, upload route near `main.py:3357` |
 | Firestore | Learner backups only (`learner_backups/{uid}`); all other access denied | `firestore.rules` |
@@ -283,7 +283,7 @@ but see R6).
 |---|---|---|---|
 | R1 | **Sign-in tokens over plain HTTP on classroom Wi-Fi** when the APK is built with `LEARNLITE_ALLOW_LAN_HTTP=true` (the classroom build script does this). | Anyone on the same Wi-Fi can capture a learner's token (valid up to 1 hour). | `mobile/tool/build_classroom_apk.ps1:76-77`; README "Set up the AI Tutor" |
 | R2 | **Revoked tokens are accepted** until they expire, unless a service-account file is set. | A disabled account or signed-out device can still call the server for up to 1 hour. | `main.py:516-545`; OWNER_ACTIONS.md §7 says it is not active |
-| R3 | ~~Admin session secret in browser localStorage.~~ Reduced 2026-12-12: kept in the tab's sessionStorage, and a strict Content-Security-Policy limits script injection. Script running in the page could still read it. | It still needs a valid Firebase token for the same account. | `admin/data/session_vault.dart:84-101`; `admin/learnlite/learnlite_api.dart:62-63` |
+| R3 | ~~Admin session secret in browser storage.~~ Reduced 2026-12-12: no longer stored at all, only held in memory while the dashboard is open; a strict Content-Security-Policy limits script injection. Script running in the page could still read it from memory. | It still needs a valid Firebase token for the same account. | `admin/data/admin_store.dart`; `admin/learnlite/learnlite_api.dart:62-63` |
 | R4 | **Privacy text was wrong.** **Updated 2026-12-05 (`feat/hybrid-tutor`): fixed.** The Terms note, the Offline Content note and README now say progress is backed up to the account's own Firestore backup (D2 revised); progress reports are off. The privacy notice itself is still a draft awaiting the owner/DPO. | — | `features/auth/registration_screen.dart`; `features/content/offline_content_screen.dart`; README "Data and privacy"; `core/learner_cloud_store.dart` |
 | R5 | Learners cannot delete their server report or backup. | Privacy requests cannot be honoured from the app. | PHASE_PROGRESS.md Phase 12 "Open" |
 | R6 | Firebase API key restriction not confirmed. | An unrestricted key can be used by other apps against the project's Auth quota. | OWNER_ACTIONS.md §3 (owner action; I could not check the Google Cloud console) |

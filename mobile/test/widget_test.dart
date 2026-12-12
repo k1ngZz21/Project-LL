@@ -19,7 +19,6 @@ import 'package:learnlite/core/learning_experience/learning_experience.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:learnlite/admin/data/admin_store.dart';
-import 'package:learnlite/admin/data/session_vault.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/screens/admin_shell.dart';
 import 'package:learnlite/core/auth/account_role.dart';
@@ -38,8 +37,12 @@ import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
 
 import 'admin/admin_console_test.dart' show FakeServer;
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   _smallScreenTests();
   test('auth sessions default to unverified', () {
     expect(const AuthSession('test-session').emailVerified, isFalse);
@@ -674,7 +677,6 @@ void main() {
               ),
             ),
             adminStoreFactory: () => AdminStore(
-              vault: MemorySessionVault(),
               config: const LearnLiteConfig(
                 apiBaseUrl: 'http://learnlite.test:8000',
               ),

@@ -164,8 +164,8 @@ class _AdminShellState extends State<AdminShell> {
     });
     _store.addListener(_onStoreChanged);
     HardwareKeyboard.instance.addHandler(_onKey);
-    // The shell is created fresh on every sign-in (the login screen only
-    // switches to it after the server started an admin session), so this
+    // The shell is created fresh each time the dashboard opens (RoleRouter
+    // shows it only after the server started an admin session), so this
     // greets each new admin session exactly once.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -175,7 +175,7 @@ class _AdminShellState extends State<AdminShell> {
           : 'Signed in as administrator: $email';
       showGlassToast(
         context,
-        _store.restoredSession ? 'Session resumed. $who' : who,
+        who,
         icon: Icons.admin_panel_settings_rounded,
         color: GlassTokens.accent,
         duration: const Duration(seconds: 5),
@@ -317,7 +317,7 @@ class _AdminShellState extends State<AdminShell> {
     return ListenableBuilder(
       listenable: _store,
       builder: (context, _) {
-        // Signed out (this frame only, while the login screen fades in).
+        // Signed out (this frame only, while the learner view takes over).
         if (_store.identity == null) {
           return const Scaffold(body: SizedBox.shrink());
         }

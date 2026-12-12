@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import '../../features/auth/auth_models.dart';
 import '../../firebase_options.dart';
 import '../app_log.dart';
+import 'emulator_sign_in_reset.dart';
 
 /// The one Firebase Authentication integration of LearnLite.
 ///
@@ -80,6 +81,9 @@ abstract final class LearnLiteFirebase {
           auth = FirebaseAuth.instanceFor(app: app);
         }
       } else if (FirebaseOptionsConfig.isConfigured) {
+        if (kIsWeb && parseEmulatorAddress(authEmulatorAddress) != null) {
+          await forgetKeptSignInForEmulator();
+        }
         await Firebase.initializeApp(options: FirebaseOptionsConfig.current);
         auth = FirebaseAuth.instance;
       } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {

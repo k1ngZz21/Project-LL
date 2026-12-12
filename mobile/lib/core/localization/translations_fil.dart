@@ -72,7 +72,6 @@ const filipinoTranslations = <String, String>{
   'Preparing lessons': 'Inihahanda ang mga aralin',
   'Starting secure sign-in': 'Sinisimulan ang ligtas na pag-sign in',
   'Restoring your sign-in': 'Ibinabalik ang iyong pag-sign in',
-  'Checking your saved session': 'Sinusuri ang iyong naka-save na session',
   'Loading your profile': 'Nilo-load ang iyong profile',
   'Checking your account': 'Sinusuri ang iyong account',
   'Checking your account…': 'Sinusuri ang iyong account…',

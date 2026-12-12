@@ -30,7 +30,7 @@ class StartupProgress extends ChangeNotifier {
     this.slowAfter = const Duration(seconds: 12),
   }) : stages = [for (final (id, label) in stages) StartupStage(id, label)];
 
-  /// Stages of the student build (Android), in order.
+  /// Stages of the app (Android and web), in order.
   factory StartupProgress.student() => StartupProgress(const [
         (database, 'Opening your learning database'),
         (vocabulary, 'Checking the vocabulary list'),
@@ -40,12 +40,6 @@ class StartupProgress extends ChangeNotifier {
         (session, 'Restoring your sign-in'),
         (profile, 'Loading your profile'),
         (role, 'Checking your account'),
-      ]);
-
-  /// Stages of the admin build (web), in order.
-  factory StartupProgress.admin() => StartupProgress(const [
-        (firebase, 'Starting secure sign-in'),
-        (session, 'Checking your saved session'),
       ]);
 
   static const database = 'database';
