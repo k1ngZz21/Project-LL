@@ -180,6 +180,9 @@ class _ComposeFormState extends State<_ComposeForm> {
       if (!mounted) return;
       _title.clear();
       _body.clear();
+      // The fields check themselves as they change, so clearing them would
+      // show "Write a title." at once; reset forgets the earlier typing.
+      _formKey.currentState!.reset();
       _requestId = _newRequestId();
       setState(() => _target = null);
       showGlassToast(context, 'Announcement sent');

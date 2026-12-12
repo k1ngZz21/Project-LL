@@ -1887,6 +1887,22 @@ void main() {
       expect(find.text('Shown'), findsOneWidget);
     });
 
+    testWidgets('the form is empty and shows no errors after a send', (tester) async {
+      final server = await openPage(tester);
+      await write(tester, 'Class moved', 'Tomorrow at 9:00 in room 4.');
+      await send(tester);
+      expect(server.to('POST', '/admin/notifications'), hasLength(1));
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Title')).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Message')).controller!.text, isEmpty);
+      expect(find.text('Write a title.'), findsNothing);
+      expect(find.text('Write the message.'), findsNothing);
+
+      // The checks still work for the next announcement.
+      await send(tester);
+      expect(find.text('Write a title.'), findsOneWidget);
+      expect(server.to('POST', '/admin/notifications'), hasLength(1));
+    });
+
     testWidgets('a retry after a lost answer reuses the request ID', (tester) async {
       final server = FakeServer()..notificationsOffline = true;
       await openPage(tester, server: server);
