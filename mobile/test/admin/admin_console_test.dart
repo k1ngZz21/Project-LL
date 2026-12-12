@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:learnlite/admin/data/admin_store.dart';
+import 'package:learnlite/admin/data/session_id_memo.dart';
 import 'package:learnlite/admin/glassy/glassy.dart';
 import 'package:learnlite/admin/learnlite/config.dart';
 import 'package:learnlite/admin/learnlite/learnlite_api.dart';
@@ -15,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _config = LearnLiteConfig(apiBaseUrl: 'http://learnlite.test:8000');
 
@@ -609,6 +611,9 @@ void _bigScreen(WidgetTester tester) {
 }
 
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('opens after the shared sign-in and shows LearnLite data', (tester) async {
     _bigScreen(tester);
     final server = FakeServer();
@@ -1061,6 +1066,39 @@ void main() {
     final failure = await _signIn(tester);
     expect((failure as AuthFailure).message, contains('Firebase initialization failed'));
     expect(_dashboard, findsNothing);
+  });
+
+  testWidgets('a new session ends the one this page started before a reload', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer();
+    final memo = MemorySessionIdMemo('0123456789abcdef01234567');
+    final store = AdminStore(config: _config, httpClient: server.client, identity: server.identity, sessionIdMemo: memo);
+    await _launch(tester, store);
+    await _signIn(tester);
+    expect(store.signedIn, isTrue);
+    // Only the old session's id is sent, never a secret.
+    final start = server.to('POST', '/admin/sessions').single;
+    expect(jsonDecode(start.body), {'replaces': '0123456789abcdef01234567'});
+    await tester.pump();
+    expect(memo.value, store.adminSession!.id);
+    expect(memo.value, isNot(_sessionSecret));
+
+    // Signing out ends the session on the server; nothing is left to replace.
+    await tester.tap(find.byTooltip('Sign out'));
+    await tester.pumpAndSettle();
+    expect(memo.value, isNull);
+  });
+
+  testWidgets('without a remembered session the start sends no body', (tester) async {
+    _bigScreen(tester);
+    final server = FakeServer();
+    final memo = MemorySessionIdMemo();
+    await _launch(tester, AdminStore(config: _config, httpClient: server.client, identity: server.identity, sessionIdMemo: memo));
+    await _signIn(tester);
+    expect(server.to('POST', '/admin/sessions').single.body, isEmpty);
+    await tester.tap(find.byTooltip('Sign out'));
+    await tester.pumpAndSettle();
+    expect(memo.value, isNull);
   });
 
   test('uses the LearnLite Firebase project by default', () {

@@ -175,6 +175,7 @@ class AdminSessionInfo {
     if (active) return 'Active';
     return switch (revokeReason) {
       'logout' => 'Signed out',
+      'replaced' => 'Ended: page reloaded',
       'revoked' || 'revoked_all' => 'Revoked',
       'suspended' => 'Ended: account suspended',
       'expired' => 'Expired',

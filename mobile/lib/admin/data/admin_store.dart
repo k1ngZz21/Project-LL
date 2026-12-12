@@ -10,6 +10,7 @@ import '../learnlite/config.dart';
 import '../learnlite/learnlite_api.dart';
 import '../learnlite/models.dart';
 import '../platform/file_chooser.dart';
+import 'session_id_memo.dart';
 
 /// Data that loads from the server: value, error and loading flag.
 class Loadable<T> {
@@ -68,9 +69,11 @@ class AdminStore extends ChangeNotifier {
     LearnLiteConfig? config,
     http.Client? httpClient,
     FirebaseIdentity? identity,
+    SessionIdMemo? sessionIdMemo,
     this._identityError,
   }) : config = config ?? LearnLiteConfig.fromEnvironment(),
-       _firebase = identity {
+       _firebase = identity,
+       _sessionIdMemo = sessionIdMemo ?? defaultSessionIdMemo() {
     api = LearnLiteApi(
       baseUrl: this.config.normalizedBaseUrl,
       tokenProvider: _idToken,
@@ -83,6 +86,31 @@ class AdminStore extends ChangeNotifier {
   final FirebaseIdentity? _firebase;
   final String? _identityError;
   late final LearnLiteApi api;
+  final SessionIdMemo _sessionIdMemo;
+
+  /// Best effort: without storage a reload only leaves the old session open
+  /// until the server's idle limit, as before.
+  Future<String?> _previousSessionId() async {
+    try {
+      return await _sessionIdMemo.read().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _rememberSessionId(String? id) {
+    unawaited(() async {
+      try {
+        if (id == null || id.isEmpty) {
+          await _sessionIdMemo.clear();
+        } else {
+          await _sessionIdMemo.write(id);
+        }
+      } catch (_) {
+        // Storage unavailable: nothing to remember.
+      }
+    }());
+  }
 
   /// Why sign-in cannot work in this build, or null when it can.
   String? get configurationError =>
@@ -201,7 +229,9 @@ class AdminStore extends ChangeNotifier {
       if (!user.emailVerified) throw const EmailNotVerifiedException();
       _setState(AdminAuthState.establishingSession);
       _session = AuthSession(user.uid, email: user.email, emailVerified: true);
-      final started = await api.startSession();
+      final started = await api.startSession(
+        replaces: await _previousSessionId(),
+      );
       if (started.secret.isEmpty || started.identity.uid != user.uid) {
         throw const ApiException(
           'The LearnLite server returned an invalid admin session.',
@@ -209,6 +239,7 @@ class AdminStore extends ChangeNotifier {
       }
       _adminSession = started;
       _identity = started.identity;
+      _rememberSessionId(started.id);
     } catch (e) {
       _clearLocal();
       _setState(_failureState(e));
@@ -253,6 +284,7 @@ class AdminStore extends ChangeNotifier {
       }());
     }
     _clearLocal();
+    _rememberSessionId(null);
     signOutReason = null;
     _setState(AdminAuthState.unauthenticated);
   }
@@ -368,6 +400,7 @@ class AdminStore extends ChangeNotifier {
       unawaited(_firebaseSignOut());
     }
     _clearLocal();
+    _rememberSessionId(null);
     signOutReason = reason;
     _authState = reason == null
         ? AdminAuthState.unauthenticated

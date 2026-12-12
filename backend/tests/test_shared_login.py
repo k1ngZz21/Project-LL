@@ -220,6 +220,42 @@ class SharedLoginTest(unittest.TestCase):
         self.assertEqual(self.client.get("/content/sync").status_code, 401)
         self.assertEqual(self.client.get("/health").status_code, 200)
 
+    def test_a_new_session_ends_the_one_it_replaces_for_the_same_account_only(self) -> None:
+        first = self.client.post("/admin/sessions", headers=_bearer("super")).json()
+        first_headers = {**_bearer("super"), admin_security.SESSION_HEADER: first["session"]}
+        self.assertEqual(self.client.get("/admin/session", headers=first_headers).status_code, 200)
+
+        # After a reload the page sends the old session's id (never its secret).
+        second = self.client.post(
+            "/admin/sessions", headers=_bearer("super"), json={"replaces": first["session_id"]}
+        )
+        self.assertEqual(second.status_code, 201, second.text)
+        self.assertEqual(self.client.get("/admin/session", headers=first_headers).status_code, 401)
+        second_headers = {**_bearer("super"), admin_security.SESSION_HEADER: second.json()["session"]}
+        self.assertEqual(self.client.get("/admin/session", headers=second_headers).status_code, 200)
+        audit = self.client.get("/admin/audit", headers=second_headers).json()
+        records = audit["items"]
+        self.assertTrue(
+            any(r.get("action") == "session.replace" and r.get("target_id") == first["session_id"] for r in records),
+            records,
+        )
+
+        # Another account cannot end it: the id alone is not a credential.
+        self._grant("admin1", "ADMIN")
+        admin1 = self.client.post("/admin/sessions", headers=_bearer("admin1")).json()
+        other = self.client.post(
+            "/admin/sessions", headers=_bearer("super"), json={"replaces": admin1["session_id"]}
+        )
+        self.assertEqual(other.status_code, 201, other.text)
+        admin1_headers = {**_bearer("admin1"), admin_security.SESSION_HEADER: admin1["session"]}
+        self.assertEqual(self.client.get("/admin/session", headers=admin1_headers).status_code, 200)
+
+        # Only a well-formed id, and no other fields, are accepted.
+        for body in ({"replaces": "not-an-id"}, {"replaces": first["session_id"], "role": "SUPER_ADMIN"}):
+            self.assertEqual(
+                self.client.post("/admin/sessions", headers=_bearer("super"), json=body).status_code, 422, body
+            )
+
     def test_registration_cannot_ask_for_a_role(self) -> None:
         # Off by default: no public sign-up route on this server at all.
         for client in (self.client, self._start()):

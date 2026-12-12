@@ -46,6 +46,7 @@ String deviceLabel(String? ua) {
 const _actionLabels = {
   'session.start': 'Signed in',
   'session.logout': 'Signed out',
+  'session.replace': 'Session replaced after a reload',
   'session.denied': 'Sign-in refused',
   'session.rejected': 'Session rejected',
   'session.revoke': 'Session revoked',

@@ -51,10 +51,14 @@ is the owner's choice.
     stolen ID token cannot become a 12-hour admin session. Refusals are in
     the audit log as `session.denied` / `stale_sign_in`.
   - The admin session secret is kept only in memory while the dashboard is
-    open; nothing is stored in the browser or on the phone. A reload or a new
-    app start goes through the shared sign-in and the server's role check
-    again, and asks for the password again when it was typed more than 5
-    minutes earlier. A record left in browser storage by a release before
+    open. A reload or a new app start goes through the shared sign-in and the
+    server's role check again, and asks for the password again when it was
+    typed more than 5 minutes earlier. Only the previous session's id (not a
+    credential) is kept, in the tab's sessionStorage or the phone app's
+    private preferences: the next session start sends it as `replaces`, and
+    the server ends that session if it belongs to the same account (audit
+    `session.replace`). Closing the tab still leaves the session until the
+    server's idle limit. A record left in browser storage by a release before
     2026-12-12 is no longer read; its server session ends at its time limit.
   - `/admin/*` is rate-limited per address (`LEARNLITE_ADMIN_PER_MINUTE`,
     default 300, 0 = off).
@@ -265,6 +269,10 @@ test accounts and backups never reach the real project.
    ..\backend\.venv\Scripts\python tool\csp_check.py --api-origin http://127.0.0.1:8000 `
      --serve --port 8765 --emulator http://127.0.0.1:9099 --emulator http://127.0.0.1:8080
    ```
+   This build starts signed out on every page load: it clears the sign-in
+   the Firebase JS SDK kept, because restoring it would talk to the real
+   Firebase Auth before the emulator is connected. Release builds are not
+   affected.
 5. Open `http://127.0.0.1:8765/` (learner) and `/admin` in each browser with
    the developer console open, and run the workflow scripts: login/logout,
    Firestore backup and restore, Tutor, certificate and word-list

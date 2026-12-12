@@ -208,7 +208,7 @@ in the code but are removed unless `LEARNLITE_LEGACY_ROUTES=true`.
 | Saved offline packs and the word-list PDF | Phone SQLite table `content_packs` (PDF bytes base64 in `media_json`) | `features/auth/auth_gateway.dart:897-948` |
 | Older cached data | `SharedPreferences` (migrated into SQLite at startup) | `core/offline_content_store.dart` |
 | Learner data in a browser (web learner app) | Browser storage via SQLite-in-WebAssembly; clearing site data deletes it | `entry/web_entry.dart` |
-| Admin session secret | Memory only, while the admin dashboard is open (not stored since 2026-12-12) | `mobile/lib/admin/data/admin_store.dart` |
+| Admin session secret | Memory only, while the admin dashboard is open (not stored since 2026-12-12). Only the previous session's id is kept (tab sessionStorage / app preferences), so the next start ends it. | `mobile/lib/admin/data/admin_store.dart`, `mobile/lib/admin/data/session_id_memo.dart` |
 | Server data (published content, admin accounts, sessions, audit log, learner reports, learner backups) | Server SQLite file, default `backend/data/learnlite.sqlite3`; path from `LEARNLITE_DB_PATH` | `backend/learnlite_api/main.py:57` |
 | **Uploaded audio/images/PDFs on the server** | Files on disk, default `backend/data/resources/`; path from `LEARNLITE_RESOURCE_DIR` | `main.py:62`, upload route near `main.py:3357` |
 | Firestore | Learner backups only (`learner_backups/{uid}`); all other access denied | `firestore.rules` |

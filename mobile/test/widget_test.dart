@@ -37,8 +37,12 @@ import 'package:learnlite/features/settings/settings_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
 
 import 'admin/admin_console_test.dart' show FakeServer;
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   _smallScreenTests();
   test('auth sessions default to unverified', () {
     expect(const AuthSession('test-session').emailVerified, isFalse);

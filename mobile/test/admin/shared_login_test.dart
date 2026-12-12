@@ -14,6 +14,7 @@ import 'package:learnlite/core/startup/startup_progress.dart';
 import 'package:learnlite/features/auth/role_router.dart';
 
 import 'admin_console_test.dart' show FakeServer;
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _config = LearnLiteConfig(apiBaseUrl: 'http://learnlite.test:8000');
 
@@ -133,6 +134,9 @@ http.Response _deactivatedAnswer() => http.Response(
     );
 
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(AdminAccess.clear);
 
   group('role check again when the app resumes', () {

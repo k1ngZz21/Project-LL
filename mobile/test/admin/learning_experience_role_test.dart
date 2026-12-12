@@ -12,10 +12,14 @@ import 'package:learnlite/core/learning_experience/learning_experience.dart';
 import 'package:learnlite/features/auth/role_router.dart';
 
 import 'admin_console_test.dart' show FakeServer;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Easy Mode is an interface preference. It must never make a learner an
 /// administrator, and it is never sent with the role check.
 void main() {
+  // AdminStore remembers its last session id (SharedPreferences on
+  // Android); without a mock the plugin call never returns in a test.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('a learner in Easy Mode is still routed as a learner', (
     tester,
   ) async {
