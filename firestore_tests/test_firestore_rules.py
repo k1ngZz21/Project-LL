@@ -14,7 +14,10 @@ Python package used is httpx (already in backend/requirements.txt).
 What the rules must do (D2 revised, MASTER_ROADMAP.md): only the signed-in
 owner of learner_backups/{uid}, with a verified email, may read, write or
 delete that backup and its parts/{n} (n = 0..39), in the shape the app
-writes (mobile/lib/core/learner_cloud_store.dart). Everything else is denied.
+writes (mobile/lib/core/learner_cloud_store.dart). A part is written in one
+batch with its head document: after the batch the head must exist, carry the
+part's revision and count the part (n < parts). A part the head still counts
+cannot be deleted. Everything else is denied.
 """
 
 from __future__ import annotations
@@ -143,10 +146,25 @@ class FirestoreRulesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403, response.text)
         self.assertIn("PERMISSION_DENIED", response.text)
 
-    def full_backup(self, uid: str, parts: int = 2) -> list[dict]:
+    def full_backup(
+        self, uid: str, parts: int = 2, *, revision: str = REVISION, data: str = "x" * 10
+    ) -> list[dict]:
         """The app's write batch: every part, then the head document."""
-        writes = [part_write(uid, str(n), part_fields()) for n in range(parts)]
-        return writes + [head_write(uid, head_fields(parts=parts))]
+        writes = [
+            part_write(uid, str(n), part_fields(data, revision=revision)) for n in range(parts)
+        ]
+        return writes + [head_write(uid, head_fields(parts=parts, revision=revision))]
+
+    def with_head(self, writes: list[dict], parts: int = 40) -> list[dict]:
+        """[writes] plus a valid head counting [parts] parts, in one batch."""
+        return writes + [head_write(OWNER, head_fields(parts=parts))]
+
+    def run_query(self, parent: str, collection: str, all_descendants: bool, who: str | None):
+        url = f"{BASE}/{parent}:runQuery" if parent else f"{BASE}:runQuery"
+        query = {"structuredQuery": {"from": [
+            {"collectionId": collection, "allDescendants": all_descendants}
+        ]}}
+        return self.http.post(url, json=query, headers=self._auth(who))
 
     # -- owner, verified ------------------------------------------------
 
@@ -225,12 +243,15 @@ class FirestoreRulesTests(unittest.TestCase):
 
     def test_invalid_part_ids_are_denied(self) -> None:
         me = token(OWNER)
+        # Each with a head counting 40 parts, so the ID is the only problem.
         for part in ("40", "99", "01", "-1", "abc", "1a", "100"):
             with self.subTest(part=part):
-                self.assertDenied(self.commit([part_write(OWNER, part, part_fields())], me))
+                writes = self.with_head([part_write(OWNER, part, part_fields())])
+                self.assertDenied(self.commit(writes, me))
         for part in ("0", "9", "10", "39"):
             with self.subTest(part=part):
-                self.assertAllowed(self.commit([part_write(OWNER, part, part_fields())], me))
+                writes = self.with_head([part_write(OWNER, part, part_fields())])
+                self.assertAllowed(self.commit(writes, me))
 
     def test_invalid_head_documents_are_denied(self) -> None:
         me = token(OWNER)
@@ -261,13 +282,147 @@ class FirestoreRulesTests(unittest.TestCase):
         }
         for name, fields in bad.items():
             with self.subTest(name):
-                self.assertDenied(self.commit([part_write(OWNER, "0", fields)], me))
+                writes = self.with_head([part_write(OWNER, "0", fields)])
+                self.assertDenied(self.commit(writes, me))
 
     def test_one_bad_write_rejects_the_whole_batch(self) -> None:
         me = token(OWNER)
         writes = self.full_backup(OWNER) + [part_write(OWNER, "40", part_fields())]
         self.assertDenied(self.commit(writes, me))
         self.assertEqual(self.get(f"learner_backups/{OWNER}", me).status_code, 404)
+
+    # -- head and parts stay consistent -----------------------------------
+
+    def test_matching_revisions_in_one_batch_are_allowed(self) -> None:
+        me = token(OWNER)
+        self.assertEqual(self.commit(self.full_backup(OWNER, 3), me).status_code, 200)
+        # The next backup replaces every part and the head together.
+        replacement = self.full_backup(OWNER, 3, revision="next-revision")
+        self.assertEqual(self.commit(replacement, me).status_code, 200)
+
+    def test_mismatched_revisions_are_denied(self) -> None:
+        me = token(OWNER)
+        with self.subTest("in one batch"):
+            writes = [part_write(OWNER, "0", part_fields(revision="part-revision"))]
+            writes += [head_write(OWNER, head_fields(parts=1, revision="head-revision"))]
+            self.assertDenied(self.commit(writes, me))
+        with self.subTest("a part alone, against the stored head"):
+            self.seed_backup(OWNER, parts=2)
+            stale = [part_write(OWNER, "1", part_fields(revision="old-revision"))]
+            self.assertDenied(self.commit(stale, me))
+        with self.subTest("a part alone with the stored head's revision is allowed"):
+            same = [part_write(OWNER, "1", part_fields("y"))]
+            self.assertEqual(self.commit(same, me).status_code, 200)
+
+    def test_part_without_head_is_denied(self) -> None:
+        me = token(OWNER)
+        self.assertDenied(self.commit([part_write(OWNER, "0", part_fields())], me))
+        self.assertEqual(self.get(f"learner_backups/{OWNER}/parts/0", me).status_code, 404)
+
+    def test_part_index_must_be_below_the_declared_count(self) -> None:
+        me = token(OWNER)
+        for index in (2, 3, 39):
+            with self.subTest(index=index):
+                writes = self.full_backup(OWNER, 2) + [part_write(OWNER, str(index), part_fields())]
+                self.assertDenied(self.commit(writes, me))
+        for index in (0, 1):
+            with self.subTest(index=index):
+                writes = [part_write(OWNER, str(index), part_fields())]
+                writes += [head_write(OWNER, head_fields(parts=2))]
+                self.assertEqual(self.commit(writes, me).status_code, 200)
+
+    def test_forty_first_part_is_denied(self) -> None:
+        me = token(OWNER)
+        with self.subTest("41 parts, head counting 40"):
+            writes = self.full_backup(OWNER, 40) + [part_write(OWNER, "40", part_fields())]
+            self.assertDenied(self.commit(writes, me))
+        with self.subTest("41 parts, head counting 41"):
+            self.assertDenied(self.commit(self.full_backup(OWNER, 41), me))
+        self.assertEqual(self.get(f"learner_backups/{OWNER}", me).status_code, 404)
+
+    def test_largest_batches_stay_within_access_call_limits(self) -> None:
+        """Every part rule reads only the head (getAfter), so even the
+        largest batches read one document. The emulator enforces the access
+        call limits (10 per write, 20 per batch): a batch reading 21 other
+        documents is refused there, so these batches would fail if each
+        part's head read counted separately."""
+        me = token(OWNER)
+        with self.subTest("40 parts and the head, over an existing backup"):
+            self.assertEqual(self.commit(self.full_backup(OWNER, 40), me).status_code, 200)
+            again = self.full_backup(OWNER, 40, revision="second-revision")
+            self.assertEqual(self.commit(again, me).status_code, 200)
+        with self.subTest("shrink from 40 parts to 1: 1 write, 39 deletes, head"):
+            writes = [part_write(OWNER, "0", part_fields(revision="third-revision"))]
+            writes += [delete_write(f"learner_backups/{OWNER}/parts/{n}") for n in range(1, 40)]
+            writes += [head_write(OWNER, head_fields(parts=1, revision="third-revision"))]
+            self.assertEqual(self.commit(writes, me).status_code, 200)
+        with self.subTest("account deletion of a 40-part backup"):
+            self.assertEqual(self.commit(self.full_backup(OWNER, 40), me).status_code, 200)
+            deletion = [delete_write(f"learner_backups/{OWNER}/parts/{n}") for n in range(40)]
+            deletion += [delete_write(f"learner_backups/{OWNER}")]
+            self.assertEqual(self.commit(deletion, me).status_code, 200)
+
+    def test_a_counted_part_cannot_be_deleted(self) -> None:
+        me = token(OWNER)
+        self.seed_backup(OWNER, parts=2)
+        self.assertDenied(self.commit([delete_write(f"learner_backups/{OWNER}/parts/1")], me))
+        self.assertDenied(self.commit([delete_write(f"learner_backups/{OWNER}/parts/0")], me))
+        # A part beyond the head's new count, in the same batch: allowed.
+        shrink = [part_write(OWNER, "0", part_fields(revision="smaller"))]
+        shrink += [delete_write(f"learner_backups/{OWNER}/parts/1")]
+        shrink += [head_write(OWNER, head_fields(parts=1, revision="smaller"))]
+        self.assertEqual(self.commit(shrink, me).status_code, 200)
+
+    def test_parts_left_without_a_head_can_be_cleaned_up(self) -> None:
+        # Parts with no head (written before these rules) can be deleted.
+        me = token(OWNER)
+        self.assertEqual(
+            self.commit([part_write(OWNER, str(n), part_fields()) for n in range(3)], "owner")
+            .status_code,
+            200,
+        )
+        self.assertEqual(
+            self.commit([delete_write(f"learner_backups/{OWNER}/parts/2")], me).status_code, 200
+        )
+        cleanup = [delete_write(f"learner_backups/{OWNER}/parts/{n}") for n in range(2)]
+        cleanup += [delete_write(f"learner_backups/{OWNER}")]
+        self.assertEqual(self.commit(cleanup, me).status_code, 200)
+
+    def test_non_ascii_part_size_is_limited(self) -> None:
+        """size() counts UTF-16 code units on the emulator, as the app's
+        chunking does: a character outside the BMP (an emoji) counts as 2."""
+        me = token(OWNER)
+        euro, emoji = "\u20ac", "\U0001F600"
+        allowed = {
+            "250000 euro signs (750000 UTF-8 bytes)": euro * 250000,
+            "125000 emoji (250000 code units)": emoji * 125000,
+        }
+        denied = {
+            "250001 euro signs": euro * 250001,
+            "125001 emoji (250002 code units)": emoji * 125001,
+        }
+        for name, data in allowed.items():
+            with self.subTest(name):
+                writes = self.with_head([part_write(OWNER, "0", part_fields(data))], parts=1)
+                self.assertEqual(self.commit(writes, me).status_code, 200)
+        for name, data in denied.items():
+            with self.subTest(name):
+                writes = self.with_head([part_write(OWNER, "0", part_fields(data))], parts=1)
+                self.assertDenied(self.commit(writes, me))
+
+    def test_collection_group_queries_cannot_read_parts(self) -> None:
+        self.seed_backup(OWNER)
+        self.seed_backup(OTHER)
+        for who in (OWNER, OTHER):
+            with self.subTest(who=who):
+                self.assertDenied(self.run_query("", "parts", True, token(who)))
+                self.assertDenied(self.run_query("", "learner_backups", True, token(who)))
+        # The owner's own parts, queried under their own backup: allowed.
+        own = self.run_query(f"learner_backups/{OWNER}", "parts", False, token(OWNER))
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(len([row for row in own.json() if "document" in row]), 2)
+        other = self.run_query(f"learner_backups/{OWNER}", "parts", False, token(OTHER))
+        self.assertDenied(other)
 
     # -- unrelated paths --------------------------------------------------
 

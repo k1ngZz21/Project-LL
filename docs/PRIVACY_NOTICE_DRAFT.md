@@ -44,8 +44,9 @@ signed in to your account, can read or change it. `[Owner: confirm this
 backup with the DPO, and state where Google stores it and for how long.]`
 
 **Your account.** You need an account to use LearnLite. Accounts use Google
-Firebase Authentication. Google stores your email address, your password
-(protected, we cannot see it), the name you enter, and when you signed in.
+Firebase Authentication. Google stores your email address, your password, the name
+you enter, and when you signed in. Your password is handled by Firebase
+Authentication; LearnLite does not store it in its database.
 Google is our service provider for sign-in and for the progress backup.
 `[Add: where Google stores it, and link to Google's privacy terms.]`
 

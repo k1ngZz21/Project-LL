@@ -34,6 +34,8 @@ import 'package:learnlite/features/dashboard/progress_screen.dart';
 import 'package:learnlite/features/modules/lesson_screen.dart';
 import 'package:learnlite/features/profile/avatar_screen.dart';
 import 'package:learnlite/features/settings/settings_screen.dart';
+import 'package:learnlite/core/privacy_policy.dart';
+import 'package:learnlite/features/privacy/privacy_policy_screen.dart';
 import 'package:learnlite/app/learnlite_app.dart';
 
 import 'admin/admin_console_test.dart' show FakeServer;
@@ -750,7 +752,8 @@ void main() {
     expect(_isObscured(tester, 'login-password'), isFalse);
   });
 
-  testWidgets('registration starts with blank fields and Both preselected', (
+  testWidgets('registration starts with blank fields and no learning '
+      'preference question', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(390, 900);
@@ -764,16 +767,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Step 1 of 1'), findsNothing);
-    expect(find.text('Language'), findsOneWidget);
-    expect(find.text('Culture'), findsOneWidget);
-    expect(find.text('Both'), findsOneWidget);
+    expect(find.text('Learning preference'), findsNothing);
+    expect(find.text('Culture'), findsNothing);
+    expect(find.text('Both'), findsNothing);
     expect(find.byType(TextFormField), findsNWidgets(5));
-    final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip));
-    expect(chips.where((chip) => chip.selected), hasLength(1));
-    expect(
-      (chips.singleWhere((chip) => chip.selected).label as Text).data,
-      'Both',
-    );
     expect(_isObscured(tester, 'registration-password'), isTrue);
     expect(_isObscured(tester, 'registration-confirm-password'), isTrue);
     // The Learning Experience cards above the fields make the form longer.
@@ -869,7 +866,7 @@ void main() {
     });
   });
 
-  testWidgets('registration terms can be read before agreeing', (
+  testWidgets('the Privacy Policy can be read before acknowledging it', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(390, 900);
@@ -881,22 +878,83 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Create an account'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      find.byKey(const ValueKey('registration-read-terms')),
+
+    expect(find.text('Your privacy matters'), findsOneWidget);
+    expect(find.textContaining('not been published yet'), findsNothing);
+    expect(find.text('I agree to the Terms and Conditions'), findsNothing);
+    final read = find.byKey(
+      const ValueKey('registration-read-privacy-policy'),
     );
-    await tester.tap(find.byKey(const ValueKey('registration-read-terms')));
+    await tester.ensureVisible(read);
+    await tester.tap(read);
     await tester.pumpAndSettle();
 
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.textContaining('not been published yet'), findsOneWidget);
-    // D2 revised: the account backup must be disclosed, and the old
-    // "stored only on this device" claim must be gone.
-    expect(find.textContaining('stored only on this device'), findsNothing);
-    expect(find.textContaining('backed up to your own account'), findsOneWidget);
-    expect(find.textContaining('not in the backup'), findsOneWidget);
-    await tester.tap(find.text('Close'));
+    expect(find.byType(PrivacyPolicyScreen), findsOneWidget);
+    // Not presented as final while owner/DPO details are missing.
+    expect(
+      find.byKey(const ValueKey('privacy-policy-draft')),
+      privacyPolicyIsDraft ? findsOneWidget : findsNothing,
+    );
+    // D2 revised: the account backup must be disclosed.
+    await tester.scrollUntilVisible(
+      find.text('Your online progress backup'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Your online progress backup'), findsOneWidget);
+    await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(PrivacyPolicyScreen), findsNothing);
+    expect(find.byType(Checkbox), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+  });
+
+  testWidgets('an account is created only after the Privacy Notice is '
+      'acknowledged', (WidgetTester tester) async {
+    final gateway = _FakeAuthGateway();
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(LearnLiteApp(authGateway: gateway));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create an account'));
+    await tester.pumpAndSettle();
+    Future<void> type(String key, String text) =>
+        tester.enterText(find.byKey(ValueKey(key)), text);
+    await type('registration-full-name', 'New Learner');
+    await type('registration-email', 'new@example.com');
+    await type('registration-username', 'new_learner');
+    await type('registration-password', 'Password123');
+    await type('registration-confirm-password', 'Password123');
+    await tester.pump(const Duration(milliseconds: 600));
+    final submit = find.byIcon(Icons.person_add_alt_1);
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Confirm that you have read the Privacy Notice to continue.'),
+      findsOneWidget,
+    );
+    expect(gateway.registeredLearningPreferences, isEmpty);
+
+    // The whole sentence is the checkbox's label.
+    final acknowledgment = find.byKey(
+      const ValueKey('registration-privacy-acknowledgment'),
+    );
+    await tester.ensureVisible(acknowledgment);
+    await tester.tap(
+      find.text('I acknowledge that I have read the LearnLite Privacy Notice.'),
+    );
+    await tester.pump();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    // New accounts keep the stored default; nothing is asked.
+    expect(gateway.registeredLearningPreferences, ['both']);
   });
 
   testWidgets('login rejects missing credentials without attempting sign-in', (
@@ -2204,8 +2262,10 @@ class _FakeAuthGateway implements AuthGateway {
     required String learningPreference,
   }) async {
     registrationAttempts++;
+    registeredLearningPreferences.add(learningPreference);
   }
 
+  final List<String> registeredLearningPreferences = [];
   int signInAttempts = 0;
   int registrationAttempts = 0;
 

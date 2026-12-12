@@ -608,9 +608,11 @@ void main() {
       await type('registration-password', 'Password123');
       await type('registration-confirm-password', 'Password123');
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(
-        find.text('Sumasang-ayon ako sa mga Tuntunin at Kondisyon'),
+      final acknowledgment = find.text(
+        'Kinikilala ko na nabasa ko ang Abiso sa Privacy ng LearnLite.',
       );
+      await tester.ensureVisible(acknowledgment);
+      await tester.tap(acknowledgment);
       await tester.pump();
       final submit = find.byIcon(Icons.person_add_alt_1);
       await tester.ensureVisible(submit);

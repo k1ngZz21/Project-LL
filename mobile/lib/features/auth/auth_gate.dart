@@ -258,6 +258,7 @@ class _AuthGateState extends State<AuthGate> {
                               }),
                               onSignOut: _signOut,
                             ),
+                      email: session.email,
                     ),
                   ),
                 );
@@ -373,12 +374,13 @@ class _AuthGateState extends State<AuthGate> {
   /// Learners read and accept the privacy and security notice before the
   /// learner view opens (requirement 19). Administrators are routed to the
   /// admin dashboard and see it in the admin console instead.
-  Widget _withNotice(String uid, Widget learnerView) {
+  Widget _withNotice(String uid, Widget learnerView, {String? email}) {
     final gateway = widget.gateway;
     if (gateway is! PrivacyNoticeProvider) return learnerView;
     return PrivacyNoticeGate(
       key: ValueKey('notice:$uid'),
       uid: uid,
+      email: email,
       store: (gateway as PrivacyNoticeProvider).privacyNotice,
       onSignOut: _signOut,
       child: learnerView,

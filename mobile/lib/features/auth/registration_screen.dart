@@ -7,6 +7,8 @@ import '../../app/app_colors.dart';
 import '../../app/responsive_layout.dart';
 import '../../core/learning_experience/experience_strings.dart';
 import '../../core/learning_experience/learning_experience.dart';
+import '../../core/privacy_notice.dart';
+import '../privacy/privacy_policy_screen.dart';
 import '../../widgets/auth_motion.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/learnlite_button.dart';
@@ -18,8 +20,6 @@ import '../../widgets/learnlite_text_field.dart';
 import '../../widgets/section_header.dart';
 import 'auth_gateway.dart';
 import '../../core/localization/app_language.dart';
-
-enum LearningPreference { language, culture, both }
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({this.authGateway, this.onLogin, super.key});
@@ -39,9 +39,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   Timer? _availabilityTimer;
-  // Both is the sensible default; the learner can still choose one focus.
-  LearningPreference? _preference = LearningPreference.both;
-  bool _termsAccepted = false;
+  /// "I have read the Privacy Notice": an acknowledgment only, not consent
+  /// to anything else.
+  bool _privacyAcknowledged = false;
 
   /// Standard unless this phone is already showing Easy Mode. Never chosen
   /// from age or any other detail: only the learner picks it.
@@ -159,13 +159,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_preference == null) {
-      setState(() => _errorMessage = 'Choose a learning preference.');
-      return;
-    }
-    if (!_termsAccepted) {
+    if (!_privacyAcknowledged) {
       setState(
-        () => _errorMessage = 'Accept the Terms and Conditions to continue.',
+        () => _errorMessage =
+            'Confirm that you have read the Privacy Notice to continue.',
       );
       return;
     }
@@ -178,6 +175,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     // Captured now: the screen is replaced as soon as the account signs in.
     final experience = LearningExperienceScope.controllerOf(context);
     final language = LanguageScope.controllerOf(context);
+    const privacyNotice = PrivacyNoticeStore();
     var created = false;
     try {
       final username = _usernameController.text.trim();
@@ -186,6 +184,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       if (!available) {
         experience?.cancelSignup();
         language?.cancelSignup();
+        privacyNotice.cancelSignup();
         setState(() {
           _usernameAvailable = false;
           _usernameMessage =
@@ -203,12 +202,17 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       final signupEmail = _emailController.text.trim();
       experience?.beginSignup(_experience, email: signupEmail);
       language?.beginSignup(_language, email: signupEmail);
+      // The new account will not be asked to acknowledge the same notice
+      // again after it signs in (see PrivacyNoticeGate).
+      privacyNotice.beginSignup(signupEmail);
       await _gateway.register(
         fullName: _fullNameController.text.trim(),
         username: username,
         email: _emailController.text.trim(),
         password: _passwordController.text,
-        learningPreference: _preference!.name,
+        // The learning preference is no longer asked; new accounts keep the
+        // column's default, so existing data and backups are unchanged.
+        learningPreference: 'both',
       );
       created = true;
       await experience?.finishSignup();
@@ -219,6 +223,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       if (!created) {
         experience?.cancelSignup();
         language?.cancelSignup();
+        privacyNotice.cancelSignup();
       }
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -533,81 +538,76 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 22),
-                                  const SectionHeader(
-                                    title: 'Learning preference',
+                                  const PrivacySummary(),
+                                  Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: TextButton.icon(
+                                      key: const ValueKey(
+                                        'registration-read-privacy-policy',
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppColors.primary,
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      onPressed: () =>
+                                          openPrivacyPolicy(context),
+                                      icon: const Icon(
+                                        Icons.description_outlined,
+                                        size: 20,
+                                      ),
+                                      label: const TrText(
+                                        'Read the Privacy Policy',
+                                        style: TextStyle(
+                                          decoration: TextDecoration.underline,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                  const SizedBox(height: 10),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      for (final preference
-                                          in LearningPreference.values)
-                                        ChoiceChip(
-                                          label: Text(
-                                            context.tr(
-                                              _preferenceLabel(preference),
+                                  const SizedBox(height: 4),
+                                  // One control for screen readers: the
+                                  // sentence is the checkbox's label, and
+                                  // tapping it toggles the box.
+                                  MergeSemantics(
+                                    child: InkWell(
+                                      key: const ValueKey(
+                                        'registration-privacy-acknowledgment',
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: _isSubmitting
+                                          ? null
+                                          : () => setState(() {
+                                              _privacyAcknowledged =
+                                                  !_privacyAcknowledged;
+                                              _errorMessage = null;
+                                            }),
+                                      child: Row(
+                                        children: [
+                                          Checkbox(
+                                            value: _privacyAcknowledged,
+                                            onChanged: _isSubmitting
+                                                ? null
+                                                : (value) => setState(() {
+                                                    _privacyAcknowledged =
+                                                        value ?? false;
+                                                    _errorMessage = null;
+                                                  }),
+                                            activeColor: AppColors.primary,
+                                          ),
+                                          const Expanded(
+                                            child: Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                vertical: 12,
+                                              ),
+                                              child: TrText(
+                                                'I acknowledge that I have read the LearnLite Privacy Notice.',
+                                                style: TextStyle(fontSize: 13),
+                                              ),
                                             ),
                                           ),
-                                          selected: _preference == preference,
-                                          onSelected: _isSubmitting
-                                              ? null
-                                              : (_) => setState(() {
-                                                  _preference = preference;
-                                                  _errorMessage = null;
-                                                }),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Row(
-                                    children: [
-                                      Checkbox(
-                                        value: _termsAccepted,
-                                        onChanged: _isSubmitting
-                                            ? null
-                                            : (value) => setState(() {
-                                                _termsAccepted = value ?? false;
-                                                _errorMessage = null;
-                                              }),
-                                        activeColor: AppColors.primary,
+                                        ],
                                       ),
-                                      Expanded(
-                                        // The sentence toggles the box too: the
-                                        // checkbox alone is a small target.
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: _isSubmitting
-                                              ? null
-                                              : () => setState(() {
-                                                  _termsAccepted =
-                                                      !_termsAccepted;
-                                                  _errorMessage = null;
-                                                }),
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              vertical: 12,
-                                            ),
-                                            child: TrText(
-                                              'I agree to the Terms and Conditions',
-                                              style: TextStyle(fontSize: 13),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      // Flexible: a longer word than "Read" at
-                                      // 200% text must not push the row wide.
-                                      Flexible(
-                                        child: TextButton(
-                                          key: const ValueKey(
-                                            'registration-read-terms',
-                                          ),
-                                          onPressed: () =>
-                                              showTermsDialog(context),
-                                          child: const TrText('Read'),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
                                   AuthMessageSlot(
                                     child: _errorMessage == null
@@ -727,89 +727,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     }
     return null;
   }
-
-  String _preferenceLabel(LearningPreference preference) =>
-      switch (preference) {
-        LearningPreference.language => 'Language',
-        LearningPreference.culture => 'Culture',
-        LearningPreference.both => 'Both',
-      };
-}
-
-/// Shows what LearnLite does with the learner's data, as implemented. It is
-/// not legal text: the owner has not supplied approved Terms and Conditions
-/// yet (OWNER_ACTIONS.md), and none are invented here.
-Future<void> showTermsDialog(BuildContext context) => showDialog<void>(
-  context: context,
-  builder: (context) => AlertDialog(
-    title: const TrText('Terms and Conditions'),
-    content: const SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TrText(
-            'The full Terms and Conditions have not been published yet. '
-            'This is how LearnLite handles your information today:',
-          ),
-          SizedBox(height: 12),
-          _TermsPoint(
-            'Your name, email and password are managed by Firebase '
-            'Authentication (Google) so you can log in.',
-          ),
-          // D2 (revised 2026-12-05): progress is also kept in the account's
-          // own online backup (Cloud Firestore), so this must not say it is
-          // stored only on the device.
-          _TermsPoint(
-            'Your lessons, quiz results, XP, avatar and saved words are '
-            'saved on this device. Once your email is verified, they are '
-            'also backed up to your own account (Google Cloud Firestore), '
-            'so they come back if you reinstall the app. Only you can see '
-            'the backup, and deleting your account deletes it.',
-          ),
-          _TermsPoint(
-            'Your dictionary searches and AI Tutor conversation stay on '
-            'this device and are not in the backup.',
-          ),
-          _TermsPoint(
-            'AI Tutor questions are sent to the LearnLite classroom computer '
-            'that runs the Tutor, not to an outside AI service.',
-          ),
-          _TermsPoint(
-            'Subanen vocabulary comes from community workbooks and is marked '
-            '"Pending review" until a fluent speaker verifies it.',
-          ),
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const TrText('Close'),
-      ),
-    ],
-  ),
-);
-
-class _TermsPoint extends StatelessWidget {
-  const _TermsPoint(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 6, right: 8),
-          child: Icon(Icons.circle, size: 6),
-        ),
-        Expanded(child: TrText(text)),
-      ],
-    ),
-  );
 }
 
 /// A small green note under Confirm Password once both passwords match.

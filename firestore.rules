@@ -14,6 +14,13 @@ rules_version = '2';
 //   learner_backups/{uid}/parts/{n} {revision: string, data: string <= 250000}
 // with n = 0 .. parts-1, and deletes leftover parts.
 //
+// Consistency: a part may be written only if, after the batch, the head
+// exists, has the same revision and counts the part (n < parts); a part the
+// head still counts may not be deleted. Each part rule reads only the head
+// (getAfter), so the largest batch reads one document. Not enforced: deleting
+// the head alone leaves its parts behind (rules cannot list a subcollection);
+// the app reads such a backup as missing, and its next upload replaces them.
+//
 // Tests: firestore_tests/ (run against the Firestore emulator).
 // Deploy:  firebase deploy --only firestore:rules --project learnlite-f1dd5
 service cloud.firestore {
@@ -22,6 +29,27 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.uid == uid
         && request.auth.token.email_verified == true;
+    }
+
+    function headPath(uid) {
+      return /databases/$(database)/documents/learner_backups/$(uid);
+    }
+
+    // The head document as it will be after this batch: exists, has the
+    // part's revision, and its part count includes this part's index.
+    function partOfHeadAfter(uid, part, revision) {
+      let head = getAfter(headPath(uid));
+      return head != null
+        && head.data.revision == revision
+        && int(part) < head.data.parts;
+    }
+
+    // After this batch the head is gone, or no longer counts this part.
+    function notCountedAfter(uid, part) {
+      let head = getAfter(headPath(uid));
+      return head == null
+        || !part.matches('^([0-9]|[1-3][0-9])$')
+        || int(part) >= head.data.parts;
     }
 
     match /learner_backups/{uid} {
@@ -37,16 +65,23 @@ service cloud.firestore {
         && request.resource.data.parts <= 40;
 
       match /parts/{part} {
-        allow read, delete: if isOwner(uid);
+        allow read: if isOwner(uid);
         // Part IDs are "0" to "39" only, so a backup cannot grow without
-        // limit (at most 40 parts of 250000 characters).
+        // limit (at most 40 parts of 250000 characters). A part is written
+        // in the same batch as its head document: after the batch the head
+        // must exist, carry the part's revision and count this part.
         allow create, update: if isOwner(uid)
           && part.matches('^([0-9]|[1-3][0-9])$')
           && request.resource.data.keys().hasOnly(['revision', 'data'])
           && request.resource.data.revision is string
           && request.resource.data.revision.size() <= 64
           && request.resource.data.data is string
-          && request.resource.data.data.size() <= 250000;
+          && request.resource.data.data.size() <= 250000
+          && partOfHeadAfter(uid, part, request.resource.data.revision);
+        // A part the head still counts after the batch cannot be deleted
+        // (the app deletes only parts beyond the new count, or every part
+        // together with the head).
+        allow delete: if isOwner(uid) && notCountedAfter(uid, part);
       }
     }
 

@@ -327,7 +327,11 @@ void main() {
       await type('registration-password', 'Password123');
       await type('registration-confirm-password', 'Password123');
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.text('I agree to the Terms and Conditions'));
+      await tester.tap(
+        find.text(
+          'I acknowledge that I have read the LearnLite Privacy Notice.',
+        ),
+      );
       await tester.pump();
       final submit = find.byIcon(Icons.person_add_alt_1);
       await tester.ensureVisible(submit);
