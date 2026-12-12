@@ -137,6 +137,7 @@ const cebuanoTranslations = <String, String>{
   'Re-enter your password': 'Isulat pag-usab ang imong password',
   'Confirm your password.': 'Kumpirmaha ang imong password.',
   'Passwords do not match.': 'Dili parehas ang mga password.',
+  'Passwords match': 'Parehas ang mga password',
   'Learning preference': 'Unsay gusto nimong tun-an',
   'Culture': 'Kultura',
   'Both': 'Duha',

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_colors.dart';
 import '../../app/app_theme.dart';
+import '../../widgets/auth_motion.dart';
 import '../../widgets/decorative_border.dart';
 import '../../widgets/info_note.dart';
 import '../../widgets/language_selector.dart';
@@ -84,204 +85,262 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       backgroundColor: AppColors.darkBackground,
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, _) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.zero,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const _BrandHeader(),
-                      Container(
-                        decoration: const BoxDecoration(
-                          color: AppColors.cream,
-                          borderRadius: BorderRadius.vertical(
-                            top: Radius.circular(AppRadius.xl),
+        // One entrance run per visit: the header settles, then the form
+        // items rise in one after another (see auth_motion.dart).
+        child: AuthEntrance(
+          child: LayoutBuilder(
+            builder: (context, _) {
+              return SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.zero,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const _BrandHeader(),
+                        Container(
+                          decoration: const BoxDecoration(
+                            color: AppColors.cream,
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(AppRadius.xl),
+                            ),
                           ),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(
-                          AppSpace.xl,
-                          AppSpace.xl,
-                          AppSpace.xl,
-                          AppSpace.xxl,
-                        ),
-                        child: Form(
-                          key: _formKey,
-                          child: AutofillGroup(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TrText(
-                                  'Log in to your account',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall,
-                                ),
-                                const SizedBox(height: 4),
-                                TrText(
-                                  'Use your email or username and your password.',
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(color: AppColors.inkSoft),
-                                ),
-                                const SizedBox(height: AppSpace.xl),
-                                LearnLiteTextField(
-                                  key: const ValueKey('login-username'),
-                                  controller: _usernameController,
-                                  label: 'Email or username',
-                                  prefixIcon: Icons.person_outline_rounded,
-                                  keyboardType: TextInputType.emailAddress,
-                                  textCapitalization: TextCapitalization.none,
-                                  textInputAction: TextInputAction.next,
-                                  autocorrect: false,
-                                  autofillHints: const [
-                                    AutofillHints.email,
-                                    AutofillHints.username,
-                                  ],
-                                  onChanged: (_) {
-                                    if (_errorMessage != null) {
-                                      setState(() => _errorMessage = null);
-                                    }
-                                  },
-                                  validator: _validateIdentifier,
-                                ),
-                                const SizedBox(height: AppSpace.md),
-                                LearnLiteTextField(
-                                  key: const ValueKey('login-password'),
-                                  controller: _passwordController,
-                                  label: 'Password',
-                                  prefixIcon: Icons.lock_outline_rounded,
-                                  obscureText: _obscurePassword,
-                                  textInputAction: TextInputAction.done,
-                                  autofillHints: const [AutofillHints.password],
-                                  onFieldSubmitted: (_) {
-                                    if (!_isSubmitting) _submit();
-                                  },
-                                  suffixIcon: IconButton(
-                                    key: const ValueKey(
-                                      'toggle-login-password-visibility',
-                                    ),
-                                    tooltip: context.tr(
-                                      _obscurePassword
-                                          ? 'Show password'
-                                          : 'Hide password',
-                                    ),
-                                    onPressed: () => setState(
-                                      () =>
-                                          _obscurePassword = !_obscurePassword,
-                                    ),
-                                    icon: Icon(
-                                      _obscurePassword
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpace.xl,
+                            AppSpace.xl,
+                            AppSpace.xl,
+                            AppSpace.xxl,
+                          ),
+                          child: Form(
+                            key: _formKey,
+                            child: AutofillGroup(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AuthReveal(
+                                    index: 3,
+                                    child: TrText(
+                                      'Log in to your account',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineSmall,
                                     ),
                                   ),
-                                  onChanged: (_) {
-                                    if (_errorMessage != null) {
-                                      setState(() => _errorMessage = null);
-                                    }
-                                  },
-                                  validator: (value) =>
-                                      value == null || value.isEmpty
-                                      ? context.tr('Enter your password.')
-                                      : null,
-                                ),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton(
-                                    onPressed: _showPasswordRecovery,
-                                    child: const TrText('Forgot password?'),
+                                  const SizedBox(height: 4),
+                                  AuthReveal(
+                                    index: 4,
+                                    child: TrText(
+                                      'Use your email or username and your password.',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(color: AppColors.inkSoft),
+                                    ),
                                   ),
-                                ),
-                                if (_errorMessage != null)
-                                  _ErrorMessage(message: _errorMessage!),
-                                const SizedBox(height: 4),
-                                LearnLiteButton(
-                                  label: 'Log in',
-                                  isLoading: _isSubmitting,
-                                  onPressed: _isSubmitting ? null : _submit,
-                                ),
-                                const SizedBox(height: 12),
-                                const Row(
-                                  children: [
-                                    Expanded(child: Divider()),
-                                    Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      child: TrText(
-                                        'or',
-                                        style: TextStyle(color: AppColors.gray),
+                                  const SizedBox(height: AppSpace.xl),
+                                  AuthReveal(
+                                    index: 5,
+                                    child: AuthFieldFocus(
+                                      child: LearnLiteTextField(
+                                        key: const ValueKey('login-username'),
+                                        controller: _usernameController,
+                                        label: 'Email or username',
+                                        prefixIcon:
+                                            Icons.person_outline_rounded,
+                                        keyboardType:
+                                            TextInputType.emailAddress,
+                                        textCapitalization:
+                                            TextCapitalization.none,
+                                        textInputAction: TextInputAction.next,
+                                        autocorrect: false,
+                                        autofillHints: const [
+                                          AutofillHints.email,
+                                          AutofillHints.username,
+                                        ],
+                                        onChanged: (_) {
+                                          if (_errorMessage != null) {
+                                            setState(
+                                              () => _errorMessage = null,
+                                            );
+                                          }
+                                        },
+                                        validator: _validateIdentifier,
                                       ),
                                     ),
-                                    Expanded(child: Divider()),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                LearnLiteButton(
-                                  label: 'Create an account',
-                                  onPressed: _isSubmitting
-                                      ? null
-                                      : widget.onCreateAccount ??
-                                            () => Navigator.of(context).push(
-                                              MaterialPageRoute<void>(
-                                                builder: (_) =>
-                                                    RegistrationScreen(
-                                                      authGateway:
-                                                          widget.authGateway,
-                                                    ),
-                                              ),
+                                  ),
+                                  const SizedBox(height: AppSpace.md),
+                                  AuthReveal(
+                                    index: 6,
+                                    child: AuthFieldFocus(
+                                      child: LearnLiteTextField(
+                                        key: const ValueKey('login-password'),
+                                        controller: _passwordController,
+                                        label: 'Password',
+                                        prefixIcon: Icons.lock_outline_rounded,
+                                        obscureText: _obscurePassword,
+                                        textInputAction: TextInputAction.done,
+                                        autofillHints: const [
+                                          AutofillHints.password,
+                                        ],
+                                        onFieldSubmitted: (_) {
+                                          if (!_isSubmitting) _submit();
+                                        },
+                                        suffixIcon: IconButton(
+                                          key: const ValueKey(
+                                            'toggle-login-password-visibility',
+                                          ),
+                                          tooltip: context.tr(
+                                            _obscurePassword
+                                                ? 'Show password'
+                                                : 'Hide password',
+                                          ),
+                                          onPressed: () => setState(
+                                            () => _obscurePassword =
+                                                !_obscurePassword,
+                                          ),
+                                          icon: PasswordVisibilityIcon(
+                                            obscured: _obscurePassword,
+                                          ),
+                                        ),
+                                        onChanged: (_) {
+                                          if (_errorMessage != null) {
+                                            setState(
+                                              () => _errorMessage = null,
+                                            );
+                                          }
+                                        },
+                                        validator: (value) =>
+                                            value == null || value.isEmpty
+                                            ? context.tr('Enter your password.')
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                  AuthReveal(
+                                    index: 7,
+                                    offset: 0,
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton(
+                                        onPressed: _showPasswordRecovery,
+                                        child: const TrText('Forgot password?'),
+                                      ),
+                                    ),
+                                  ),
+                                  AuthMessageSlot(
+                                    child: _errorMessage == null
+                                        ? null
+                                        : _ErrorMessage(
+                                            key: ValueKey(_errorMessage),
+                                            message: _errorMessage!,
+                                          ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  AuthReveal(
+                                    index: 8,
+                                    scaleFrom: 0.96,
+                                    child: LearnLiteButton(
+                                      label: 'Log in',
+                                      isLoading: _isSubmitting,
+                                      onPressed: _isSubmitting ? null : _submit,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  AuthReveal(
+                                    index: 9,
+                                    offset: 0,
+                                    child: const Row(
+                                      children: [
+                                        Expanded(child: Divider()),
+                                        Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                          child: TrText(
+                                            'or',
+                                            style: TextStyle(
+                                              color: AppColors.gray,
                                             ),
-                                  variant: LearnLiteButtonVariant.outlined,
-                                ),
-                                const SizedBox(height: AppSpace.lg),
-                                const InfoNote(
-                                  icon: Icons.offline_pin_outlined,
-                                  message: 'Creating an account or logging in needs Internet. After you sign in, lessons work offline.',
-                                ),
-                                if (!_gateway.isConfigured) ...[
-                                  const SizedBox(height: 8),
-                                  const TrText(
-                                    'Sign-in is not configured yet.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: AppColors.gray,
-                                      fontSize: 12,
+                                          ),
+                                        ),
+                                        Expanded(child: Divider()),
+                                      ],
                                     ),
                                   ),
-                                  if (_gateway.initializationError != null) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _gateway.initializationError!,
+                                  const SizedBox(height: 12),
+                                  AuthReveal(
+                                    index: 10,
+                                    child: LearnLiteButton(
+                                      label: 'Create an account',
+                                      onPressed: _isSubmitting
+                                          ? null
+                                          : widget.onCreateAccount ??
+                                                () => Navigator.of(context).push(
+                                                  MaterialPageRoute<void>(
+                                                    builder: (_) =>
+                                                        RegistrationScreen(
+                                                          authGateway: widget
+                                                              .authGateway,
+                                                        ),
+                                                  ),
+                                                ),
+                                      variant: LearnLiteButtonVariant.outlined,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpace.lg),
+                                  AuthReveal(
+                                    index: 11,
+                                    offset: 0,
+                                    child: const InfoNote(
+                                      icon: Icons.offline_pin_outlined,
+                                      message: 'Creating an account or logging in needs Internet. After you sign in, lessons work offline.',
+                                    ),
+                                  ),
+                                  if (!_gateway.isConfigured) ...[
+                                    const SizedBox(height: 8),
+                                    const TrText(
+                                      'Sign-in is not configured yet.',
                                       textAlign: TextAlign.center,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         color: AppColors.gray,
                                         fontSize: 12,
                                       ),
                                     ),
+                                    if (_gateway.initializationError !=
+                                        null) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        _gateway.initializationError!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: AppColors.gray,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
   }
 
   Future<void> _showPasswordRecovery() {
-    return showDialog<void>(
+    return showAuthDialog<void>(
       context: context,
       builder: (context) => _PasswordResetDialog(authGateway: _gateway),
     );
@@ -374,18 +433,25 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
             hintText: 'name@example.com',
           ),
         ),
-        if (_message != null) ...[
-          const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              context.tr(_message!),
-              style: TextStyle(
-                color: _messageIsError ? AppColors.danger : AppColors.inkSoft,
-              ),
-            ),
-          ),
-        ],
+        AuthMessageSlot(
+          child: _message == null
+              ? null
+              : Padding(
+                  key: ValueKey(_message),
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      context.tr(_message!),
+                      style: TextStyle(
+                        color: _messageIsError
+                            ? AppColors.danger
+                            : AppColors.inkSoft,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
       ],
     ),
     actions: [
@@ -428,21 +494,33 @@ class _BrandHeader extends StatelessWidget {
                   alignment: Alignment.centerRight,
                   child: _LanguageButton(),
                 ),
-                const LearnLiteBrandMark(size: 68),
+                const AuthReveal(
+                  index: 0,
+                  offset: -10,
+                  child: LearnLiteBrandMark(size: 68),
+                ),
                 const SizedBox(height: 12),
-                Text(
-                  'LearnLite',
-                  style: Theme.of(context).textTheme.headlineLarge
-                      ?.copyWith(color: AppColors.white),
+                AuthReveal(
+                  index: 1,
+                  offset: -8,
+                  child: Text(
+                    'LearnLite',
+                    style: Theme.of(context).textTheme.headlineLarge
+                        ?.copyWith(color: AppColors.white),
+                  ),
                 ),
                 const SizedBox(height: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 260),
-                  child: TrText(
-                    'Learn the Subanen language and culture, even without internet.',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: AppColors.creamSecondary),
+                AuthReveal(
+                  index: 2,
+                  offset: -6,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
+                    child: TrText(
+                      'Learn the Subanen language and culture, even without internet.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: AppColors.creamSecondary),
+                    ),
                   ),
                 ),
               ],
@@ -504,7 +582,7 @@ class _LanguageButton extends StatelessWidget {
 }
 
 class _ErrorMessage extends StatelessWidget {
-  const _ErrorMessage({required this.message});
+  const _ErrorMessage({required this.message, super.key});
 
   final String message;
 

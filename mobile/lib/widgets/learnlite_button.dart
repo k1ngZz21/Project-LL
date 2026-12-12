@@ -35,7 +35,7 @@ class LearnLiteButton extends StatelessWidget {
     final height = ExperiencePresentation.of(
       LearningExperienceScope.of(context),
     ).buttonHeight;
-    final child = isLoading
+    final content = isLoading
         ? SizedBox.square(
             dimension: 20,
             child: CircularProgressIndicator(
@@ -61,6 +61,14 @@ class LearnLiteButton extends StatelessWidget {
               ),
             ],
           );
+    // Label and spinner cross-fade instead of swapping in one frame. Taps are
+    // still blocked by `isLoading` below, not by the animation.
+    final child = AnimatedSwitcher(
+      duration: reduceMotionOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      child: KeyedSubtree(key: ValueKey(isLoading), child: content),
+    );
 
     final enabled = !isLoading && onPressed != null;
     final Widget button;

@@ -139,6 +139,7 @@ const filipinoTranslations = <String, String>{
   'Re-enter your password': 'Ilagay muli ang iyong password',
   'Confirm your password.': 'Kumpirmahin ang iyong password.',
   'Passwords do not match.': 'Hindi magkatugma ang mga password.',
+  'Passwords match': 'Magkatugma ang mga password',
   'Learning preference': 'Ano ang gusto mong pag-aralan',
   'Culture': 'Kultura',
   'Both': 'Pareho',
