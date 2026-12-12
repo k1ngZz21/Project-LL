@@ -215,11 +215,39 @@ test accounts and backups never reach the real project.
    $env:FIREBASE_ADMIN_CREDENTIALS = ""
    $env:LEARNLITE_DB_PATH = "$env:TEMP\learnlite-test\learnlite.sqlite3"
    $env:LEARNLITE_RESOURCE_DIR = "$env:TEMP\learnlite-test\resources"
+   $env:LEARNLITE_BACKUP_DIR = "$env:TEMP\learnlite-test\backups"
+   # Admin console: without these three, /admin shows "Admin routes are off"
+   # or "Cannot reach the LearnLite server" (the browser blocks the request).
+   $env:LEARNLITE_ADMIN_ROUTES = "true"
+   $env:CORS_ORIGINS = "http://127.0.0.1:8765"
+   $env:LEARNLITE_AUDIT_HMAC_KEY = [Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Max 256 }))
+   # UID of the test admin you created in the Auth emulator (see below).
+   $env:FIREBASE_ADMIN_UIDS = "<emulator UID>"
    .venv\Scripts\python -m uvicorn learnlite_api.main:app --host 127.0.0.1 --port 8000
    ```
    Use a throwaway database, never the classroom one. The log must say
    `TEST MODE`. Close this window when done: never leave these variables
    set on the classroom computer.
+
+   `CORS_ORIGINS` must match the address the build is served from in step 4.
+   The audit key above is a throwaway one for this test database only.
+   Never reuse the classroom server's key.
+
+   If the classroom server is already using port 8000, use another port
+   (for example 8001) here, in `LEARNLITE_API_BASE_URL` in step 3 and in
+   `--api-origin` in step 4.
+
+   **Test admin account:** create it in the Auth emulator, never in the
+   real project. Make the email verified, and put its UID in
+   `FIREBASE_ADMIN_UIDS` before starting the server:
+   ```powershell
+   $b = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1"
+   $u = Invoke-RestMethod -Method Post "$b/accounts:signUp?key=fake" -ContentType application/json `
+     -Body '{"email":"test-admin@example.test","password":"<test password>","returnSecureToken":true}'
+   Invoke-RestMethod -Method Post "$b/projects/learnlite-f1dd5/accounts:update" -ContentType application/json `
+     -Headers @{ Authorization = "Bearer owner" } -Body (@{ localId = $u.localId; emailVerified = $true } | ConvertTo-Json)
+   $u.localId   # the UID for FIREBASE_ADMIN_UIDS
+   ```
 3. Build a **profile** web app (release builds ignore the emulator
    settings) from `mobile`:
    ```powershell
